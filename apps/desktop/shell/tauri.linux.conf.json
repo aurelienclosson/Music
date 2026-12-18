@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "playback/*": null,
+      "playback/libmpv-2.dll": null,
+      "playback/yt-dlp.exe": null,
+      "playback/deno.exe": null,
+      "playback/libmpv-source.txt": null,
+      "playback/yt-dlp": "yt-dlp",
+      "playback/deno": "deno"
+    }
+  }
+}

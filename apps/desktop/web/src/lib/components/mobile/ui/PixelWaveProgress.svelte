@@ -1,0 +1,267 @@
+<script lang="ts">
+	import { fmt } from '#lib/shared/mock.ts';
+
+	let {
+		variant = 'scrubber',
+		compact = false,
+		slim = false,
+		value = 0,
+		max = 0,
+		playing = false,
+		disabled = false,
+		label = '',
+		showTimes = false,
+		onchange,
+		onpreview,
+		class: klass = ''
+	}: {
+		variant?: 'mini' | 'scrubber';
+		compact?: boolean;
+		slim?: boolean;
+		value: number;
+		max: number;
+		playing?: boolean;
+		disabled?: boolean;
+		label?: string;
+		showTimes?: boolean;
+		onchange?: (value: number) => void;
+		onpreview?: (value: number | null) => void;
+		class?: string;
+	} = $props();
+
+	let trackEl = $state<HTMLDivElement>();
+	let trackWidth = $state(400);
+	let pointerId: number | null = null;
+	let preview = $state<number | null>(null);
+	let dragging = $state(false);
+
+	const safeMax = $derived(Number.isFinite(max) && max > 0 ? max : 0);
+	const current = $derived(preview ?? value);
+	const clamped = $derived(safeMax > 0 ? Math.max(0, Math.min(safeMax, Number.isFinite(current) ? current : 0)) : 0);
+	const pct = $derived(safeMax > 0 ? (clamped / safeMax) * 100 : 0);
+	const unavailable = $derived(disabled || safeMax <= 0);
+
+	// Sinusoidal Pixel wave path sized to the live container pixel width (1 SVG unit = 1 CSS px)
+	// with a fixed 24px wavelength, clipped to the played percentage so the wave never stretches on wide Desktop bars.
+	const WAVE_PERIOD = 24;
+	const waveWidth = $derived(Math.max(120, Math.round(trackWidth || 400)));
+
+	function buildWavePath(width: number, amp: number, centerY: number): string {
+		const half = WAVE_PERIOD / 2;
+		let d = `M 0 ${centerY}`;
+		const totalCycles = Math.ceil((width + WAVE_PERIOD) / WAVE_PERIOD) + 1;
+		for (let i = 0; i < totalCycles; i++) {
+			const x0 = i * WAVE_PERIOD;
+			const xMid = x0 + half;
+			const x1 = x0 + WAVE_PERIOD;
+			// Smooth cubic wave matching Pixel MediaPlayer aesthetic
+			d += ` C ${x0 + half * 0.42} ${centerY - amp}, ${x0 + half * 0.58} ${centerY - amp}, ${xMid} ${centerY}`;
+			d += ` C ${xMid + half * 0.42} ${centerY + amp}, ${xMid + half * 0.58} ${centerY + amp}, ${x1} ${centerY}`;
+		}
+		return d;
+	}
+
+	const waveHeight = $derived(variant === 'mini' ? 10 : slim ? 14 : compact ? 16 : 26);
+	const centerY = $derived(waveHeight / 2);
+	const amplitude = $derived(playing ? (variant === 'mini' ? 2.5 : slim ? 2.8 : compact ? 3.5 : 4.8) : 0);
+	const strokeWidth = $derived(variant === 'mini' ? 2.1 : slim ? 2.2 : compact ? 2.6 : 3);
+	const wavePath = $derived(buildWavePath(waveWidth, amplitude, centerY));
+	const clipId = $props.id();
+
+	function valueAt(clientX: number): number {
+		if (!trackEl || safeMax <= 0) return clamped;
+		const rect = trackEl.getBoundingClientRect();
+		if (rect.width <= 0) return clamped;
+		const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+		return Math.round(ratio * safeMax * 4) / 4;
+	}
+
+	function cancel() {
+		if (pointerId !== null && trackEl?.hasPointerCapture?.(pointerId)) {
+			try {
+				trackEl.releasePointerCapture(pointerId);
+			} catch {
+				// ignore
+			}
+		}
+		pointerId = null;
+		dragging = false;
+		preview = null;
+		onpreview?.(null);
+	}
+
+	function onPointerDown(e: PointerEvent) {
+		if (variant !== 'scrubber' || unavailable || e.button !== 0 || !e.isPrimary) return;
+		e.stopPropagation();
+		pointerId = e.pointerId;
+		dragging = true;
+		try {
+			trackEl?.setPointerCapture(e.pointerId);
+		} catch {
+			// ignore
+		}
+		preview = valueAt(e.clientX);
+		onpreview?.(preview);
+	}
+
+	function onPointerMove(e: PointerEvent) {
+		if (!dragging || e.pointerId !== pointerId) return;
+		e.stopPropagation();
+		preview = valueAt(e.clientX);
+		onpreview?.(preview);
+	}
+
+	function onPointerUp(e: PointerEvent) {
+		if (!dragging || e.pointerId !== pointerId) return;
+		e.stopPropagation();
+		const finalVal = valueAt(e.clientX);
+		cancel();
+		onchange?.(finalVal);
+	}
+
+	function onKeyDown(e: KeyboardEvent) {
+		if (variant !== 'scrubber' || unavailable) return;
+		let next: number | null = null;
+		const step = 5;
+		if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(safeMax, clamped + step);
+		else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, clamped - step);
+		else if (e.key === 'Home') next = 0;
+		else if (e.key === 'End') next = safeMax;
+		if (next !== null) {
+			e.preventDefault();
+			onchange?.(next);
+		}
+	}
+</script>
+
+{#if variant === 'mini'}
+	<div
+		bind:clientWidth={trackWidth}
+		class={['pointer-events-none relative flex h-[10px] w-full items-center', klass]}
+		aria-hidden="true"
+	>
+		<div
+			class="absolute right-0 top-1/2 h-[2.2px] -translate-y-1/2 rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))]"
+			style:left="{Math.min(100, pct + 0.5)}%"
+		></div>
+		<svg
+			class="block h-[10px] w-full overflow-visible text-[var(--mob-ink-primary,var(--fg,#f5f5f7))]"
+			viewBox="0 0 {waveWidth} 10"
+			preserveAspectRatio="none"
+		>
+			<defs>
+				<clipPath id={clipId}>
+					<rect x="0" y="0" width={(pct / 100) * waveWidth} height="10" />
+				</clipPath>
+			</defs>
+			<g clip-path="url(#{clipId})">
+				<path
+					d={wavePath}
+					fill="none"
+					stroke="currentColor"
+					stroke-width={strokeWidth}
+					stroke-linecap="round"
+					vector-effect="non-scaling-stroke"
+					class={playing ? 'pixel-wave-flow' : ''}
+				/>
+			</g>
+		</svg>
+	</div>
+{:else}
+	<div class={['flex w-full flex-col', showTimes ? 'gap-1.5' : '', klass]}>
+		<div
+			bind:this={trackEl}
+			bind:clientWidth={trackWidth}
+			role="slider"
+			tabindex={unavailable ? -1 : 0}
+			aria-label={label}
+			aria-valuemin={0}
+			aria-valuemax={Math.round(safeMax)}
+			aria-valuenow={Math.round(clamped)}
+			aria-valuetext="{fmt(clamped)} / {fmt(safeMax)}"
+			aria-disabled={unavailable || undefined}
+			onpointerdown={onPointerDown}
+			onpointermove={onPointerMove}
+			onpointerup={onPointerUp}
+			onpointercancel={cancel}
+			onlostpointercapture={cancel}
+			onkeydown={onKeyDown}
+			class={[
+				'relative flex w-full touch-none select-none items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson,var(--accent,#fa2d48))]',
+				slim ? 'h-5' : 'h-11',
+				unavailable ? 'opacity-45' : 'cursor-pointer'
+			]}
+		>
+			<!-- Remaining straight track -->
+			<div
+				class="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))]"
+				style:height="{slim ? 2.2 : compact ? 2.6 : 3.2}px"
+				style:left="calc({pct}% + 5px)"
+			></div>
+
+			<!-- Played Pixel wave -->
+			<svg
+				class="pointer-events-none block w-full overflow-visible text-[var(--mob-ink-primary,var(--fg,#f5f5f7))]"
+				style:height="{waveHeight}px"
+				viewBox="0 0 {waveWidth} {waveHeight}"
+				preserveAspectRatio="none"
+			>
+				<defs>
+					<clipPath id={clipId}>
+						<rect x="0" y="0" width={Math.max(0, (pct / 100) * waveWidth - 4)} height={waveHeight} />
+					</clipPath>
+				</defs>
+				<g clip-path="url(#{clipId})">
+					<path
+						d={wavePath}
+						fill="none"
+						stroke="currentColor"
+						stroke-width={strokeWidth}
+						stroke-linecap="round"
+						vector-effect="non-scaling-stroke"
+						class={playing && !dragging ? 'pixel-wave-flow' : ''}
+					/>
+				</g>
+			</svg>
+
+			<!-- Vertical Pixel pill thumb -->
+			<div
+				class={[
+					'pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--mob-ink-primary,var(--fg,#f5f5f7))] transition-transform duration-150',
+					slim ? 'h-[11px] w-[3px]' : compact ? 'h-[12px] w-[3px]' : 'h-[16px] w-[4px]',
+					dragging && 'scale-y-125'
+				]}
+				style:left="{pct}%"
+			></div>
+		</div>
+
+		{#if showTimes}
+			<div class="flex w-full items-center justify-between text-[12px] font-medium tabular-nums text-[var(--mob-ink-secondary,var(--muted,#a1a1ae))]">
+				<span>{fmt(clamped)}</span>
+				<span>{safeMax > 0 ? fmt(safeMax) : '0:00'}</span>
+			</div>
+		{/if}
+	</div>
+{/if}
+
+<style>
+	@keyframes pixel-wave-shift {
+		from {
+			transform: translateX(0);
+		}
+		to {
+			transform: translateX(-24px);
+		}
+	}
+
+	.pixel-wave-flow {
+		animation: pixel-wave-shift 1.6s linear infinite;
+		will-change: transform;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.pixel-wave-flow {
+			animation: none;
+		}
+	}
+</style>

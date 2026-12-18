@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr" class="dark" style="background-color: #0c0d12;">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+		<meta name="color-scheme" content="dark light" />
+		<meta name="theme-color" content="#0c0d12" />
+		<title>Seaow Music</title>
+		<style>
+			/* The mini window leaves the desktop visible outside its rounded surface. */
+			html.mini-window,
+			html.mini-window body {
+				background: transparent !important;
+				color-scheme: normal;
+			}
+		</style>
+		<script src="%sveltekit.assets%/bootTheme.js"></script>
+		%sveltekit.head%
+		<script src="%sveltekit.assets%/bootCss.js"></script>
+	</head>
+	<body data-sveltekit-preload-data="hover" style="background-color: #0c0d12;">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

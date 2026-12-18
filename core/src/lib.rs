@@ -1,0 +1,19 @@
+//! Pure Rust domain core for Seaow Music (`seaowcore`).
+//!
+//! Shared across Desktop (Windows / Linux), Android, and future native targets with zero Tauri,
+//! WebView, or OS windowing dependencies:
+//! - [`audio`]: 10-band equalizer, loudness normalization, crossfade, and streaming quality models.
+//! - [`catalog`]: YouTube Music domain types and JSON response parsers.
+//! - [`connect`]: Seaow Connect & Listen Together protocol domain boundary.
+//! - [`library`]: Private owner-only filesystem helpers and cross-platform `Seaow/Music` paths.
+//! - [`offline`]: Authenticated `.seao` v2 AEAD offline container cryptography and byte-range access.
+//! - [`sync`]: External account & scrobbling clients (Last.fm HTTPS API).
+//! - [`ffi`]: Future UniFFI bridge boundary for Kotlin / Swift native bindings.
+
+pub mod audio;
+pub mod catalog;
+pub mod connect;
+pub mod ffi;
+pub mod library;
+pub mod offline;
+pub mod sync;

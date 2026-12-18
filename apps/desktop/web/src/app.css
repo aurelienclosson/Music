@@ -1,0 +1,572 @@
+@import 'tailwindcss';
+@import './lib/design/tokens.css';
+@import './lib/mobile/theme.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Desktop content density. Mobile keeps its existing spacing and touch targets. */
+@media (min-width: 768px) {
+	[data-density='comfortable'] {
+		--music-card-width: 11.25rem;
+		--music-grid-card-min: 172px;
+		--music-card-padding: 0px;
+	}
+	[data-density='compact'] {
+		--music-card-width: 9.25rem;
+		--music-grid-card-min: 142px;
+		--music-card-padding: 0px;
+	}
+	[data-density] .music-card {
+		padding: var(--music-card-padding);
+	}
+}
+
+/* Hue of the ambient glow behind the content. Registered so it can animate between tracks. */
+@property --glow-h {
+	syntax: '<number>';
+	inherits: true;
+	initial-value: 350;
+}
+
+/* Seaow Music core Nocturne & Daylight design tokens. */
+:root {
+	--bg: var(--seaow-color-surface);
+	--chrome: var(--seaow-color-surface-container);
+	--surface: var(--seaow-color-surface-container-low);
+	--surface-2: var(--seaow-color-surface-container-high);
+	--surface-3: var(--seaow-color-surface-container-highest);
+	--line: var(--seaow-color-outline-variant);
+	--fg: var(--seaow-color-on-surface);
+	--muted: var(--seaow-color-on-surface-variant);
+	--accent: var(--seaow-color-primary);
+	--accent-fg: var(--seaow-color-on-primary);
+	--success: var(--seaow-color-success);
+	--glow-a: 0.07;
+
+	/* Seaow geometric system typography */
+	--seaow-typeface-brand: 'Inter', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+	--seaow-typeface-plain: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+
+	/* Continuous-curve shape scale */
+	--seaow-shape-corner-extra-small: 6px;
+	--seaow-shape-corner-small: 10px;
+	--seaow-shape-corner-medium: 14px;
+	--seaow-shape-corner-large: 18px;
+	--seaow-shape-corner-extra-large: 26px;
+	--seaow-shape-corner-full: 9999px;
+
+	/* Fluid motion curves */
+	--seaow-motion-easing-standard: cubic-bezier(0.22, 1, 0.36, 1);
+	--seaow-motion-easing-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+	--seaow-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+	--seaow-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+	--seaow-motion-easing-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+	--seaow-motion-easing-spring-soft: cubic-bezier(0.22, 1.25, 0.36, 1);
+	--seaow-motion-duration-short2: 120ms;
+	--seaow-motion-duration-short4: 200ms;
+	--seaow-motion-duration-medium2: 280ms;
+	--seaow-motion-duration-medium4: 380ms;
+	--seaow-motion-duration-long2: 480ms;
+
+	/* Daylight slate elevation shadows */
+	--seaow-elevation-1: 0 2px 8px -1px rgb(15 23 42 / 0.08), 0 1px 3px 0 rgb(15 23 42 / 0.05);
+	--seaow-elevation-2: 0 6px 18px -2px rgb(15 23 42 / 0.11), 0 2px 6px -1px rgb(15 23 42 / 0.06);
+	--seaow-elevation-3: 0 12px 28px -4px rgb(15 23 42 / 0.14), 0 4px 10px -2px rgb(15 23 42 / 0.08);
+	--seaow-elevation-4: 0 18px 38px -6px rgb(15 23 42 / 0.18), 0 6px 14px -3px rgb(15 23 42 / 0.1);
+	--seaow-elevation-5: 0 24px 48px -8px rgb(15 23 42 / 0.22), 0 10px 20px -4px rgb(15 23 42 / 0.12);
+}
+
+.dark {
+	--glow-a: 0.14;
+
+	/* Nocturne ambient shadows */
+	--seaow-elevation-1: 0 2px 8px -1px rgb(0 0 0 / 0.36), 0 1px 3px 0 rgb(0 0 0 / 0.22);
+	--seaow-elevation-2: 0 6px 18px -2px rgb(0 0 0 / 0.42), 0 2px 6px -1px rgb(0 0 0 / 0.26);
+	--seaow-elevation-3: 0 12px 28px -4px rgb(0 0 0 / 0.5), 0 4px 10px -2px rgb(0 0 0 / 0.3);
+	--seaow-elevation-4: 0 18px 38px -6px rgb(0 0 0 / 0.58), 0 6px 14px -3px rgb(0 0 0 / 0.35);
+	--seaow-elevation-5: 0 24px 48px -8px rgb(0 0 0 / 0.65), 0 10px 20px -4px rgb(0 0 0 / 0.4);
+}
+
+@theme inline {
+	--color-primary: var(--accent);
+	--color-on-primary: var(--accent-fg);
+	--color-primary-container: var(--seaow-color-primary-container);
+	--color-on-primary-container: var(--seaow-color-on-primary-container);
+	--color-secondary: var(--seaow-color-secondary);
+	--color-on-secondary: var(--seaow-color-on-secondary);
+	--color-secondary-container: var(--seaow-color-secondary-container);
+	--color-on-secondary-container: var(--seaow-color-on-secondary-container);
+	--color-tertiary: var(--seaow-color-tertiary);
+	--color-on-tertiary: var(--seaow-color-on-tertiary);
+	--color-tertiary-container: var(--seaow-color-tertiary-container);
+	--color-on-tertiary-container: var(--seaow-color-on-tertiary-container);
+	--color-success: var(--seaow-color-success);
+	--color-error: var(--seaow-color-error);
+	--color-on-error: var(--seaow-color-on-error);
+	--color-error-container: var(--seaow-color-error-container);
+	--color-on-error-container: var(--seaow-color-on-error-container);
+	--color-surface: var(--bg);
+	--color-on-surface: var(--fg);
+	--color-surface-variant: var(--seaow-color-surface-variant);
+	--color-on-surface-variant: var(--muted);
+	--color-surface-dim: var(--seaow-color-surface-dim);
+	--color-surface-bright: var(--seaow-color-surface-bright);
+	--color-surface-container-lowest: var(--seaow-color-surface-container-lowest);
+	--color-surface-container-low: var(--surface);
+	--color-surface-container: var(--chrome);
+	--color-surface-container-high: var(--surface-2);
+	--color-surface-container-highest: var(--surface-3);
+	--color-outline: var(--seaow-color-outline);
+	--color-outline-variant: var(--line);
+	--color-inverse-surface: var(--seaow-color-inverse-surface);
+	--color-inverse-on-surface: var(--seaow-color-inverse-on-surface);
+	--color-inverse-primary: var(--seaow-color-inverse-primary);
+	--color-scrim: var(--seaow-color-scrim);
+
+	--font-sans: 'Inter', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+	--ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+	--ease-spring: var(--seaow-motion-easing-spring);
+	--ease-spring-soft: var(--seaow-motion-easing-spring-soft);
+	--ease-emphasized: var(--seaow-motion-easing-emphasized);
+	--ease-emphasized-decelerate: var(--seaow-motion-easing-emphasized-decelerate);
+	--ease-emphasized-accelerate: var(--seaow-motion-easing-emphasized-accelerate);
+
+	/* Shape scale: rounded-xs … rounded-3xl, then rounded-full */
+	--radius-xs: 6px;
+	--radius-sm: 10px;
+	--radius-md: 14px;
+	--radius-lg: 18px;
+	--radius-xl: 22px;
+	--radius-2xl: 26px;
+	--radius-3xl: 32px;
+
+	/* Theme-aware elevation shadows (Daylight slate vs Nocturne ambient) */
+	--shadow-elevation-1: var(--seaow-elevation-1);
+	--shadow-elevation-2: var(--seaow-elevation-2);
+	--shadow-elevation-3: var(--seaow-elevation-3);
+	--shadow-elevation-4: var(--seaow-elevation-4);
+	--shadow-elevation-5: var(--seaow-elevation-5);
+
+	/* Seaow editorial type scale */
+	--text-display-lg: 3.5rem;
+	--text-display-lg--line-height: 3.85rem;
+	--text-display-lg--font-weight: 700;
+	--text-display-lg--letter-spacing: -0.03em;
+	--text-display-md: 2.75rem;
+	--text-display-md--line-height: 3.15rem;
+	--text-display-md--font-weight: 700;
+	--text-display-md--letter-spacing: -0.025em;
+	--text-display-sm: 2.125rem;
+	--text-display-sm--line-height: 2.5rem;
+	--text-display-sm--font-weight: 700;
+	--text-display-sm--letter-spacing: -0.022em;
+	--text-headline-lg: 1.875rem;
+	--text-headline-lg--line-height: 2.25rem;
+	--text-headline-lg--font-weight: 700;
+	--text-headline-lg--letter-spacing: -0.02em;
+	--text-headline-md: 1.5rem;
+	--text-headline-md--line-height: 1.95rem;
+	--text-headline-md--font-weight: 650;
+	--text-headline-md--letter-spacing: -0.018em;
+	--text-headline-sm: 1.25rem;
+	--text-headline-sm--line-height: 1.65rem;
+	--text-headline-sm--font-weight: 650;
+	--text-headline-sm--letter-spacing: -0.015em;
+	--text-title-lg: 1.1875rem;
+	--text-title-lg--line-height: 1.55rem;
+	--text-title-lg--font-weight: 600;
+	--text-title-lg--letter-spacing: -0.012em;
+	--text-title-md: 0.9375rem;
+	--text-title-md--line-height: 1.35rem;
+	--text-title-md--font-weight: 600;
+	--text-title-md--letter-spacing: -0.006em;
+	--text-title-sm: 0.84375rem;
+	--text-title-sm--line-height: 1.2rem;
+	--text-title-sm--font-weight: 600;
+	--text-title-sm--letter-spacing: -0.004em;
+	--text-body-lg: 0.9375rem;
+	--text-body-lg--line-height: 1.4rem;
+	--text-body-lg--font-weight: 400;
+	--text-body-lg--letter-spacing: -0.003em;
+	--text-body-md: 0.84375rem;
+	--text-body-md--line-height: 1.25rem;
+	--text-body-md--font-weight: 400;
+	--text-body-md--letter-spacing: 0;
+	--text-body-sm: 0.75rem;
+	--text-body-sm--line-height: 1.05rem;
+	--text-body-sm--font-weight: 450;
+	--text-body-sm--letter-spacing: 0.005em;
+	--text-label-lg: 0.84375rem;
+	--text-label-lg--line-height: 1.2rem;
+	--text-label-lg--font-weight: 550;
+	--text-label-lg--letter-spacing: -0.003em;
+	--text-label-md: 0.75rem;
+	--text-label-md--line-height: 1rem;
+	--text-label-md--font-weight: 550;
+	--text-label-md--letter-spacing: 0.01em;
+	--text-label-sm: 0.6875rem;
+	--text-label-sm--line-height: 0.95rem;
+	--text-label-sm--font-weight: 600;
+	--text-label-sm--letter-spacing: 0.02em;
+}
+
+@layer base {
+	html {
+		font-size: 16px;
+	}
+
+	html,
+	body {
+		margin: 0;
+		height: 100%;
+		background: var(--bg);
+		color: var(--fg);
+		font-family: var(--font-sans);
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		letter-spacing: -0.003em;
+		overflow: hidden;
+		overscroll-behavior: none;
+		-webkit-font-smoothing: antialiased;
+		-moz-osx-font-smoothing: grayscale;
+		text-rendering: optimizeLegibility;
+		user-select: none;
+		-webkit-user-select: none;
+		cursor: default;
+	}
+
+	::selection {
+		background: color-mix(in srgb, var(--accent) 35%, transparent);
+	}
+
+	/* Keep mobile rem-based touch targets at their intended size. The shared body text scale
+	   must not shrink the root to 14px, including when an Android phone rotates to landscape. */
+	html[data-mobile-platform='android'] {
+		font-size: 16px;
+	}
+
+	@media (width < 768px), (height < 500px) {
+		html {
+			font-size: 16px;
+		}
+	}
+
+	/* Prevent text selection and accidental dragging across the app to behave as a native desktop application */
+	*,
+	*::before,
+	*::after {
+		user-select: none;
+		-webkit-user-select: none;
+		-webkit-user-drag: none;
+	}
+
+	/* Only editable fields allow text selection and show the I-beam cursor */
+	input:not([type='range']):not([type='checkbox']):not([type='radio']):not([type='button']):not([type='submit']):not([type='reset']),
+	textarea,
+	[contenteditable='true'],
+	[contenteditable='true'] * {
+		user-select: text;
+		-webkit-user-select: text;
+		cursor: text;
+	}
+
+	button {
+		cursor: default;
+	}
+
+	/* Keyboard focus ring: crisp electric crimson outline */
+	:focus-visible {
+		outline: 2px solid color-mix(in srgb, var(--accent) 75%, white);
+		outline-offset: 2px;
+	}
+}
+
+/* Subtle interactive state layer for translucent surfaces */
+.state:not(.absolute):not(.fixed):not(.sticky) {
+	position: relative;
+}
+
+.state::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: currentColor;
+	opacity: 0;
+	pointer-events: none;
+	will-change: opacity;
+	transition: opacity var(--seaow-motion-duration-short2) var(--seaow-motion-easing-standard);
+}
+
+.state:hover::before {
+	opacity: 0.065;
+}
+
+.state:focus-visible::before,
+.state:active::before {
+	opacity: 0.1;
+}
+
+.state:disabled::before {
+	opacity: 0;
+}
+
+/* Reusable Seaow Nocturne & Daylight frosted surface helpers */
+.glass-panel {
+	background: color-mix(in srgb, var(--chrome) 76%, transparent);
+	backdrop-filter: blur(28px) saturate(180%);
+	-webkit-backdrop-filter: blur(28px) saturate(180%);
+	border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+	box-shadow:
+		var(--seaow-glass-inset),
+		var(--seaow-shadow-floating);
+}
+
+.glass-pill {
+	background: color-mix(in srgb, var(--surface-2) 68%, transparent);
+	backdrop-filter: blur(24px) saturate(180%);
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	border: 1px solid color-mix(in srgb, var(--fg) 9%, transparent);
+	box-shadow:
+		var(--seaow-glass-inset),
+		var(--seaow-shadow-floating);
+}
+
+/* Seaow Nocturne ambient glow behind main content. */
+.ambient {
+	position: relative;
+	isolation: isolate;
+	background: var(--bg);
+}
+
+.ambient::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	pointer-events: none;
+	will-change: --glow-h;
+	transition: --glow-h 1.4s var(--ease-out-soft);
+	background:
+		radial-gradient(
+			980px 440px at 24% -80px,
+			hsl(var(--glow-h) 85% 48% / var(--glow-a)),
+			transparent 72%
+		),
+		radial-gradient(
+			780px 380px at 82% -50px,
+			hsl(calc(var(--glow-h) - 35) 80% 46% / calc(var(--glow-a) * 0.65)),
+			transparent 72%
+		),
+		radial-gradient(
+			720px 520px at 50% 45%,
+			hsl(calc(var(--glow-h) + 25) 65% 32% / calc(var(--glow-a) * 0.22)),
+			transparent 76%
+		),
+		radial-gradient(
+			1100px 320px at 15% 88%,
+			color-mix(in srgb, var(--fg) 3.5%, transparent),
+			transparent 70%
+		);
+	transform: translateZ(0);
+	backface-visibility: hidden;
+	contain: strict;
+}
+
+.ambient > * {
+	z-index: 1;
+}
+
+.ambient > *:not([class*='absolute']) {
+	position: relative;
+}
+
+/* Fades the right edge of a horizontal scroller so clipped items read as "more this way". */
+.fade-x {
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+	mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+	transform: translateZ(0);
+}
+
+/* Scrolling stays native; edge fades and controls indicate additional content. */
+* {
+	scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+	display: none;
+	width: 0;
+	height: 0;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background-color: color-mix(in srgb, var(--fg) 16%, transparent);
+	border-radius: 9999px;
+	border: 2px solid transparent;
+	background-clip: content-box;
+	transition: background-color 150ms ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background-color: color-mix(in srgb, var(--fg) 32%, transparent);
+}
+
+::-webkit-scrollbar-corner {
+	background: transparent;
+}
+
+.no-scrollbar {
+	scrollbar-width: none;
+}
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 10px, 0) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+
+/* Entry animation for page content. Applied to leaves only: a transform on an ancestor of a
+   popover would trap its z-index. */
+.rise {
+	animation: rise var(--seaow-motion-duration-long2) var(--seaow-motion-easing-spring-soft) both;
+	will-change: transform, opacity;
+	backface-visibility: hidden;
+}
+
+@keyframes eq {
+	0%,
+	100% {
+		transform: scale3d(1, 0.3, 1);
+	}
+	50% {
+		transform: scale3d(1, 1, 1);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+@keyframes toast-in {
+	from {
+		opacity: 0;
+		transform: translate3d(0, 10px, 0) scale(0.96);
+	}
+	to {
+		opacity: 1;
+		transform: translate3d(0, 0, 0) scale(1);
+	}
+}
+.toast {
+	animation: toast-in var(--seaow-motion-duration-medium4) var(--seaow-motion-easing-spring) both;
+	will-change: transform, opacity;
+	backface-visibility: hidden;
+}
+
+/* Containment optimizations:
+   Isolate layout, paint, and style on list and table rows to eliminate reflow cascades. */
+[role='row'],
+[data-track-index],
+[data-queue-row] {
+	contain: content;
+}
+
+/* Hardware-accelerated scrolling container with composite layer isolation */
+.gpu-scroll {
+	transform: translateZ(0);
+	-webkit-overflow-scrolling: touch;
+	overscroll-behavior: contain;
+	overscroll-behavior-y: contain;
+	isolation: isolate;
+}
+
+/* Scrollable sheets/drawers: prevent vertical overscroll from leaking or fighting swipe gestures */
+.sheet-scroll,
+[data-scroll-sheet] {
+	overscroll-behavior-y: contain;
+	-webkit-overflow-scrolling: touch;
+}
+
+/* Suppress hover state triggers and layout recalculations during active scrolling */
+.is-scrolling * {
+	pointer-events: none !important;
+}
+
+/* Responsive desktop vs compact mobile shell breakpoint:
+   Short landscape phones (e.g. 844x390) keep compact mobile chrome when height < 500px. */
+.seaow-desktop-flex {
+	display: none;
+}
+.seaow-desktop-block {
+	display: none;
+}
+.seaow-mobile-flex {
+	display: flex;
+}
+.seaow-mobile-block {
+	display: block;
+}
+.seaow-touch-icon {
+	width: 2.5rem;
+	height: 2.5rem;
+	min-width: 2.5rem;
+	min-height: 2.5rem;
+}
+.seaow-touch-pill {
+	min-height: 2.5rem;
+}
+@media (min-width: 768px) and (min-height: 500px) {
+	html:not([data-mobile-platform='android']) .seaow-desktop-flex {
+		display: flex;
+	}
+	html:not([data-mobile-platform='android']) .seaow-desktop-block {
+		display: block;
+	}
+	html:not([data-mobile-platform='android']) .seaow-mobile-flex {
+		display: none;
+	}
+	html:not([data-mobile-platform='android']) .seaow-mobile-block {
+		display: none;
+	}
+	html:not([data-mobile-platform='android']) .seaow-touch-icon {
+		width: 2.375rem;
+		height: 2.375rem;
+		min-width: 2.375rem;
+		min-height: 2.375rem;
+	}
+	html:not([data-mobile-platform='android']) .seaow-touch-pill {
+		min-height: 2rem;
+	}
+}
+
+/* Mobile native-app behavior: disable browser pinch-to-zoom and double-tap zoom across touch viewports & Android WebView. */
+html[data-mobile-platform='android'],
+html[data-mobile-platform='android'] body {
+	touch-action: pan-x pan-y;
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+@media (max-width: 767px), (max-height: 499px) {
+	html,
+	body {
+		touch-action: pan-x pan-y;
+		-webkit-text-size-adjust: 100%;
+		text-size-adjust: 100%;
+	}
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Seaow Music PTB",
+  "mainBinaryName": "seaow-music-ptb",
+  "identifier": "com.seaow.music.ptb",
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://cdn.seaow.com/updates/ptb/latest.json"
+      ],
+      "windows": { "installMode": "quiet" }
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Seaow Music PTB",
+        "width": 1320,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 620,
+        "decorations": false,
+        "shadow": true,
+        "center": true,
+        "additionalBrowserArgs": "--enable-gpu-rasterization --enable-zero-copy --disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required"
+      }
+    ]
+  }
+}

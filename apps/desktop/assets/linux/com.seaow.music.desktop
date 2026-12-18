@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Seaow Music
+GenericName=Music Player
+Comment=Desktop music player for YouTube Music
+Exec=seaow-music %U
+Icon=seaow-music
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=music;youtube;player;audio;mpv;
+StartupWMClass=seaow-music
+StartupNotify=true

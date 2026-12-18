@@ -1,0 +1,22 @@
+pkgbase = seaow-music-bin
+	pkgdesc = Fast, native desktop music player for YouTube Music (libmpv + Tauri)
+	pkgver = 1.0.2
+	pkgrel = 1
+	url = https://music.seaow.com
+	arch = x86_64
+	license = LicenseRef-Proprietary
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = mpv
+	depends = yt-dlp
+	depends = deno
+	depends = libayatana-appindicator
+	depends = hicolor-icon-theme
+	provides = seaow-music
+	conflicts = seaow-music
+	options = !strip
+	options = !debug
+	source = SeaowMusic_1.0.2_x86_64.deb::https://cdn.seaow.com/updates/release/SeaowMusic_latest_x86_64.deb
+	sha256sums = SKIP
+
+pkgname = seaow-music-bin

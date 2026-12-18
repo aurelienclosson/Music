@@ -1,0 +1,28 @@
+# Maintainer: Seaow <support@seaow.com>
+pkgname=seaow-music-bin
+_pkgname=seaow-music
+pkgver=1.0.2
+pkgrel=1
+pkgdesc="Fast, native desktop music player for YouTube Music (libmpv + Tauri)"
+arch=('x86_64')
+url="https://music.seaow.com"
+license=('LicenseRef-Proprietary')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'mpv'
+  'yt-dlp'
+  'deno'
+  'libayatana-appindicator'
+  'hicolor-icon-theme'
+)
+provides=('seaow-music')
+conflicts=('seaow-music')
+options=('!strip' '!debug')
+source=("SeaowMusic_${pkgver}_x86_64.deb::https://cdn.seaow.com/updates/release/SeaowMusic_latest_x86_64.deb")
+sha256sums=('SKIP')
+
+package() {
+  bsdtar -xf data.tar.* -C "${pkgdir}/"
+  install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
+}

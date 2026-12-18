@@ -1,0 +1,92 @@
+# Seaow Music Desktop (Windows & Linux)
+
+Platform guide dedicated exclusively to the **Desktop (Windows & Linux)** build of **Seaow Music**. Read [CONTRIBUTING.md](../CONTRIBUTING.md) and [docs/architecture.md](./architecture.md) before making changes.
+
+> Keep platform boundaries strict: do not modify Mobile-only directories (`apps/desktop/shell/src/mobile/`, `apps/desktop/web/src/lib/mobile/`, `apps/desktop/web/src/lib/components/mobile/`, `apps/android/`, `tools/android/`) from a Desktop task unless coordinating a `shared/` contract change. For Android, see [docs/mobile.md](./mobile.md).
+
+---
+
+## 1. Scope & Architecture
+
+- **Repository**: `https://github.com/aurelienclosson/Music` — **Seaow Music Desktop**.
+- **Stack**: Rust pure domain core (`core/`, `seaowcore`) + Tauri 2 host shell (`apps/desktop/shell/`, `seaow_music_lib`) + Svelte 5 / Tailwind 4 (`apps/desktop/web/`) + `libmpv` (`libmpv-2.dll` / `libmpv.so.2`, `yt-dlp`, `deno`).
+- **Channel Identifiers & `Seaow/Music` Storage Hierarchy** (`core/src/library/paths.rs`, `apps/desktop/assets/windows/installer.nsi`):
+  - **Release** (`com.seaow.music`, version source of truth in `apps/desktop/shell/tauri.conf.json`, `apps/desktop/shell/Cargo.toml`, `core/Cargo.toml`, `apps/desktop/web/package.json`):
+    - Windows: `%APPDATA%\Seaow\Music` (config) and `%LOCALAPPDATA%\Seaow\Music` (default NSIS install, local data, `offline/`, `logs/`, `cache/`, `EBWebView/`, Shadow Updater `bin\seaow-music.exe`).
+    - Linux: `~/.config/Seaow/Music` and `~/.local/share/Seaow/Music`.
+  - **PTB** (`com.seaow.music.ptb`, `apps/desktop/shell/tauri.ptb.conf.json`, inherits `"version"` from `tauri.conf.json`): `Seaow\Music PTB` / `Seaow/Music PTB`.
+  - **Canary** (`com.seaow.music.canary`, `apps/desktop/shell/tauri.canary.conf.json`, inherits `"version"` from `tauri.conf.json`): `Seaow\Music Canary` / `Seaow/Music Canary`.
+  - **Operator Signing Keys**: Stored strictly outside the repository (`~/.seaow/Seaow Music/signing/` or `%USERPROFILE%\.seaow\Seaow Music\signing\`), with passwords supplied exclusively through environment variables (`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`).
+- **Self-Hosted Distribution (`services/updates/`, `cdn.seaow.com` + `music.seaow.com` alias)**:
+  - Atomic SSH/SCP publication via `tools/desktop/deploy_updates.mjs` (or `.ps1`), configured strictly through `SEAOW_DEPLOY_USER`, `SEAOW_DEPLOY_HOST`, and `SEAOW_DEPLOY_DIR`.
+  - **Windows**: NSIS installer (`SeaowMusic-Setup.exe`), Minisign-signed updater binary (`seaow-music-windows-x64.exe`), and manifest (`https://cdn.seaow.com/updates/release/latest.json`). Cross-compilation from Linux is supported via `cargo-xwin` + `makensis`.
+  - **Linux**: Minisign-signed standalone binary (`seaow-music-linux-x86_64`), `.deb` (`SeaowMusic_latest_x86_64.deb`), `.rpm` / `.AppImage`, Arch `PKGBUILD` / `.SRCINFO`, `com.seaow.music.desktop`, and universal installer `curl -fsSL https://cdn.seaow.com/install.sh | sh`.
+
+### Directory Layout
+
+- **Pure Rust Core (`core/src/`)**:
+  - `audio/`: 10-band EQ math, EBU R128 loudness normalization, and equal-power crossfade.
+  - `catalog/`: InnerTube models (`model.rs`) and parsers (`parse/`).
+  - `library/`: Secure file helpers (`fs_secure.rs`) and `Seaow/Music` path rules (`paths.rs`).
+  - `offline/`: `.seao` v2 AEAD container and strict media URL allowlists (`seao.rs`).
+  - `sync/`: Last.fm signing (`lastfm.rs`).
+- **Desktop Rust Shell (`apps/desktop/shell/src/desktop/`)**:
+  - `account_service.rs` / `account_service.js`: Isolated YouTube Music account profile window without main IPC privileges.
+  - `mini.rs`: Transparent always-on-top mini-player window (`372×128`, `__SEAOW_MINI__`) with multi-monitor `(origin_x, origin_y)` positioning.
+  - `presence.rs`: Discord Rich Presence (overridable via `SEAOW_DISCORD_APP_ID` / `SEAOW_DISCORD_CLIENT_ID`).
+  - `preview.rs`: Live sanitized custom-CSS preview window (`__SEAOW_PREVIEW__`).
+  - `startup.rs`: Windows registry (`HKCU\...\Run`) and Linux XDG autostart (`~/.config/autostart/`), supporting `--minimized`.
+  - `tray.rs`: System tray icon and menu (`closeToTray`).
+  - `update.rs`: Minisign-verified Desktop auto-updater (`tauri-plugin-updater`) pinned to `https://{cdn,music}.seaow.com/updates/*` with Shadow Updater binary swapping.
+  - `video.rs`: Detached floating video window (`__SEAOW_VIDEO__`) and borderless fullscreen synchronization across Windows DWM and Linux X11 (`mirror_fullscreen(app, false)` on `reset()`/`float()`/`unfloat()`).
+- **Desktop Audio Engine (`apps/desktop/shell/src/shared/{player/,native/,resolve.rs,offline/}`)**:
+  - Hardened `libmpv` configuration (`cache-pause-wait=2.0`, `cache-pause-initial=no`, `demuxer-readahead-secs=180` in `32MiB`, `network-timeout=15`, HTTP reconnect via `stream-lavf-o`), bounded mid-track recovery (`MAX_MIDTRACK_RECOVERIES=2` with `TrackMeta::started` / `IgnoreStale` guards), `ANDROID_VR` fallback even when `deno` is present, `yt-dlp` retry, transparent fallback to WebAudio, and 64 KiB-aligned HTTP `206` offline `.seao` v2 streaming.
+- **Desktop Frontend Stores (`apps/desktop/web/src/lib/desktop/`, alias `#desktop/*`)**:
+  - `accountServices.ts`, `channel.svelte.ts`, `customCss.svelte.ts`, `discord.ts`, `mini.svelte.ts`, `mini.ts`, `originalCss.ts`, `playerMotion.ts`, `presence.svelte.ts`, `preview.ts`, `sidebarResize.ts`, `tray.svelte.ts`, `updater.svelte.ts` (single-flight `installing` guard), `videoShortcuts.ts`, `window.ts`.
+- **Desktop Svelte Components (`apps/desktop/web/src/lib/components/desktop/`, `@media (min-width: 768px) and (min-height: 500px)`)**:
+  - `layout/`: `TopBar.svelte`, `Rail.svelte`, `RightColumn.svelte`, `LibraryPanel.svelte`, `SidePanel.svelte`, `LibraryResizer.svelte`, `WindowControls.svelte`, `WindowNav.svelte`.
+  - `navigation/`: `HomeHeader.svelte`.
+  - `player/`: `PlayerBar.svelte`, `MiniPlayer.svelte`, `QueueDropdown.svelte`, `VideoWindow.svelte`.
+  - `dialogs/`: `CssDialog.svelte`, `DesktopDevicesPopover.svelte`, `DesktopLogsDialog.svelte`, `DesktopSleepTimerPopover.svelte`, `DiscordDialog.svelte`, `UpdateDialog.svelte`, `UpdateScreen.svelte`.
+  - `cards/`: `DiscordCard.svelte`.
+- **Desktop Assets & Build Tools**:
+  - `apps/desktop/assets/windows/`: `installer.nsi`.
+  - `apps/desktop/assets/linux/`: `install.sh`, `com.seaow.music.desktop`, `Dockerfile.builder`, `run_builder.sh`, `arch/{PKGBUILD,.SRCINFO}`.
+  - `tools/desktop/`: `build_app.ps1`, `build_linux.sh`, `deploy_updates.mjs`, `deploy_updates.ps1`, `fetch_playback_deps.ps1`.
+
+---
+
+## 2. Design System & Ergonomics ("Seaow Nocturne & Daylight")
+
+- **Proprietary Design System**: `--seaow-*` tokens in `apps/desktop/web/src/lib/design/tokens.css`, supporting Nocturne (dark) and Daylight (light, WCAG AA contrast) with `Inter` typography (never `Inter Tight`) and unified iconography (`download-done`, `playlist-done` vs `list-plus`, uniform track row actions `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`).
+- **Penpot-First Rule**: Never alter production UI layouts, styles, icons, typography, or visible copy without matching an approved design mockup (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+- **Desktop Shell & Secondary Windows**:
+  - Borderless main window (`decorations: false`) guarded by `.seaow-desktop-*` (`min-width: 768px` and `min-height: 500px`).
+  - `TopBar`, `HomeHeader`, resizable `LibraryPanel`, `SidePanel` (Lyrics / Queue), `PlayerBar` (Compact / Comfortable density, Seaow Connect device popover, sleep timer, mini-player, video toggle).
+  - Isolated secondary windows (`MiniPlayer`, `VideoWindow`, `Preview`) with restricted capabilities and safe shortcut handling.
+
+---
+
+## 3. Desktop Security Hardening
+
+- **Strict CSP**: `script-src 'self'` with zero inline `<script>` tags in `apps/desktop/web/build/index.html` (`bootTheme.js`, `bootCss.js`, `kitBoot.js` externalized by `apps/desktop/web/scripts/externalizeInlineScripts.mjs`).
+- **IPC Isolation**: `require_main_window` checks on privileged commands and isolated main capability (`seaow-ui-v1`).
+- **Sanitized Custom CSS**: Blocks `@import`, `url(http/https/data/javascript)`, `expression()`, `-moz-binding`, and enforces a 64 KiB maximum size.
+- **Offline `.seao` v2 Storage**: Authenticated `ChaCha20-Poly1305` (64 KiB chunks) + `HKDF-SHA256`, `0600`/`0700` permissions, RAM-only decryption, and atomic purge on sign-out.
+- **Zero Hardcoded Secrets**: Last.fm credentials (`SEAOW_LASTFM_API_KEY` / `SEAOW_LASTFM_API_SECRET`) and Minisign passphrases are supplied exclusively via environment variables (never CLI arguments or UI fields).
+
+---
+
+## 4. Build & Validation Rules
+
+1. **Required Pre-Build Checks**:
+   ```bash
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test && pnpm --dir apps/desktop/web build
+   node apps/desktop/web/scripts/verifyUiE2e.mjs
+   ```
+2. **Build Channels**:
+   - **Development & verification (default)**: `ptb` channel (`tools/desktop/build_app.ps1 -Channel ptb -NoBump` on Windows, `tools/desktop/build_linux.sh --channel ptb --no-bump` on Linux).
+   - **Production (`release`)**: Build and publish (`node tools/desktop/deploy_updates.mjs` or `tools/desktop/deploy_updates.ps1 -Channel release`) only upon explicit maintainer request.
+   - Never run `ptb` and `release` builds—or Desktop and Android builds—concurrently against the same workspace `target/` and web build directories.

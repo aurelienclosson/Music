@@ -1,0 +1,182 @@
+name: seaowstack
+
+services:
+  seaowcaddy:
+    image: caddy:2-alpine
+    container_name: seaowcaddy
+    network_mode: host
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    volumes:
+      - ${CADDYFILE_PATH:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - /opt/seaow/caddydata:/data
+      - /opt/seaow/caddyconfig:/config
+    depends_on:
+      seaowweb:
+        condition: service_healthy
+      seaowupdates:
+        condition: service_healthy
+      seaowtogether:
+        condition: service_healthy
+      seaowapi:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  seaowweb:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+    image: seaowweb:latest
+    container_name: seaowweb
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    environment:
+      NODE_ENV: production
+      PORT: "8101"
+      HOST: "0.0.0.0"
+    ports:
+      - "127.0.0.1:8101:8101"
+    networks:
+      - seaownet
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  seaowupdates:
+    build:
+      context: ../updates
+      dockerfile: Dockerfile
+    image: seaowupdates:latest
+    container_name: seaowupdates
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    environment:
+      NODE_ENV: production
+      PORT: "8102"
+      HOST: "0.0.0.0"
+      UPDATES_DIR: /data/updates
+      WEB_UPSTREAM: http://seaowweb:8101
+    volumes:
+      - /opt/seaow/updates:/data/updates:ro
+    ports:
+      - "127.0.0.1:8102:8102"
+    networks:
+      - seaownet
+    depends_on:
+      seaowweb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  seaowtogether:
+    build:
+      context: ../together
+      dockerfile: Dockerfile
+    image: seaowtogether:latest
+    container_name: seaowtogether
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      ALLOW_DEV_ORIGIN: "false"
+    ports:
+      - "127.0.0.1:8103:8080"
+    networks:
+      - seaownet
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  seaowapi:
+    build:
+      context: ../api
+      dockerfile: Dockerfile
+    image: seaowapi:latest
+    container_name: seaowapi
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    environment:
+      NODE_ENV: production
+      PORT: "8104"
+      HOST: "0.0.0.0"
+      SQLITE_PATH: /data/connect.sqlite3
+    volumes:
+      - /opt/seaow/apidata:/data
+    ports:
+      - "127.0.0.1:8104:8104"
+    networks:
+      - seaownet
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8104/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  seaownet:
+    driver: bridge

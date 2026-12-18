@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Store-compliant flavor (Samsung Galaxy Store & Google Play):
+         Explicitly forbids sideloading permissions so Auto Blocker never interferes. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"
+        tools:node="remove" />
+
+    <application>
+        <meta-data
+            android:name="com.seaow.music.DISTRIBUTION"
+            android:value="store"
+            tools:replace="android:value" />
+    </application>
+</manifest>

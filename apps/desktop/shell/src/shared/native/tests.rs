@@ -1,0 +1,334 @@
+//! Unit tests for direct InnerTube stream extraction, challenge solver sandboxing,
+//! format selection, playback tracking URL allowlists, and client failover policies.
+
+use std::path::Path;
+use std::process::Command;
+
+use reqwest::{header, Client};
+use serde_json::json;
+
+use crate::audio::Quality;
+
+use super::formats::{
+    best_audio, best_video, best_video_with_ceiling, build_mobile_player_request,
+    choose_client_order, format_playability_error, needs_session_reload, number_after,
+    parse_config, parse_iframe_api_player_path, percent_decode, percent_encode, playability_issue,
+    playback_ping_url, player_id, query_value, random_cpn, read_format, with_params, StreamClient,
+    MOBILE_CLIENT_VERSION, MOBILE_PLAYER_API, MOBILE_USER_AGENT,
+};
+use super::solver::{solver_script, web_solver_bundle};
+use super::Native;
+
+#[test]
+fn the_page_gives_version_visitor_and_player_script() {
+    let page = r#"x"VISITOR_DATA":"Cgt%3D%3D","INNERTUBE_CONTEXT_CLIENT_VERSION":"1.20261006.10.00",y <script src="/s/player/5203c085/player_es6.vflset/en_US/base.js" nonce="a">"#;
+    let c = parse_config(page).unwrap();
+    assert_eq!(c.client_version, "1.20261006.10.00");
+    assert_eq!(c.visitor_data, "Cgt%3D%3D");
+    assert_eq!(c.player_path, "/s/player/5203c085/player_es6.vflset/en_US/base.js");
+    assert_eq!(player_id(&c.player_path), Some("5203c085"));
+    assert!(parse_config("nothing here").is_none());
+}
+
+#[test]
+fn the_signature_timestamp_is_found_after_its_name() {
+    assert_eq!(number_after("a,signatureTimestamp:20732,b", "signatureTimestamp"), Some(20732));
+    assert_eq!(number_after("signatureTimestamp = 1,sts:20732;", "signatureTimestamp"), None, "too short to be one");
+    assert_eq!(number_after("x sts=20733", "sts"), Some(20733));
+}
+
+#[test]
+fn a_ciphered_format_is_taken_apart() {
+    let f = json!({"signatureCipher": "s=AB%3DCD&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fexpire%3D4102444800%26n%3Dxyz%26c%3DWEB_REMIX"});
+    let read = read_format(&f).unwrap();
+    assert_eq!(read.signature.as_deref(), Some("AB=CD"));
+    assert_eq!(read.parameter, "sig");
+    assert_eq!(read.url, "https://rr1.googlevideo.com/videoplayback?expire=4102444800&n=xyz&c=WEB_REMIX");
+    assert_eq!(query_value(&read.url, "n").as_deref(), Some("xyz"));
+    let plain = read_format(&json!({"url": "https://a/b?c=1"})).unwrap();
+    assert_eq!((plain.signature, plain.url.as_str()), (None, "https://a/b?c=1"));
+    assert!(read_format(&json!({})).is_none());
+}
+
+#[test]
+fn solved_values_replace_or_join_the_other_parameters_untouched() {
+    let url = with_params("https://a/v?expire=1&n=old&x=a%2Bb", &[("n", "new value"), ("sig", "A=B/C")]);
+    assert_eq!(url, "https://a/v?expire=1&n=new%20value&x=a%2Bb&sig=A%3DB%2FC");
+    assert_eq!(with_params("https://a/v", &[("k", "1")]), "https://a/v?k=1");
+}
+
+#[test]
+fn playback_tracking_accepts_only_the_youtube_https_host_family() {
+    for raw in [
+        "https://youtube.com/api/stats/playback",
+        "https://s.youtube.com/api/stats/playback",
+        "https://www.youtube.com/api/stats/playback",
+        "https://music.youtube.com/api/stats/playback",
+        "https://a.b.youtube.com/api/stats/playback",
+        "HTTPS://MUSIC.YOUTUBE.COM:443/api/stats/playback",
+    ] {
+        assert!(playback_ping_url(raw).is_some(), "legitimate destination refused: {raw}");
+    }
+}
+
+#[test]
+fn playback_tracking_refuses_external_ambiguous_or_nonstandard_destinations() {
+    for raw in [
+        "http://s.youtube.com/api/stats/playback",
+        "https://s.youtube.com:80/api/stats/playback",
+        "https://s.youtube.com:8443/api/stats/playback",
+        "https://youtube.com.evil.example/api/stats/playback",
+        "https://notyoutube.com/api/stats/playback",
+        "https://youtube-com.example/api/stats/playback",
+        "https://www.google.com/api/stats/playback",
+        "https://youtu.be/api/stats/playback",
+        "https://127.0.0.1/api/stats/playback",
+        "https://[::1]/api/stats/playback",
+        "https://youtube.com@evil.example/api/stats/playback",
+        "https://user:secret@s.youtube.com/api/stats/playback",
+        "https://user@s.youtube.com/api/stats/playback",
+        "https://@s.youtube.com/api/stats/playback",
+        "https://:@s.youtube.com/api/stats/playback",
+        "https://.youtube.com/api/stats/playback",
+        "https://a..youtube.com/api/stats/playback",
+        "https://-a.youtube.com/api/stats/playback",
+        "https://youtube.com./api/stats/playback",
+        "//s.youtube.com/api/stats/playback",
+        "https:s.youtube.com/api/stats/playback",
+        " https://s.youtube.com/api/stats/playback",
+        "https://s.you\ntube.com/api/stats/playback",
+        "javascript:alert(1)",
+        "invalid",
+    ] {
+        assert!(playback_ping_url(raw).is_none(), "unsafe destination accepted: {raw}");
+    }
+}
+
+#[test]
+fn playback_tracking_preserves_signed_queries_and_the_playback_nonce() {
+    let raw = "https://s.youtube.com/api/stats/playback?ei=signed%2Bvalue%3D&x=a%2fb&x=second&cpn=old&next=https%3A%2F%2Foutside.example";
+    let updated = with_params(raw, &[("ver", "2"), ("cpn", "new-cpn_123-4567")]);
+    let checked = playback_ping_url(&updated).unwrap();
+    assert_eq!(checked.as_str(), updated);
+    assert_eq!(checked.query(), Some("ei=signed%2Bvalue%3D&x=a%2fb&x=second&cpn=new-cpn_123-4567&next=https%3A%2F%2Foutside.example&ver=2"));
+    assert_eq!(query_value(checked.as_str(), "cpn").as_deref(), Some("new-cpn_123-4567"));
+}
+
+#[test]
+fn lower_qualities_stay_under_their_ceiling() {
+    let response = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "audio/mp4", "bitrate": 48_000, "itag": 139},
+        {"mimeType": "audio/webm", "bitrate": 70_000, "itag": 250},
+        {"mimeType": "audio/webm", "bitrate": 136_000, "itag": 251},
+        {"mimeType": "audio/webm", "bitrate": 270_000, "itag": 774},
+    ]}});
+    assert_eq!(best_audio(&response, Quality::Low).unwrap()["itag"], 250);
+    assert_eq!(best_audio(&response, Quality::Normal).unwrap()["itag"], 251);
+    assert_eq!(best_audio(&response, Quality::High).unwrap()["itag"], 774);
+    let heavy = json!({"streamingData": {"adaptiveFormats": [{"mimeType": "audio/webm", "bitrate": 270_000, "itag": 774}]}});
+    assert_eq!(best_audio(&heavy, Quality::Low).unwrap()["itag"], 774, "the lightest there is when none fits");
+}
+
+#[test]
+fn the_best_audio_format_is_the_one_with_the_highest_bitrate() {
+    let response = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "video/mp4", "bitrate": 9_000_000, "itag": 1},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 136_000, "itag": 251},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 270_000, "itag": 774},
+    ]}});
+    assert_eq!(best_audio(&response, Quality::High).unwrap()["itag"], 774);
+    assert!(best_audio(&json!({}), Quality::High).is_none());
+}
+
+#[test]
+fn the_picture_is_the_tallest_that_fits_in_h264_and_muxed_formats_are_the_last_resort() {
+    let response = json!({"streamingData": {
+        "adaptiveFormats": [
+            {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130_000, "itag": 140},
+            {"mimeType": "video/mp4; codecs=\"av01.0.08M.08\"", "height": 1080, "bitrate": 4_000_000, "itag": 399},
+            {"mimeType": "video/mp4; codecs=\"avc1.640028\"", "height": 1080, "bitrate": 2_000_000, "itag": 137},
+            {"mimeType": "video/webm; codecs=\"vp9\"", "height": 1080, "bitrate": 1_500_000, "itag": 248},
+            {"mimeType": "video/mp4; codecs=\"avc1.640028\"", "height": 720, "bitrate": 1_000_000, "itag": 136},
+            {"mimeType": "video/mp4; codecs=\"av01\"", "height": 2160, "bitrate": 9_000_000, "itag": 701}],
+        "formats": [{"mimeType": "video/mp4", "height": 360, "itag": 18}]}});
+    let (best, muxed) = best_video(&response).unwrap();
+    assert_eq!((best["itag"].as_u64(), muxed), (Some(137), false));
+    let (best_720, muxed_720) = best_video_with_ceiling(&response, Some(720)).unwrap();
+    assert_eq!((best_720["itag"].as_u64(), muxed_720), (Some(136), false));
+    let only_muxed = json!({"streamingData": {"adaptiveFormats": [{"mimeType": "audio/mp4", "bitrate": 1}], "formats": [{"mimeType": "video/mp4", "height": 360, "itag": 18}, {"mimeType": "video/mp4", "height": 240, "itag": 17}]}});
+    let (best, muxed) = best_video(&only_muxed).unwrap();
+    assert_eq!((best["itag"].as_u64(), muxed), (Some(18), true));
+    assert!(best_video(&json!({"streamingData": {}})).is_none());
+}
+
+#[test]
+fn percent_coding_round_trips() {
+    assert_eq!(percent_decode("a%20b+c%3D"), "a b c=");
+    assert_eq!(percent_decode("100%"), "100%");
+    assert_eq!(percent_decode(&percent_encode("é=/ +")), "é=/ +");
+}
+
+#[test]
+fn playback_nonces_are_sixteen_url_safe_characters_and_differ() {
+    let (a, b) = (random_cpn(), random_cpn());
+    assert_eq!(a.len(), 16);
+    assert!(a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'));
+    assert_ne!(a, b);
+}
+
+#[test]
+fn best_audio_excludes_drm_and_unsupported_surround_codecs() {
+    let response = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 270_000, "drmFamilies": ["WIDEVINE"], "itag": 774},
+        {"mimeType": "audio/mp4; codecs=\"ec-3\"", "bitrate": 384_000, "audioChannels": 6, "itag": 328},
+        {"mimeType": "audio/mp4; codecs=\"ac-3\"", "bitrate": 384_000, "audioChannels": 6, "itag": 327},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 136_000, "audioChannels": 2, "itag": 251},
+        {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256_000, "audioChannels": 2, "itag": 141},
+    ]}});
+    assert_eq!(best_audio(&response, Quality::High).unwrap()["itag"], 141);
+    assert_eq!(best_audio(&response, Quality::Normal).unwrap()["itag"], 251);
+
+    let drm_only = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 270_000, "drmFamilies": ["WIDEVINE"], "itag": 774},
+    ]}});
+    assert!(best_audio(&drm_only, Quality::High).is_none());
+}
+
+#[test]
+fn iframe_api_player_path_is_extracted_cleanly() {
+    let script = r#"var x = "https:\/\/www.youtube.com\/s\/player\/b6fad11a\/www-widgetapi.vflset\/www-widgetapi.js";"#;
+    assert_eq!(
+        parse_iframe_api_player_path(&script.replace("\\/", "/")).as_deref(),
+        Some("/s/player/b6fad11a/player_ias.vflset/en_US/base.js")
+    );
+    assert!(parse_iframe_api_player_path("no player here").is_none());
+}
+
+#[test]
+fn the_solver_script_holds_the_bundles_and_the_worker() {
+    let script = solver_script();
+    assert!(script.contains("var lib=") && script.contains("var jsc=") && script.contains("op === \"solve\""));
+}
+
+#[test]
+fn web_solver_bundle_sandboxes_global_location_for_webview() {
+    let bundle = web_solver_bundle();
+    assert!(bundle.contains("var lib=") && bundle.contains("var jsc="));
+    assert!(!bundle.contains("globalThis.location ="));
+    assert!(bundle.contains("var __yt_real = Function(\"return this\")()"));
+    assert!(bundle.contains("t.functions=n") || bundle.contains("o.functions=t"));
+    assert!(bundle.contains("typeof jsc.default === \"function\""));
+
+    let deno_bin = if cfg!(windows) { "deno.exe" } else { "deno" };
+    let deno_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("playback").join(deno_bin);
+    if deno_path.is_file() {
+        let test_js = format!(
+            "{bundle}\n{}",
+            r#"
+            Object.defineProperty(globalThis, "location", {
+                configurable: true,
+                get() { return { hostname: "tauri.localhost" }; },
+                set() { throw new Error("FATAL: real globalThis.location was mutated!"); }
+            });
+            const samplePlayer = 'var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){if(window.location.hostname==="www.youtube.com"){this.m.s=this.m.s?this.m.s.split("").reverse().join(""):null;this.m.n=this.m.n?"ok_"+this.m.n:null}};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);';
+            const out = jsc({ type: "player", player: samplePlayer, requests: [], output_preprocessed: true });
+            if (!out || !out.preprocessed_player) throw new Error("missing preprocessed_player");
+            const fns = { n: null, sig: null };
+            new Function("_result", out.preprocessed_player)(fns);
+            if (typeof fns.sig !== "function" || typeof fns.n !== "function") throw new Error("failed to extract solver functions");
+            if (fns.sig("abcd") !== "dcba") throw new Error("unexpected sig result: " + fns.sig("abcd"));
+            if (fns.n("123") !== "ok_123") throw new Error("unexpected n result: " + fns.n("123"));
+            if (globalThis.location.hostname !== "tauri.localhost") throw new Error("real location changed");
+            "#
+        );
+        let tmp = std::env::temp_dir().join("seaow-web-solver-test.js");
+        std::fs::write(&tmp, test_js).expect("write test js");
+        let status = Command::new(&deno_path)
+            .args(["run", "--quiet", "--no-prompt", "--no-lock", "--no-config", "--no-remote", "--no-npm"])
+            .arg(&tmp)
+            .status()
+            .expect("run deno");
+        let _ = std::fs::remove_file(&tmp);
+        assert!(status.success(), "web_solver_bundle execution in Deno failed");
+    }
+}
+
+#[test]
+fn client_order_prioritizes_web_remix_when_js_runtime_exists_and_flips_on_playback_failure() {
+    assert_eq!(choose_client_order(true, None), [StreamClient::WebRemix, StreamClient::AndroidVr]);
+    assert_eq!(choose_client_order(false, None), [StreamClient::AndroidVr, StreamClient::WebRemix]);
+    assert_eq!(StreamClient::WebRemix.log_name(), "WEB_REMIX");
+    assert_eq!(StreamClient::AndroidVr.log_name(), "ANDROID_VR");
+
+    let native = Native::new(crate::auth::Auth::new(std::env::temp_dir()), std::env::temp_dir());
+    native.record_client_used("trackA", StreamClient::WebRemix);
+    native.note_playback_failure("trackA");
+    let state_a = native.client_prefs.lock().unwrap().get("trackA").copied();
+    assert_eq!(choose_client_order(true, state_a), [StreamClient::AndroidVr, StreamClient::WebRemix]);
+
+    native.record_client_used("trackB", StreamClient::AndroidVr);
+    native.note_playback_failure("trackB");
+    let state_b = native.client_prefs.lock().unwrap().get("trackB").copied();
+    assert_eq!(choose_client_order(false, state_b), [StreamClient::WebRemix, StreamClient::AndroidVr]);
+
+    native.reset();
+    assert!(native.client_prefs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn mobile_player_request_targets_youtube_without_web_cookies_or_auth() {
+    let client = Client::new();
+    let req = build_mobile_player_request(&client, "dQw4w9WgXcQ").build().expect("valid request");
+    assert_eq!(req.url().as_str(), MOBILE_PLAYER_API);
+    assert_eq!(req.url().host_str(), Some("www.youtube.com"));
+
+    let headers = req.headers();
+    assert_eq!(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()), Some(MOBILE_USER_AGENT));
+    assert_eq!(headers.get("X-YouTube-Client-Name").and_then(|v| v.to_str().ok()), Some("28"));
+    assert_eq!(headers.get("X-YouTube-Client-Version").and_then(|v| v.to_str().ok()), Some(MOBILE_CLIENT_VERSION));
+    for forbidden in [
+        header::COOKIE.as_str(),
+        header::AUTHORIZATION.as_str(),
+        header::ORIGIN.as_str(),
+        "x-origin",
+        "x-goog-authuser",
+        "x-goog-pageid",
+    ] {
+        assert!(headers.get(forbidden).is_none(), "ANDROID_VR request must omit {forbidden}");
+    }
+}
+
+#[test]
+fn playability_issue_extracts_status_sanitized_reason_and_reload_signal() {
+    assert!(playability_issue(&json!({"playabilityStatus": {"status": "OK"}})).is_none());
+
+    let reload_payload = json!({
+        "playabilityStatus": {
+            "status": "UNPLAYABLE",
+            "reason": "The page needs\nto be   reloaded."
+        }
+    });
+    let (status, reason) = playability_issue(&reload_payload).unwrap();
+    assert_eq!(status, "UNPLAYABLE");
+    assert_eq!(reason.as_deref(), Some("The page needs to be reloaded."));
+    assert!(needs_session_reload(status, reason.as_deref()));
+    assert_eq!(
+        format_playability_error("track", status, reason.as_deref()),
+        "track not playable (UNPLAYABLE: The page needs to be reloaded.)"
+    );
+
+    let nested_payload = json!({
+        "playabilityStatus": {
+            "status": "UNPLAYABLE",
+            "errorScreen": {
+                "playerErrorMessageRenderer": {
+                    "reason": {"simpleText": "Video unavailable"}
+                }
+            }
+        }
+    });
+    let (status, reason) = playability_issue(&nested_payload).unwrap();
+    assert_eq!(status, "UNPLAYABLE");
+    assert_eq!(reason.as_deref(), Some("Video unavailable"));
+    assert!(!needs_session_reload(status, reason.as_deref()));
+}

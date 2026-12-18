@@ -1,0 +1,33 @@
+{
+	email aurelien@seaow.com
+}
+
+seaow.com, www.seaow.com {
+	reverse_proxy 127.0.0.1:8101
+}
+
+cdn.seaow.com, music.seaow.com {
+	reverse_proxy 127.0.0.1:8102 {
+		flush_interval -1
+	}
+}
+
+together.seaow.com {
+	reverse_proxy 127.0.0.1:8103 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+
+api.seaow.com {
+	reverse_proxy 127.0.0.1:8104 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}

@@ -1,0 +1,35 @@
+{
+    "name": "seaowmusicweb",
+    "private": true,
+    "version": "1.0.5",
+    "type": "module",
+    "scripts": {
+        "dev": "vite dev --port 5183 --strictPort",
+        "build": "vite build",
+        "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+        "test": "node --experimental-vm-modules --test tests/frontendRegressions.test.mjs tests/desktopWindowControls.test.mjs tests/contextMenu.test.mjs tests/dialogRegressions.test.mjs tests/popoverBehavior.test.mjs tests/searchControls.test.mjs tests/creditNavigation.test.mjs tests/catalogMetadata.test.mjs tests/coverSync.test.mjs tests/libraryStates.test.mjs tests/playerUiRegressions.test.mjs tests/linuxPackaging.test.mjs tests/authUi.test.mjs tests/coverLoading.test.mjs tests/navigationWarmup.test.mjs tests/playerPrefetch.test.mjs tests/playerMotion.test.mjs tests/sidebarResize.test.mjs tests/displayDensity.test.mjs tests/densitySettings.test.mjs tests/offlineProgress.test.mjs tests/downloadProgressUi.test.mjs tests/collectionDownloadUi.test.mjs tests/accountProfile.test.mjs tests/accountServiceBootstrap.test.mjs tests/accountServices.test.mjs tests/playerSave.test.mjs tests/androidPlayerReload.test.mjs tests/securityHardening.test.mjs tests/queuePriorityAndMobilePenpot.test.mjs"
+    },
+    "devDependencies": {
+        "@sveltejs/adapter-static": "^4.0.0",
+        "@sveltejs/kit": "^3.0.1",
+        "@sveltejs/vite-plugin-svelte": "^7.3.1",
+        "@tailwindcss/vite": "^4.3.3",
+        "@tauri-apps/cli": "^2.12.1",
+        "svelte": "^5.57.2",
+        "svelte-check": "^4.7.6",
+        "tailwindcss": "^4.3.3",
+        "typescript": "^6.0.3",
+        "vite": "^8.3.3"
+    },
+    "dependencies": {
+        "@tauri-apps/api": "^2.12.1",
+        "jsqr": "^1.4.0"
+    },
+    "imports": {
+        "#lib": "./src/lib/index.ts",
+        "#lib/*": "./src/lib/*",
+        "#desktop/*": "./src/lib/desktop/*",
+        "#mobile/*": "./src/lib/mobile/*",
+        "#shared/*": "./src/lib/shared/*"
+    }
+}
