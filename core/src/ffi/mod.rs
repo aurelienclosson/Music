@@ -1,4 +1,54 @@
-//! Future UniFFI bridge boundary for native Kotlin (Android) and Swift bindings.
+//! Zero-Tauri UniFFI bridge boundary (`seaowcore`) for native Android (Kotlin) and future Swift
+//! targets.
 //!
-//! Keeps `seaowcore` free of proc-macro overhead while the transitional Tauri Android shell
-//! remains active, while fixing the module path prescribed by `CONTRIBUTING.md`.
+//! Exposes strongly-typed, FFI-safe records, enums, errors, and exported functions delegating
+//! directly to `seaowcore`'s pure Rust domain modules:
+//! - [`audio`]: 10-band EQ presets, band clamping, loudness normalization, and equal-power crossfade.
+//! - [`catalog`]: InnerTube JSON parsers for Home, Explore, Search, Album, Playlist, Artist, and Lyrics.
+//! - [`offline`]: Authenticated `.seao` v2 AEAD container encryption, 64 KiB range decryption, HTTP
+//!   byte-range parsing, and SSRF-safe media URL allowlists.
+//! - [`platform`]: Canonical `Seaow/Music` storage path resolution, Seaow Connect snapshot/command
+//!   JSON framing, and Last.fm parameter validation & RFC 1321 signature helpers.
+
+pub mod audio;
+pub mod catalog;
+pub mod offline;
+pub mod platform;
+
+#[cfg(test)]
+mod tests;
+
+pub use audio::*;
+pub use catalog::*;
+pub use offline::*;
+pub use platform::*;
+
+/// Unified FFI error boundary surfaced as `FfiException` in generated Kotlin bindings.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum FfiError {
+    /// Malformed or unexpected JSON input passed across the FFI boundary.
+    #[error("Invalid JSON payload: {reason}")]
+    InvalidJson { reason: String },
+
+    /// Caller supplied an out-of-range, empty, or unsafe parameter.
+    #[error("Invalid parameter: {reason}")]
+    InvalidArgument { reason: String },
+
+    /// AEAD authentication, HKDF derivation, or CSPRNG failure.
+    #[error("Cryptography failure: {reason}")]
+    Crypto { reason: String },
+
+    /// Requested byte slice or HTTP `Range` header lies outside the payload bounds.
+    #[error("Byte range not satisfiable: {reason}")]
+    RangeNotSatisfiable { reason: String },
+
+    /// Underlying filesystem read/write error.
+    #[error("I/O error: {reason}")]
+    Io { reason: String },
+}
+
+/// Returns the semantic version of the compiled `seaowcore` library.
+#[uniffi::export]
+pub fn ffi_core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}

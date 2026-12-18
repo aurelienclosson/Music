@@ -8,7 +8,9 @@
 //! - [`library`]: Private owner-only filesystem helpers and cross-platform `Seaow/Music` paths.
 //! - [`offline`]: Authenticated `.seao` v2 AEAD offline container cryptography and byte-range access.
 //! - [`sync`]: External account & scrobbling clients (Last.fm HTTPS API).
-//! - [`ffi`]: Future UniFFI bridge boundary for Kotlin / Swift native bindings.
+//! - [`ffi`]: Zero-Tauri UniFFI bridge boundary for native Kotlin (Android) and Swift bindings.
+
+uniffi::setup_scaffolding!("seaowcore");
 
 pub mod audio;
 pub mod catalog;

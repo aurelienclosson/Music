@@ -1,0 +1,393 @@
+package com.seaow.music.ui.components
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.seaow.music.theme.SeaowTheme
+import com.seaow.music.theme.seaowOpticalPlayOffset
+import com.seaow.music.theme.toComposeColor
+
+/**
+ * Unified vector icon language for Seaow Music Native Android (Jetpack Compose).
+ *
+ * Implements the non-negotiable Seaow icon invariants (`CONTRIBUTING.md` & `MobileStatusIcon.svelte`):
+ * - **`download-done`** ([SeaowDownloadDoneIcon]): green `$accent-success` arrow/tray + solid green
+ *   circular badge + crisp white checkmark (`#FFFFFF`).
+ * - **`playlist-done`** ([SeaowPlaylistDoneIcon]): green `$accent-success` list lines + solid green
+ *   circular badge + crisp white checkmark (`#FFFFFF`), contrasted against neutral [SeaowListPlusIcon].
+ * - Zero dependency on bulky icon font packs or missing Unicode glyphs.
+ */
+object SeaowIcons {
+    private val BadgeCheckWhite = Color(0xFFFFFFFF)
+
+    @Composable
+    fun DownloadDone(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+        val success = SeaowTheme.palette.accentSuccess.toComposeColor()
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.1f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+            val arrow = Path().apply {
+                moveTo(11f * s, 3.75f * s)
+                lineTo(11f * s, 13.5f * s)
+                moveTo(11f * s, 13.5f * s)
+                lineTo(7.5f * s, 10f * s)
+                moveTo(11f * s, 13.5f * s)
+                lineTo(14.5f * s, 10f * s)
+                moveTo(4.5f * s, 16.5f * s)
+                lineTo(4.5f * s, 18.5f * s)
+                lineTo(11.5f * s, 18.5f * s)
+            }
+            drawPath(arrow, color = success, style = stroke)
+            drawSuccessBadge(centerX = 17.5f * s, centerY = 17.5f * s, radius = 5.5f * s, scale = s, badgeColor = success)
+        }
+    }
+
+    @Composable
+    fun DownloadIdle(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.1f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val path = Path().apply {
+                moveTo(12f * s, 4f * s)
+                lineTo(12f * s, 14.5f * s)
+                moveTo(12f * s, 14.5f * s)
+                lineTo(8.25f * s, 10.75f * s)
+                moveTo(12f * s, 14.5f * s)
+                lineTo(15.75f * s, 10.75f * s)
+                moveTo(5f * s, 17.5f * s)
+                lineTo(5f * s, 19.5f * s)
+                lineTo(19f * s, 19.5f * s)
+                lineTo(19f * s, 17.5f * s)
+            }
+            drawPath(path, color = tint, style = stroke)
+        }
+    }
+
+    @Composable
+    fun PlaylistDone(modifier: Modifier = Modifier, size: Dp = 20.dp) {
+        val success = SeaowTheme.palette.accentSuccess.toComposeColor()
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val strokeWidth = 2.15f * s
+            drawLine(success, Offset(3.75f * s, 6.5f * s), Offset(18.25f * s, 6.5f * s), strokeWidth, StrokeCap.Round)
+            drawLine(success, Offset(3.75f * s, 11.5f * s), Offset(15.25f * s, 11.5f * s), strokeWidth, StrokeCap.Round)
+            drawLine(success, Offset(3.75f * s, 16.5f * s), Offset(11.25f * s, 16.5f * s), strokeWidth, StrokeCap.Round)
+            drawSuccessBadge(centerX = 17.5f * s, centerY = 17.25f * s, radius = 5.5f * s, scale = s, badgeColor = success)
+        }
+    }
+
+    @Composable
+    fun ListPlus(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val strokeWidth = 2.15f * s
+            drawLine(tint, Offset(3.75f * s, 6.5f * s), Offset(19.25f * s, 6.5f * s), strokeWidth, StrokeCap.Round)
+            drawLine(tint, Offset(3.75f * s, 11.5f * s), Offset(19.25f * s, 11.5f * s), strokeWidth, StrokeCap.Round)
+            drawLine(tint, Offset(3.75f * s, 16.5f * s), Offset(12.5f * s, 16.5f * s), strokeWidth, StrokeCap.Round)
+            drawLine(tint, Offset(17.5f * s, 13.75f * s), Offset(17.5f * s, 20.25f * s), strokeWidth, StrokeCap.Round)
+            drawLine(tint, Offset(14.25f * s, 17f * s), Offset(20.75f * s, 17f * s), strokeWidth, StrokeCap.Round)
+        }
+    }
+
+    @Composable
+    fun Heart(
+        liked: Boolean,
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp
+    ) {
+        val color = if (liked) {
+            SeaowTheme.palette.accentHeart.toComposeColor()
+        } else {
+            SeaowTheme.palette.inkSecondary.toComposeColor()
+        }
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val heart = Path().apply {
+                moveTo(12f * s, 20.2f * s)
+                cubicTo(7f * s, 16.4f * s, 3.2f * s, 13f * s, 3.2f * s, 8.6f * s)
+                cubicTo(3.2f * s, 5.7f * s, 5.5f * s, 3.6f * s, 8.2f * s, 3.6f * s)
+                cubicTo(9.9f * s, 3.6f * s, 11.2f * s, 4.4f * s, 12f * s, 5.7f * s)
+                cubicTo(12.8f * s, 4.4f * s, 14.1f * s, 3.6f * s, 15.8f * s, 3.6f * s)
+                cubicTo(18.5f * s, 3.6f * s, 20.8f * s, 5.7f * s, 20.8f * s, 8.6f * s)
+                cubicTo(20.8f * s, 13f * s, 17f * s, 16.4f * s, 12f * s, 20.2f * s)
+                close()
+            }
+            if (liked) {
+                drawPath(heart, color = color)
+            } else {
+                drawPath(
+                    heart,
+                    color = color,
+                    style = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun MoreVertical(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val r = 1.65f * s
+            drawCircle(tint, radius = r, center = Offset(12f * s, 5.5f * s))
+            drawCircle(tint, radius = r, center = Offset(12f * s, 12f * s))
+            drawCircle(tint, radius = r, center = Offset(12f * s, 18.5f * s))
+        }
+    }
+
+    @Composable
+    fun PlayPause(
+        playing: Boolean,
+        modifier: Modifier = Modifier,
+        size: Dp = 28.dp,
+        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+    ) {
+        val opticalModifier = if (playing) modifier.size(size) else modifier.seaowOpticalPlayOffset(size).size(size)
+        Canvas(modifier = opticalModifier) {
+            val s = this.size.minDimension / 24f
+            if (playing) {
+                val barWidth = 4.2f * s
+                val barHeight = 14.5f * s
+                val top = 4.75f * s
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(5.6f * s, top),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(1.5f * s, 1.5f * s)
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(14.2f * s, top),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(1.5f * s, 1.5f * s)
+                )
+            } else {
+                val tri = Path().apply {
+                    moveTo(6.2f * s, 4.4f * s)
+                    lineTo(19.6f * s, 12f * s)
+                    lineTo(6.2f * s, 19.6f * s)
+                    close()
+                }
+                drawPath(tri, color = tint)
+            }
+        }
+    }
+
+    @Composable
+    fun Skip(
+        forward: Boolean,
+        modifier: Modifier = Modifier,
+        size: Dp = 24.dp,
+        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            if (forward) {
+                val tri = Path().apply {
+                    moveTo(4.5f * s, 5.5f * s)
+                    lineTo(15.5f * s, 12f * s)
+                    lineTo(4.5f * s, 18.5f * s)
+                    close()
+                }
+                drawPath(tri, color = tint)
+                drawRoundRect(tint, Offset(17.2f * s, 5.5f * s), Size(2.4f * s, 13f * s), CornerRadius(1.2f * s))
+            } else {
+                drawRoundRect(tint, Offset(4.4f * s, 5.5f * s), Size(2.4f * s, 13f * s), CornerRadius(1.2f * s))
+                val tri = Path().apply {
+                    moveTo(19.5f * s, 5.5f * s)
+                    lineTo(8.5f * s, 12f * s)
+                    lineTo(19.5f * s, 18.5f * s)
+                    close()
+                }
+                drawPath(tri, color = tint)
+            }
+        }
+    }
+
+    @Composable
+    fun ChevronDown(
+        modifier: Modifier = Modifier,
+        size: Dp = 22.dp,
+        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val path = Path().apply {
+                moveTo(5.5f * s, 9.2f * s)
+                lineTo(12f * s, 15.6f * s)
+                lineTo(18.5f * s, 9.2f * s)
+            }
+            drawPath(path, tint, style = Stroke(width = 2.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+
+    @Composable
+    fun Close(
+        modifier: Modifier = Modifier,
+        size: Dp = 18.dp,
+        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val w = 2.2f * s
+            drawLine(tint, Offset(6f * s, 6f * s), Offset(18f * s, 18f * s), w, StrokeCap.Round)
+            drawLine(tint, Offset(18f * s, 6f * s), Offset(6f * s, 18f * s), w, StrokeCap.Round)
+        }
+    }
+
+    @Composable
+    fun Check(
+        modifier: Modifier = Modifier,
+        size: Dp = 18.dp,
+        tint: Color = SeaowTheme.palette.accentCrimson.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val path = Path().apply {
+                moveTo(5f * s, 12.6f * s)
+                lineTo(9.8f * s, 17.2f * s)
+                lineTo(19.2f * s, 7.2f * s)
+            }
+            drawPath(path, tint, style = Stroke(width = 2.3f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+
+    @Composable
+    fun DeviceGlyph(
+        kind: String,
+        modifier: Modifier = Modifier,
+        size: Dp = 18.dp,
+        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            when (kind) {
+                "bluetooth" -> {
+                    val bt = Path().apply {
+                        moveTo(7f * s, 7.5f * s)
+                        lineTo(17f * s, 16.5f * s)
+                        lineTo(12f * s, 21f * s)
+                        lineTo(12f * s, 3f * s)
+                        lineTo(17f * s, 7.5f * s)
+                        lineTo(7f * s, 16.5f * s)
+                    }
+                    drawPath(bt, tint, style = stroke)
+                }
+                "desktop", "windows", "linux" -> {
+                    drawRoundRect(tint, Offset(4f * s, 5f * s), Size(16f * s, 10.5f * s), CornerRadius(1.8f * s), stroke)
+                    drawLine(tint, Offset(2.5f * s, 18.5f * s), Offset(21.5f * s, 18.5f * s), 2.1f * s, StrokeCap.Round)
+                }
+                else -> {
+                    drawRoundRect(tint, Offset(6.5f * s, 3.2f * s), Size(11f * s, 17.6f * s), CornerRadius(2.2f * s), stroke)
+                    drawCircle(tint, radius = 1.1f * s, center = Offset(12f * s, 17.8f * s))
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun EqualizerBars(
+        playing: Boolean,
+        modifier: Modifier = Modifier,
+        tint: Color = SeaowTheme.palette.accentCrimson.toComposeColor()
+    ) {
+        val transition = rememberInfiniteTransition(label = "seaowEqBars")
+        val barA by transition.animateFloat(
+            initialValue = 0.32f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eqBarA"
+        )
+        val barB by transition.animateFloat(
+            initialValue = 0.95f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(tween(430, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eqBarB"
+        )
+        val barC by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 0.88f,
+            animationSpec = infiniteRepeatable(tween(610, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "eqBarC"
+        )
+
+        Row(
+            modifier = modifier.height(14.dp).width(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            listOf(barA, barB, barC).forEach { fraction ->
+                val h = if (playing) fraction else 0.35f
+                Box(modifier = Modifier.weight(1f).fillMaxHeight(h)) {
+                    Canvas(modifier = Modifier.fillMaxHeight().width(3.dp)) {
+                        drawRoundRect(
+                            color = tint,
+                            size = this.size,
+                            cornerRadius = CornerRadius(2f, 2f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun DrawScope.drawSuccessBadge(
+        centerX: Float,
+        centerY: Float,
+        radius: Float,
+        scale: Float,
+        badgeColor: Color
+    ) {
+        drawCircle(color = badgeColor, radius = radius, center = Offset(centerX, centerY))
+        val check = Path().apply {
+            moveTo(15.1f * scale, centerY + 0.05f * scale)
+            lineTo(16.75f * scale, centerY + 1.7f * scale)
+            lineTo(20.0f * scale, centerY - 1.7f * scale)
+        }
+        drawPath(
+            path = check,
+            color = BadgeCheckWhite,
+            style = Stroke(width = 2.0f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}

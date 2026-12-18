@@ -51,8 +51,11 @@ $classes = Join-Path $OutputDirectory 'policy-classes'
     (Join-Path $sourceRoot 'AndroidArtworkPolicy.kt') (Join-Path $PSScriptRoot 'AndroidArtworkPolicyTest.kt') `
     (Join-Path $sourceRoot 'AndroidStoragePaths.kt') (Join-Path $PSScriptRoot 'AndroidStoragePathsTest.kt') `
     (Join-Path $sourceRoot 'AndroidDistributionPolicy.kt') (Join-Path $PSScriptRoot 'AndroidDistributionPolicyTest.kt') `
-    (Join-Path $sourceRoot 'AndroidMediaPolicy.kt') (Join-Path $PSScriptRoot 'AndroidMediaPolicyTest.kt')
-if ($LASTEXITCODE -ne 0) { throw 'Kotlin policy compilation failed.' }
+    (Join-Path $sourceRoot 'AndroidMediaPolicy.kt') (Join-Path $PSScriptRoot 'AndroidMediaPolicyTest.kt') `
+    (Join-Path $sourceRoot 'theme/SeaowColors.kt') (Join-Path $sourceRoot 'theme/SeaowTypography.kt') (Join-Path $PSScriptRoot 'SeaowThemeTokensTest.kt') `
+    (Join-Path $sourceRoot 'bridge/SeaowCoreBridge.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreUniffiMapper.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJvmFallback.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreSeaoJvmCrypto.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreConnectJvmJson.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJsonSupport.kt') (Join-Path $PSScriptRoot 'SeaowCoreBridgeTest.kt') `
+    (Join-Path $sourceRoot 'media/SeaowNativePlayerState.kt') (Join-Path $PSScriptRoot 'SeaowNativePlayerStateTest.kt')
+if ($LASTEXITCODE -ne 0) { throw 'Kotlin policy and Tier B domain compilation failed.' }
 & $java -cp "$classes;$stdlib;$junit;$hamcrest" org.junit.runner.JUnitCore `
     com.seaow.music.AndroidUpdatePolicyTest `
     com.seaow.music.AndroidSecurityPolicyTest `
@@ -60,8 +63,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Kotlin policy compilation failed.' }
     com.seaow.music.AndroidArtworkPolicyTest `
     com.seaow.music.AndroidStoragePathsTest `
     com.seaow.music.AndroidDistributionPolicyTest `
-    com.seaow.music.AndroidMediaPolicyTest
-if ($LASTEXITCODE -ne 0) { throw 'Native updater policy tests failed.' }
+    com.seaow.music.AndroidMediaPolicyTest `
+    com.seaow.music.theme.SeaowThemeTokensTest `
+    com.seaow.music.bridge.SeaowCoreBridgeTest `
+    com.seaow.music.media.SeaowNativePlayerStateTest
+if ($LASTEXITCODE -ne 0) { throw 'Native Android policy and Tier B domain tests failed.' }
 
 if ($CheckAndroidApi) {
     $sdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
@@ -72,13 +78,16 @@ if ($CheckAndroidApi) {
 package com.seaow.music
 import android.app.Activity
 object R { object drawable { const val ic_stat_seaow: Int = 0 } }
-class MainActivity : Activity() { companion object { fun dispatchAndroidUpdate(payload: String) {} } }
+class MainActivity : Activity() { companion object { fun dispatchAndroidUpdate(payload: String) { payload.length } } }
 '@, [Text.UTF8Encoding]::new($false))
     & $java -cp $compiler org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$stdlib;$android" -d (Join-Path $OutputDirectory 'android-api-classes') `
         $stub (Join-Path $sourceRoot 'AndroidUpdatePolicy.kt') (Join-Path $sourceRoot 'AndroidUpdateController.kt') (Join-Path $sourceRoot 'AndroidUpdateReceiver.kt') `
         (Join-Path $sourceRoot 'AndroidSecurityPolicy.kt') (Join-Path $sourceRoot 'AndroidAuthPolicy.kt') (Join-Path $sourceRoot 'AndroidArtworkPolicy.kt') `
         (Join-Path $sourceRoot 'AndroidStoragePaths.kt') (Join-Path $sourceRoot 'AndroidDistributionPolicy.kt') `
-        (Join-Path $sourceRoot 'AndroidMediaPolicy.kt')
-    if ($LASTEXITCODE -ne 0) { throw 'Native updater Android API compilation failed.' }
-    Write-Output 'Android API compilation passed (updater controller/receiver, distribution, storage, and security policies with Activity stub, no APK built).'
+        (Join-Path $sourceRoot 'AndroidMediaPolicy.kt') `
+        (Join-Path $sourceRoot 'theme/SeaowColors.kt') (Join-Path $sourceRoot 'theme/SeaowTypography.kt') `
+        (Join-Path $sourceRoot 'bridge/SeaowCoreBridge.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreUniffiMapper.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJvmFallback.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreSeaoJvmCrypto.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreConnectJvmJson.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJsonSupport.kt') `
+        (Join-Path $sourceRoot 'media/SeaowNativePlayerState.kt')
+    if ($LASTEXITCODE -ne 0) { throw 'Native updater and Tier B Android API compilation failed.' }
+    Write-Output 'Android API compilation passed (updater controller/receiver, distribution, storage, security policies, and Tier B theme/bridge/media domain models with Activity stub, no APK built).'
 }

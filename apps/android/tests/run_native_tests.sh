@@ -30,13 +30,25 @@ kotlinc -classpath "$JUNIT_JAR" -d "$OUT_DIR/classes" \
   "$SOURCE_ROOT/AndroidStoragePaths.kt" \
   "$SOURCE_ROOT/AndroidDistributionPolicy.kt" \
   "$SOURCE_ROOT/AndroidMediaPolicy.kt" \
+  "$SOURCE_ROOT/theme/SeaowColors.kt" \
+  "$SOURCE_ROOT/theme/SeaowTypography.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreBridge.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreUniffiMapper.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreJvmFallback.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreSeaoJvmCrypto.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreConnectJvmJson.kt" \
+  "$SOURCE_ROOT/bridge/SeaowCoreJsonSupport.kt" \
+  "$SOURCE_ROOT/media/SeaowNativePlayerState.kt" \
   "$SCRIPT_DIR/AndroidUpdatePolicyTest.kt" \
   "$SCRIPT_DIR/AndroidSecurityPolicyTest.kt" \
   "$SCRIPT_DIR/AndroidAuthPolicyTest.kt" \
   "$SCRIPT_DIR/AndroidArtworkPolicyTest.kt" \
   "$SCRIPT_DIR/AndroidStoragePathsTest.kt" \
   "$SCRIPT_DIR/AndroidDistributionPolicyTest.kt" \
-  "$SCRIPT_DIR/AndroidMediaPolicyTest.kt"
+  "$SCRIPT_DIR/AndroidMediaPolicyTest.kt" \
+  "$SCRIPT_DIR/SeaowThemeTokensTest.kt" \
+  "$SCRIPT_DIR/SeaowCoreBridgeTest.kt" \
+  "$SCRIPT_DIR/SeaowNativePlayerStateTest.kt"
 
 KOTLIN_STDLIB="$(dirname "$(readlink -f "$(command -v kotlinc)")")/../lib/kotlin-stdlib.jar"
 java -cp "$OUT_DIR/classes:$KOTLIN_STDLIB:$JUNIT_JAR:$HAMCREST_JAR" \
@@ -47,4 +59,7 @@ java -cp "$OUT_DIR/classes:$KOTLIN_STDLIB:$JUNIT_JAR:$HAMCREST_JAR" \
   com.seaow.music.AndroidArtworkPolicyTest \
   com.seaow.music.AndroidStoragePathsTest \
   com.seaow.music.AndroidDistributionPolicyTest \
-  com.seaow.music.AndroidMediaPolicyTest
+  com.seaow.music.AndroidMediaPolicyTest \
+  com.seaow.music.theme.SeaowThemeTokensTest \
+  com.seaow.music.bridge.SeaowCoreBridgeTest \
+  com.seaow.music.media.SeaowNativePlayerStateTest
