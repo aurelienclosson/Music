@@ -1,13 +1,12 @@
+<!--
+  Explore route (`/explore`): preserves 100% of Mobile touch discovery layout (< 768px or height < 500px)
+  while delegating Desktop viewports to DesktopExploreView (Penpot N02 v3 · Explorer).
+-->
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { ChartNoAxesColumn, ChevronRight, MicVocal, Smile, Sparkles } from '#lib/icons/index.ts';
 	import { api, isAbort, type MoreView } from '#lib/shared/api.ts';
-	import PageState from '#lib/components/shared/layout/PageState.svelte';
-	import Section from '#lib/components/shared/cards/Section.svelte';
-	import Shelves from '#lib/components/shared/cards/Shelves.svelte';
-	import Button from '#lib/components/shared/ui/Button.svelte';
+	import DesktopExploreView from '#lib/components/desktop/views/DesktopExploreView.svelte';
 	import InfiniteScroll from '#lib/components/shared/ui/InfiniteScroll.svelte';
-	import TrackGrid from '#lib/components/shared/tracks/TrackGrid.svelte';
 	import { t, type Key } from '#lib/shared/i18n.svelte.ts';
 	import { moods } from '#lib/shared/mock.ts';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
@@ -20,14 +19,6 @@
 	import { player } from '#lib/shared/player.svelte.ts';
 	import { inTauri } from '#lib/shared/settings.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
-
-	// Moods and genres are not wired to the service yet: they stay a demo-only block.
-	const entries: { label: Key; icon: typeof Sparkles; hue: number; href: string }[] = [
-		{ label: 'explore.new', icon: Sparkles, hue: 350, href: '/browse/new' },
-		{ label: 'explore.charts', icon: ChartNoAxesColumn, hue: 265, href: '/browse/charts' },
-		{ label: 'search.tab.podcasts', icon: MicVocal, hue: 195, href: '/browse/podcasts' },
-		...(inTauri ? [] : [{ label: 'explore.moods' as Key, icon: Smile, hue: 145, href: '#explore-moods' }])
-	];
 
 	const moodKeys: Record<string, Key> = {
 		Podcasts: 'explore.mood.podcasts',
@@ -74,7 +65,13 @@
 	let loadingMore = $state(false);
 	let moreError = $state(false);
 	let moreController: AbortController | null = null;
-	const hasContent = $derived(Boolean(view && (view.tracks.length > 0 || view.shelves.some((s) => (s.tracks?.length ?? 0) > 0 || s.tiles.length > 0))));
+	const hasContent = $derived(
+		Boolean(
+			view &&
+				(view.tracks.length > 0 ||
+					view.shelves.some((s) => (s.tracks?.length ?? 0) > 0 || s.tiles.length > 0))
+		)
+	);
 
 	function retryExplore() {
 		api.invalidate('browse:explore');
@@ -127,7 +124,11 @@
 				seen.add(track.id);
 				return true;
 			});
-			view = { ...next, tracks: [...previous.tracks, ...extra], shelves: [...previous.shelves, ...next.shelves] };
+			view = {
+				...next,
+				tracks: [...previous.tracks, ...extra],
+				shelves: [...previous.shelves, ...next.shelves]
+			};
 			moreError = next.continuation === previous.continuation;
 			api.setCached('browse:explore', view);
 		} catch (e) {
@@ -140,8 +141,6 @@
 		}
 	}
 
-	const card =
-		'group relative flex h-20 min-w-0 items-center gap-4 overflow-hidden rounded-2xl border border-on-surface/8 bg-surface-container-low/75 px-5 text-left backdrop-blur-xl [box-shadow:var(--seaow-shadow-floating),var(--seaow-glass-inset)] transition-[transform,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:border-primary/35 hover:bg-surface-container/85 focus-visible:border-primary/60 focus-visible:bg-surface-container/85 active:scale-[0.99]';
 	function pickExploreCover(srcView: MoreView | null | undefined, used: Set<string>): string | undefined {
 		if (!srcView) return undefined;
 		for (const shelf of srcView.shelves) {
@@ -166,6 +165,7 @@
 		}
 		return undefined;
 	}
+
 	const mobileCards = $derived.by(() => {
 		const used = new Set<string>();
 		const newCover = pickExploreCover(api.getCached<MoreView>('browse:new'), used) ?? pickExploreCover(view, used);
@@ -354,72 +354,13 @@
 		{/if}
 	</div>
 {:else}
-<div class="rise mb-6">
-	<h1 class="text-[28px] leading-tight font-extrabold tracking-[-0.03em] text-on-surface md:text-[30px]">
-		{t('desktop.explore.heading')}
-	</h1>
-</div>
-
-<div class="space-y-8 pb-6">
-	<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-		{#each mobileCards as mCard (mCard.href)}
-			<a
-				href={mCard.href}
-				class="group relative block h-[108px] overflow-hidden rounded-[18px] border border-outline-variant/65 shadow-sm outline-none transition-[transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-primary/50"
-			>
-				<div class="pointer-events-none absolute inset-0">
-					<Cover hue={mCard.hue} src={mCard.cover} px={420} class="size-full rounded-[18px] transition-transform duration-500 ease-out group-hover:scale-105" />
-				</div>
-				<span
-					aria-hidden="true"
-					class="pointer-events-none absolute inset-0"
-					style="background: linear-gradient(135deg, rgba(10, 10, 14, 0.25) 0%, rgba(10, 10, 14, 0.72) 55%, rgba(10, 10, 14, 0.88) 100%);"
-				></span>
-				<div class="relative z-10 flex h-full items-end justify-between gap-3 p-4 text-left">
-					<div class="min-w-0">
-						<span class="block truncate text-[16px] leading-tight font-bold text-white drop-shadow-xs">{t(mCard.label)}</span>
-						<span class="mt-0.5 block truncate text-[12px] font-medium text-white/80">{t(mCard.subtitle)}</span>
-					</div>
-					<span class="grid size-8 shrink-0 place-items-center rounded-full bg-white/14 text-white backdrop-blur-md transition-transform duration-200 group-hover:translate-x-0.5 group-hover:bg-white/22">
-						<ChevronRight size={16} />
-					</span>
-				</div>
-			</a>
-		{/each}
-	</div>
-
-	{#if !inTauri}
-		<div id="explore-moods" class="scroll-mt-4">
-		<Section title={t('explore.moods')}>
-			<div class="flex flex-wrap gap-2">
-				{#each tags as tag (tag.id)}
-					<a
-						href="/search?q={encodeURIComponent(tag.label)}"
-						class="inline-flex h-10 items-center gap-2.5 rounded-full border border-outline-variant/60 bg-surface-container-low/90 px-4 text-left text-[13px] font-medium text-on-surface transition-colors hover:border-outline-variant hover:bg-surface-container-high"
-					>
-						<span class="size-2 shrink-0 rounded-full" style="background: hsl({tag.hue} 80% 58%)"></span>
-						<span class="truncate">{tag.label}</span>
-					</a>
-				{/each}
-			</div>
-		</Section>
-		</div>
-	{/if}
-
-	{#if status === 'ready' && view}
-		{#if view.tracks.length > 0}
-			<Section title={t('search.tab.tracks')}><TrackGrid tracks={view.tracks} /></Section>
-		{/if}
-		<Shelves shelves={view.shelves} />
-		{#if !hasContent && !view.continuation}
-			<div role="status" class="grid justify-items-center gap-4 py-12 text-center">
-				<p class="text-body-lg text-on-surface-variant">{t('explore.mobileEmpty')}</p>
-				<Button variant="tonal" onclick={retryExplore}>{t('common.retry')}</Button>
-			</div>
-		{/if}
-		<InfiniteScroll hasMore={Boolean(view.continuation)} loading={loadingMore} error={moreError} onloadmore={loadMore} />
-	{:else if status !== 'ready'}
-		<PageState {status} onretry={retryExplore} />
-	{/if}
-</div>
+	<DesktopExploreView
+		{view}
+		{status}
+		{hasContent}
+		{loadingMore}
+		{moreError}
+		onretry={retryExplore}
+		onloadmore={loadMore}
+	/>
 {/if}

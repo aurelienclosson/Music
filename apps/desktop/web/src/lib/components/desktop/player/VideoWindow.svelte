@@ -1,3 +1,7 @@
+<!--
+  Detached floating Desktop Video Clip window (`__SEAOW_VIDEO__`).
+  Synchronizes playback, seek, volume, quality, and borderless fullscreen state with the main Desktop engine.
+-->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';

@@ -50,6 +50,42 @@ export function computeMobilePillCapsule(
 	return { visible: false, fused: false, left: 'calc(33.3333% + 1.333px)', width: 'calc(33.3333% - 2.667px)' };
 }
 
+export interface DesktopPillCapsule {
+	left: string;
+	width: string;
+	focusActive: boolean;
+}
+
+/**
+ * Symmetric 1/3 sliding capsule geometry for the Desktop v3 Sanctuary & Focus 3-tab pill
+ * (`Paroles · Focus · File d'attente`, Penpot N06 v3 & N07 v3).
+ * Guarantees equal 1/3 column widths so `Focus` remains optically centered beneath `Pause`.
+ */
+export function computeDesktopPillCapsule(
+	desktopTab: 'lyrics' | 'next',
+	focusMode: boolean
+): DesktopPillCapsule {
+	if (focusMode) {
+		return {
+			left: 'calc(33.3333% + 1.333px)',
+			width: 'calc(33.3333% - 2.667px)',
+			focusActive: true
+		};
+	}
+	if (desktopTab === 'lyrics') {
+		return {
+			left: '4px',
+			width: 'calc(33.3333% - 2.667px)',
+			focusActive: false
+		};
+	}
+	return {
+		left: 'calc(66.6667% - 1.333px)',
+		width: 'calc(33.3333% - 2.667px)',
+		focusActive: false
+	};
+}
+
 export function loadInitialQueueRatio(): number {
 	if (typeof localStorage === 'undefined') return DEFAULT_QUEUE_RATIO;
 	const raw = Number(localStorage.getItem(QUEUE_RATIO_KEY));

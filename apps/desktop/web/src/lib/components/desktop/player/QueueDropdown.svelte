@@ -1,3 +1,7 @@
+<!--
+  Compact Desktop Queue popover trigger and dropdown dialog.
+  Provides inline upcoming-queue inspection and clear-upcoming controls in compact player contexts.
+-->
 <script lang="ts">
 	import { ListMusic, X } from '#lib/icons/index.ts';
 	import { tick } from 'svelte';

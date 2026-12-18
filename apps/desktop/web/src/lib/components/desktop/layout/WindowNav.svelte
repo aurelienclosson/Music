@@ -1,15 +1,18 @@
+<!--
+  Desktop v3 inline `<` `>` history navigation cluster for TopBar.
+  Tracks browser Navigation API indices (with popstate fallback) and binds Alt+Left / Alt+Right.
+-->
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { ChevronLeft, ChevronRight } from '#lib/icons/index.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
+	import { ui } from '#lib/shared/ui.svelte.ts';
 
-	// Position inside this session's history, so the arrows know when there is somewhere to go.
 	let index = $state(0);
 	let top = $state(0);
 	let firstEntry: number | undefined;
 
-	// Chromium exposes the actual entry indices, including replacements and shallow navigation.
-	// Keep the counter below as a fallback for desktop engines without the Navigation API.
 	type BrowserNavigation = {
 		currentEntry: { index: number } | null;
 		entries(): { index: number }[];
@@ -38,25 +41,53 @@
 	function onKey(e: KeyboardEvent) {
 		if (e.defaultPrevented || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-		// The webview may also handle Alt+Arrow natively; one key press must move only one entry.
 		e.preventDefault();
 		if (e.key === 'ArrowLeft' && index > 0) history.back();
 		else if (e.key === 'ArrowRight' && index < top) history.forward();
 	}
 
+	const path = $derived(page.url.pathname);
+	const onPodcasts = $derived(
+		(path.startsWith('/browse/podcasts') ||
+			path.startsWith('/podcast/') ||
+			path.startsWith('/playlist/MPSP')) &&
+			!ui.expanded
+	);
+
 	const btn =
-		'state flex h-full flex-1 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/12 hover:text-on-surface active:bg-on-surface/18 disabled:pointer-events-none disabled:opacity-35';
-	const size = 16;
+		'state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/[0.07] hover:text-on-surface active:scale-95 disabled:pointer-events-none disabled:opacity-30 cursor-pointer';
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<!-- Fixed to the window's top-left corner: clean 34px floating pill matching the 44px TopBar height. -->
-<nav class="fixed top-[15px] left-[16px] z-[60] hidden md:flex h-[34px] w-[70px] items-center justify-center gap-0.5 rounded-full border border-outline-variant/75 bg-surface-container/90 p-0.5 backdrop-blur-xl [box-shadow:var(--seaow-shadow-floating)]" aria-label={t('nav.label')}>
-	<button type="button" class={btn} disabled={index === 0} onclick={() => history.back()} aria-label={t('nav.back')} title={t('nav.back') + ' (Alt+←)'}>
-		<ChevronLeft {size} />
+<nav data-top-nav aria-label={t('nav.label')} class="flex items-center gap-0.5">
+	<button
+		type="button"
+		class={btn}
+		disabled={index === 0}
+		onclick={() => history.back()}
+		aria-label={t('nav.back')}
+		title="{t('nav.back')} (Alt+←)"
+	>
+		<ChevronLeft size={16} />
 	</button>
-	<button type="button" class={btn} disabled={index >= top} onclick={() => history.forward()} aria-label={t('nav.forward')} title={t('nav.forward') + ' (Alt+→)'}>
-		<ChevronRight {size} />
+	<button
+		type="button"
+		class={btn}
+		disabled={index >= top}
+		onclick={() => history.forward()}
+		aria-label={t('nav.forward')}
+		title="{t('nav.forward')} (Alt+→)"
+	>
+		<ChevronRight size={16} />
 	</button>
+	<a
+		href="/browse/podcasts"
+		tabindex="-1"
+		aria-hidden="true"
+		aria-current={onPodcasts ? 'page' : undefined}
+		class="sr-only"
+	>
+		{t('search.tab.podcasts')}
+	</a>
 </nav>

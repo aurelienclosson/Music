@@ -1,3 +1,8 @@
+<!--
+  Playback progress scrubber shared between Desktop Dock Player and Android player chrome.
+  Decouples 250ms elapsed ticks from parent transport bars and renders the living sinusoidal
+  PixelWave waveform (`1:42 ~~~|─── 3:54`) on Desktop (Penpot N01 v3 / D01 v3).
+-->
 <script lang="ts">
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
 	import MobileSlider from '#lib/components/mobile/ui/MobileSlider.svelte';
@@ -14,13 +19,21 @@
 	});
 </script>
 
-<!-- Progress: Decoupled to isolate 250ms elapsed timer ticks from PlayerBar.
-     Desktop renders the unified live PixelWave scrubber (Penpot N01/D01). -->
-<div class="flex items-center gap-2.5 text-[11px] font-medium text-on-surface-variant tabular-nums">
-	<span class="w-8 text-right">{fmt(currentPos)}</span>
+<div class="flex w-full items-center gap-2 text-[10.5px] font-medium text-on-surface-variant tabular-nums">
+	<span class="w-7 shrink-0 text-right">{fmt(currentPos)}</span>
 	{#if isAndroid}
 		{#key player.current?.id}
-			<MobileSlider class="flex-1" label={t('player.position')} value={player.elapsed} max={player.length} keyboardStep={5} disabled={player.loading || !player.current} bind:preview formatValue={(value) => `${fmt(value)} / ${fmt(player.length)}`} onchange={(v) => player.seek(v)} />
+			<MobileSlider
+				class="flex-1"
+				label={t('player.position')}
+				value={player.elapsed}
+				max={player.length}
+				keyboardStep={5}
+				disabled={player.loading || !player.current}
+				bind:preview
+				formatValue={(value) => `${fmt(value)} / ${fmt(player.length)}`}
+				onchange={(v) => player.seek(v)}
+			/>
 		{/key}
 	{:else}
 		<PixelWaveProgress
@@ -36,5 +49,5 @@
 			onchange={(v) => player.seek(v)}
 		/>
 	{/if}
-	<span class="w-8">{player.length ? fmt(player.length) : '0:00'}</span>
+	<span class="w-7 shrink-0">{player.length ? fmt(player.length) : '0:00'}</span>
 </div>

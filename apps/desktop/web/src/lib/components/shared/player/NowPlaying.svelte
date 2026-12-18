@@ -39,7 +39,7 @@
 	import { registerMobileOverlay } from '#lib/mobile/back.ts';
 	import { mountWebVideo, syncWebVideo } from '#lib/mobile/webAudioEngine.ts';
 
-	let tab = $state<'next' | 'lyrics'>('next');
+	let tab = $state<'next' | 'lyrics'>('lyrics');
 	let mobileView = $state<'player' | 'next' | 'lyrics'>('player');
 	let heartPop = $state(false);
 
@@ -664,7 +664,7 @@
 				{liked}
 				{curInPlaylist}
 				{waiting}
-				{playingOnParts}
+				{tab}
 				ontriggerlike={triggerLikeCurrent}
 				onselectdesktoptab={selectDesktopTab}
 			/>
@@ -675,10 +675,8 @@
 				{docked}
 				{liked}
 				{curDownloaded}
-				{curDownloading}
 				{curInPlaylist}
 				{waiting}
-				{playingOnParts}
 				{tab}
 				{dockedHovered}
 				bind:dockedStage

@@ -1,3 +1,7 @@
+<!--
+  Always-on-top compact Desktop Mini-Player window (`372×128`, `__SEAOW_MINI__`).
+  Mirrors active playback state from the main Desktop window and renders transport + PixelWave scrubber.
+-->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Pause, Play, X } from '#lib/icons/index.ts';

@@ -1,3 +1,8 @@
+<!--
+  Album collection route (`/album/[id]`): delegates mobile (< 768px or height < 500px)
+  to MobileCollectionView and renders the Desktop v3 full-bleed atmospheric header + borderless
+  editorial track table (Penpot N03 v3) with floating dock clearance.
+-->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -5,6 +10,7 @@
 	import PageState from '#lib/components/shared/layout/PageState.svelte';
 	import Shelves from '#lib/components/shared/cards/Shelves.svelte';
 	import TrackList from '#lib/components/shared/tracks/TrackList.svelte';
+	import { Search, X } from '#lib/icons/index.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { PageLoader } from '#lib/shared/page.svelte.ts';
 	import { filterRank, pageSearch } from '#lib/shared/search.svelte.ts';
@@ -21,12 +27,11 @@
 		return loader.load('album', id);
 	});
 
-	// The top-bar search filters and ranks this album while the page is open.
 	$effect(() => pageSearch.use('album:' + id, t('album.fallback')));
 
 	const v = $derived(loader.view);
 	const needle = $derived(pageSearch.query.trim());
-	const shown = $derived(filterRank(v?.tracks ?? [], needle, (t) => [t.title, t.artist]));
+	const shown = $derived(filterRank(v?.tracks ?? [], needle, (tr) => [tr.title, tr.artist]));
 	let orderedTracks = $state.raw<typeof shown>([]);
 	const playableTracks = $derived(orderedTracks.length > 0 ? orderedTracks : shown);
 </script>
@@ -62,18 +67,52 @@
 			}}
 		/>
 	{:else}
-		<CollectionHeader id={v.id} kind={t('kind.album')} title={v.title} byline={v.byline} bylineHref={v.bylineHref} hue={v.hue} cover={v.cover} tracks={v.tracks} playbackTracks={playableTracks} stats={v.stats} description={v.description} />
-		{#key v.id}
-			<TrackList tracks={shown} showArt={false} toolbar warm={2} bind:ordered={orderedTracks} />
-		{/key}
-		{#if needle && shown.length === 0}
-			<p class="py-10 text-center text-body-lg text-on-surface-variant">{t('page.noMatch', { q: needle })}</p>
-		{:else if v.tracks.length === 0}
-			<p role="status" class="py-10 text-center text-body-lg text-on-surface-variant">{t('collection.mobileEmpty')}</p>
-		{/if}
-		{#if v.shelves.length}
-			<div class="mt-10 space-y-10 pb-6"><Shelves shelves={v.shelves} /></div>
-		{/if}
+		<div class="min-w-0 pb-24">
+			<CollectionHeader
+				id={v.id}
+				kind={t('kind.album')}
+				title={v.title}
+				byline={v.byline}
+				bylineHref={v.bylineHref}
+				hue={v.hue}
+				cover={v.cover}
+				tracks={v.tracks}
+				playbackTracks={playableTracks}
+				stats={v.stats}
+				description={v.description}
+			/>
+
+			{#if pageSearch.query}
+				<div class="mb-3 flex items-center justify-end">
+					<div class="inline-flex h-8 items-center gap-2 rounded-full border border-on-surface/10 bg-surface-container-low/85 px-3 text-[12.5px] text-on-surface">
+						<Search size={13} class="shrink-0 text-on-surface-variant" />
+						<span class="max-w-[200px] truncate">{pageSearch.query}</span>
+						<button
+							type="button"
+							onclick={() => (pageSearch.query = '')}
+							aria-label={t('search.clear')}
+							class="grid size-5 shrink-0 place-items-center rounded-full text-on-surface-variant hover:bg-on-surface/10 hover:text-on-surface cursor-pointer"
+						>
+							<X size={12} />
+						</button>
+					</div>
+				</div>
+			{/if}
+
+			{#key v.id}
+				<TrackList tracks={shown} warm={2} bind:ordered={orderedTracks} />
+			{/key}
+
+			{#if needle && shown.length === 0}
+				<p class="py-10 text-center text-body-lg text-on-surface-variant">{t('page.noMatch', { q: needle })}</p>
+			{:else if v.tracks.length === 0}
+				<p role="status" class="py-10 text-center text-body-lg text-on-surface-variant">{t('collection.mobileEmpty')}</p>
+			{/if}
+
+			{#if v.shelves.length}
+				<div class="mt-10 space-y-10"><Shelves shelves={v.shelves} /></div>
+			{/if}
+		</div>
 	{/if}
 {:else if ui.mobile}
 	<div class="min-h-full bg-[var(--mob-bg-canvas)] px-4 pt-[max(0.25rem,env(safe-area-inset-top,0px))] pb-8 text-[var(--mob-ink-primary)]">

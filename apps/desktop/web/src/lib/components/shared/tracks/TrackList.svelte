@@ -1,3 +1,9 @@
+<!--
+  Virtualized editorial track table (`# / TITRE / ALBUM / DURÉE` — Penpot N03 v3).
+  Preserves 100% of mobile (< 768px) layout, 56px/72px density geometry, and keyboard roving focus
+  while enforcing borderless crimson-tinted active rows, 40px rounded covers, inline download-done
+  badges, and the uniform [ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ] action cluster on desktop.
+-->
 <script lang="ts">
 	import { ArrowDown, ArrowUp, CircleCheck, Ellipsis, Heart, Pause, Play } from '#lib/icons/index.ts';
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
@@ -33,15 +39,10 @@
 		tracks: Track[];
 		showAlbum?: boolean;
 		showArt?: boolean;
-		/** Which end of the list holds the most recently added tracks (YouTube Music gives no dates). When set, the default order is "recently added" and "added long ago" becomes available. */
 		added?: 'newest-first' | 'oldest-first';
-		/** Shows the "Sort by" menu above the table (the column headers always sort). */
 		toolbar?: boolean;
-		/** How many of the first tracks get their stream address looked up as soon as the list shows. */
 		warm?: number;
-		/** True while the list is not in the order the service gave it. */
 		sorting?: boolean;
-		/** The tracks in their currently displayed/sorted order. */
 		ordered?: Track[];
 	} = $props();
 
@@ -63,27 +64,22 @@
 		if (container instanceof HTMLElement && tableEl) {
 			const containerRect = container.getBoundingClientRect();
 			const tableRect = tableEl.getBoundingClientRect();
-			// Only scroll up if this table's top was scrolled past the container top
 			if (tableRect.top < containerRect.top) {
 				container.scrollTop = Math.max(0, container.scrollTop - (containerRect.top - tableRect.top));
 			}
 		} else if (tableEl) {
 			const tableRect = tableEl.getBoundingClientRect();
-			if (tableRect.top < 0) {
-				window.scrollBy({ top: tableRect.top });
-			}
+			if (tableRect.top < 0) window.scrollBy({ top: tableRect.top });
 		}
 		updateVirtualWindow();
 	}
 
 	const collator = $derived(new Intl.Collator(i18n.locale, { numeric: true, sensitivity: 'base' }));
-	// With an "added" order, the default is the most recent first, so the original order needs no entry of its own.
 	const recentFirst = $derived(added === 'oldest-first' ? [...tracks].reverse() : tracks);
 	const view = $derived.by(() => {
 		if (effectiveSortId === 'default') return added ? recentFirst : tracks;
 		if (effectiveSortId === 'added-old') return [...recentFirst].reverse();
 		const dir = effectiveSortId.endsWith('desc') ? -1 : 1;
-		// Missing values (no album, unknown length) always go last, whichever the direction.
 		const by = (a: Track, b: Track) => {
 			if (effectiveSortId.startsWith('title')) return dir * collator.compare(a.title, b.title);
 			if (effectiveSortId.startsWith('album')) {
@@ -123,14 +119,17 @@
 		{ id: 'duration-desc', label: t('list.sort.durationDesc') }
 	]);
 
-	/** A header click goes ascending, then descending, then back to the original order. */
 	function cycle(key: 'title' | 'album' | 'duration') {
-		const next = (effectiveSortId === `${key}-asc` ? `${key}-desc` : effectiveSortId === `${key}-desc` ? 'default' : `${key}-asc`) as SortId;
+		const next = (effectiveSortId === `${key}-asc`
+			? `${key}-desc`
+			: effectiveSortId === `${key}-desc`
+				? 'default'
+				: `${key}-asc`) as SortId;
 		updateSort(next);
 	}
-	const dirOf = (key: string) => (effectiveSortId === `${key}-asc` ? 'ascending' : effectiveSortId === `${key}-desc` ? 'descending' : 'none');
+	const dirOf = (key: string) =>
+		effectiveSortId === `${key}-asc` ? 'ascending' : effectiveSortId === `${key}-desc` ? 'descending' : 'none';
 
-	// The first visible tracks are looked up in the background; hovering a row warms that one too.
 	$effect(() => {
 		if (warm > 0) player.prefetch(view.slice(0, warm));
 	});
@@ -142,15 +141,15 @@
 	const cool = () => clearTimeout(hover);
 	const cols = $derived(
 		showAlbum
-			? 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1.4fr)_minmax(0,1fr)_10.5rem]'
-			: 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1fr)_10.5rem]'
+			? 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1.45fr)_minmax(0,1fr)_11.5rem]'
+			: 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1fr)_11.5rem]'
 	);
 
-	// --- Virtual Scrolling (Windowing) for Large Playlists ---
+	// Virtual windowing for large collections
 	let desktopViewport = $state(typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
 	const rowHeight = $derived(!isAndroid && desktopViewport && ui.displayDensity === 'compact' ? 56 : 72);
 	let previousRowHeight = untrack(() => rowHeight);
-	const BUFFER = 8; // 8 rows buffer above and below
+	const BUFFER = 8;
 
 	let tableEl = $state<HTMLElement>();
 	let bodyEl = $state<HTMLElement>();
@@ -163,22 +162,16 @@
 
 	const rovingIndex = $derived.by(() => {
 		if (view.length === 0) return -1;
-		if (focusedIndex !== null && focusedIndex >= startIndex && focusedIndex < endIndex) {
-			return focusedIndex;
-		}
+		if (focusedIndex !== null && focusedIndex >= startIndex && focusedIndex < endIndex) return focusedIndex;
 		return startIndex < endIndex ? startIndex : 0;
 	});
 
 	function findScrollContainer(node?: HTMLElement | null): HTMLElement | Window {
 		let curr = node?.parentElement ?? null;
 		while (curr) {
-			if (curr.classList.contains('overflow-y-auto') || curr.classList.contains('overflow-y-scroll')) {
-				return curr;
-			}
+			if (curr.classList.contains('overflow-y-auto') || curr.classList.contains('overflow-y-scroll')) return curr;
 			const style = window.getComputedStyle(curr);
-			if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
-				return curr;
-			}
+			if (style.overflowY === 'auto' || style.overflowY === 'scroll') return curr;
 			curr = curr.parentElement;
 		}
 		return window;
@@ -191,22 +184,18 @@
 			endIndex = 0;
 			return;
 		}
-
 		if (total <= 30) {
 			startIndex = 0;
 			endIndex = total;
 			return;
 		}
-
 		if (!tableEl) return;
 		const container = scrollContainer ?? findScrollContainer(tableEl);
-
-		let viewportHeight = 800;
-		let offsetFromContainerTop = 0;
-
 		const anchor = bodyEl ?? tableEl;
 		const anchorRect = anchor.getBoundingClientRect();
 
+		let viewportHeight = 800;
+		let offsetFromContainerTop = 0;
 		if (container instanceof HTMLElement) {
 			const containerRect = container.getBoundingClientRect();
 			offsetFromContainerTop = anchorRect.top - containerRect.top;
@@ -216,12 +205,8 @@
 			viewportHeight = window.innerHeight;
 		}
 
-		// In table body coordinates (0 is top of first row):
-		// The visible container viewport starts at -offsetFromContainerTop
-		// and ends at -offsetFromContainerTop + viewportHeight.
 		const viewportTop = -offsetFromContainerTop;
 		const viewportBottom = viewportTop + viewportHeight;
-
 		const bufferPx = BUFFER * rowHeight;
 		const rangeTop = viewportTop - bufferPx;
 		const rangeBottom = viewportBottom + bufferPx;
@@ -229,13 +214,10 @@
 
 		let start: number;
 		let end: number;
-
 		if (rangeBottom <= 0) {
-			// Entire table (with buffer) is below the visible viewport
 			start = 0;
 			end = 0;
 		} else if (rangeTop >= tableHeight) {
-			// Entire table (with buffer) is above the visible viewport
 			start = total;
 			end = total;
 		} else {
@@ -249,7 +231,7 @@
 		}
 	}
 
-	// Preserve the visible musical position when rows change size, before the DOM adopts it.
+	// Preserve visible musical position when density changes
 	$effect.pre(() => {
 		const nextHeight = rowHeight;
 		let cancelled = false;
@@ -265,7 +247,7 @@
 			const keepFocusVisible = Boolean(focusedRow?.contains(document.activeElement));
 			if ((offset <= 0 && !keepFocusVisible) || offset >= view.length * oldHeight) return;
 			const oldScrollTop = container instanceof HTMLElement ? container.scrollTop : window.scrollY;
-			const nextScrollTop = Math.max(0, oldScrollTop + Math.max(0, offset) / oldHeight * (nextHeight - oldHeight));
+			const nextScrollTop = Math.max(0, oldScrollTop + (Math.max(0, offset) / oldHeight) * (nextHeight - oldHeight));
 			void tick().then(() => {
 				if (cancelled || bodyEl !== anchor) return;
 				if (container instanceof HTMLElement) container.scrollTop = nextScrollTop;
@@ -274,7 +256,9 @@
 				if (keepFocusVisible && focusedIndex !== null) void scrollRowIntoView(focusedIndex);
 			});
 		});
-		return () => { cancelled = true; };
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	$effect(() => {
@@ -284,7 +268,6 @@
 		void tableEl;
 		void bodyEl;
 		untrack(() => {
-			// Keep focusedIndex clamped if view length changes
 			if (focusedIndex !== null && focusedIndex >= view.length) {
 				focusedIndex = view.length > 0 ? 0 : null;
 			}
@@ -296,7 +279,9 @@
 		const container = findScrollContainer(tableEl);
 		scrollContainer = container;
 		const viewportQuery = window.matchMedia('(min-width: 768px)');
-		const updateViewport = () => { desktopViewport = viewportQuery.matches; };
+		const updateViewport = () => {
+			desktopViewport = viewportQuery.matches;
+		};
 		viewportQuery.addEventListener('change', updateViewport);
 		updateViewport();
 
@@ -316,9 +301,7 @@
 
 		let ro: ResizeObserver | undefined;
 		if (typeof ResizeObserver !== 'undefined' && container instanceof HTMLElement) {
-			ro = new ResizeObserver(() => {
-				scheduleUpdate();
-			});
+			ro = new ResizeObserver(scheduleUpdate);
 			ro.observe(container);
 		}
 
@@ -329,21 +312,15 @@
 					for (const entry of entries) {
 						const wasNear = isNearViewport;
 						isNearViewport = entry.isIntersecting;
-						if (entry.isIntersecting || wasNear) {
-							scheduleUpdate();
-						}
+						if (entry.isIntersecting || wasNear) scheduleUpdate();
 					}
 				},
-				{
-					root: container instanceof HTMLElement ? container : null,
-					rootMargin: '600px 0px 600px 0px'
-				}
+				{ root: container instanceof HTMLElement ? container : null, rootMargin: '600px 0px 600px 0px' }
 			);
 			io.observe(tableEl);
 		}
 
 		updateVirtualWindow();
-
 		return () => {
 			if (rafId !== null) cancelAnimationFrame(rafId);
 			viewportQuery.removeEventListener('change', updateViewport);
@@ -354,23 +331,17 @@
 		};
 	});
 
-	const topSpacerHeight = $derived(
-		view.length <= 30 ? 0 : Math.max(0, Math.min(startIndex, view.length)) * rowHeight
-	);
+	const topSpacerHeight = $derived(view.length <= 30 ? 0 : Math.max(0, Math.min(startIndex, view.length)) * rowHeight);
 	const bottomSpacerHeight = $derived(
 		view.length <= 30 ? 0 : Math.max(0, view.length - Math.min(endIndex, view.length)) * rowHeight
 	);
 
 	const visibleTracks = $derived.by(() => {
-		if (view.length <= 30) {
-			return view.map((tr, index) => ({ track: tr, index }));
-		}
+		if (view.length <= 30) return view.map((tr, index) => ({ track: tr, index }));
 		const start = Math.max(0, Math.min(startIndex, view.length));
 		const end = Math.max(start, Math.min(endIndex, view.length));
 		const list: { track: Track; index: number }[] = [];
-		for (let i = start; i < end; i++) {
-			list.push({ track: view[i], index: i });
-		}
+		for (let i = start; i < end; i++) list.push({ track: view[i], index: i });
 		return list;
 	});
 
@@ -383,11 +354,8 @@
 			const containerRect = container.getBoundingClientRect();
 			const bodyRect = bodyEl.getBoundingClientRect();
 			const viewportHeight = container.clientHeight || containerRect.height;
-
-			// Row's position relative to the container's visible top edge
 			const rowTopInContainer = bodyRect.top - containerRect.top + target * rowHeight;
 			const rowBottomInContainer = rowTopInContainer + rowHeight;
-
 			if (rowTopInContainer < 0) {
 				container.scrollTop = Math.max(0, container.scrollTop + rowTopInContainer - 8);
 			} else if (rowBottomInContainer > viewportHeight) {
@@ -396,15 +364,10 @@
 		} else if (bodyEl) {
 			const bodyRect = bodyEl.getBoundingClientRect();
 			const viewportHeight = window.innerHeight;
-
 			const rowTopInWindow = bodyRect.top + target * rowHeight;
 			const rowBottomInWindow = rowTopInWindow + rowHeight;
-
-			if (rowTopInWindow < 0) {
-				window.scrollBy({ top: rowTopInWindow - 8 });
-			} else if (rowBottomInWindow > viewportHeight) {
-				window.scrollBy({ top: rowBottomInWindow - viewportHeight + 8 });
-			}
+			if (rowTopInWindow < 0) window.scrollBy({ top: rowTopInWindow - 8 });
+			else if (rowBottomInWindow > viewportHeight) window.scrollBy({ top: rowBottomInWindow - viewportHeight + 8 });
 		}
 
 		updateVirtualWindow();
@@ -416,55 +379,41 @@
 		rowEl?.focus();
 	}
 
+	function moveFocus(next: number) {
+		focusedIndex = next;
+		if (view[next]) warmUp(view[next]);
+		void scrollRowIntoView(next);
+	}
+
 	function handleRowKeydown(e: KeyboardEvent, i: number, tr: Track) {
 		const target = e.target as HTMLElement | null;
 		if (target?.matches('input, textarea, [contenteditable="true"]')) return;
 
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			const next = Math.min(view.length - 1, i + 1);
-			focusedIndex = next;
-			if (view[next]) warmUp(view[next]);
-			void scrollRowIntoView(next);
+			moveFocus(Math.min(view.length - 1, i + 1));
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
-			const prev = Math.max(0, i - 1);
-			focusedIndex = prev;
-			if (view[prev]) warmUp(view[prev]);
-			void scrollRowIntoView(prev);
+			moveFocus(Math.max(0, i - 1));
 		} else if (e.key === 'PageDown') {
 			e.preventDefault();
-			const next = Math.min(view.length - 1, i + 10);
-			focusedIndex = next;
-			if (view[next]) warmUp(view[next]);
-			void scrollRowIntoView(next);
+			moveFocus(Math.min(view.length - 1, i + 10));
 		} else if (e.key === 'PageUp') {
 			e.preventDefault();
-			const prev = Math.max(0, i - 10);
-			focusedIndex = prev;
-			if (view[prev]) warmUp(view[prev]);
-			void scrollRowIntoView(prev);
+			moveFocus(Math.max(0, i - 10));
 		} else if (e.key === 'Home') {
 			e.preventDefault();
-			focusedIndex = 0;
-			if (view[0]) warmUp(view[0]);
-			void scrollRowIntoView(0);
+			moveFocus(0);
 		} else if (e.key === 'End') {
 			e.preventDefault();
-			const last = view.length - 1;
-			focusedIndex = last;
-			if (view[last]) warmUp(view[last]);
-			void scrollRowIntoView(last);
+			moveFocus(view.length - 1);
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
 			player.play(view, i);
 		} else if (e.key === ' ' && target === e.currentTarget) {
 			e.preventDefault();
-			if (player.current?.id === tr.id) {
-				player.toggle();
-			} else {
-				player.play(view, i);
-			}
+			if (player.current?.id === tr.id) player.toggle();
+			else player.play(view, i);
 		} else if (e.key === 'l' || e.key === 'L') {
 			e.preventDefault();
 			ui.toggleLike(tr.id);
@@ -480,11 +429,8 @@
 		if (target?.closest('button, a, input, [role="button"]')) return;
 		if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
 			const tr = view[i];
-			if (tr && player.current?.id === tr.id) {
-				player.toggle();
-			} else {
-				player.play(view, i);
-			}
+			if (tr && player.current?.id === tr.id) player.toggle();
+			else player.play(view, i);
 		}
 	}
 
@@ -521,11 +467,7 @@
 				anchorTop = anchor.getBoundingClientRect().top;
 			}
 
-			if (anchorTop < bottom + 12 && anchorTop >= minTop - 40) {
-				suggestionOffset = Math.max(0, Math.round(bottom - anchorTop + 14));
-			} else {
-				suggestionOffset = 0;
-			}
+			suggestionOffset = anchorTop < bottom + 12 && anchorTop >= minTop - 40 ? Math.max(0, Math.round(bottom - anchorTop + 14)) : 0;
 			requestAnimationFrame(() => updateVirtualWindow());
 		});
 	});
@@ -551,14 +493,21 @@
 		class="outline-hidden"
 		bind:this={tableEl}
 	>
-		<div role="row" aria-rowindex="1" class={['hidden md:grid items-center gap-4 border-b border-outline-variant/65 px-3 pb-2.5 text-[11px] font-semibold tracking-[0.07em] uppercase text-on-surface-variant', cols]}>
+		<div
+			role="row"
+			aria-rowindex="1"
+			class={[
+				'hidden md:grid items-center gap-4 border-b border-on-surface/[0.08] px-3.5 pb-2.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-on-surface-variant/85',
+				cols
+			]}
+		>
 			<span role="columnheader" class="text-center">#</span>
 			{@render head('title', t('list.title'), '')}
 			{#if showAlbum}{@render head('album', t('list.album'), '')}{/if}
-			{@render head('duration', t('list.duration'), 'text-right pr-[104px]')}
+			{@render head('duration', t('list.duration'), 'text-right pr-[112px]')}
 		</div>
 
-		<div role="rowgroup" bind:this={bodyEl} class="relative pt-1">
+		<div role="rowgroup" bind:this={bodyEl} class="relative pt-1.5">
 			{#if topSpacerHeight > 0}
 				<div style="height: {topSpacerHeight}px;" aria-hidden="true"></div>
 			{/if}
@@ -584,11 +533,11 @@
 					oncontextmenu={(e) => menu.openAt(trackMenu(tr), e)}
 					style="contain: layout style; height: {rowHeight}px;"
 					class={[
-						'state group grid items-center gap-2.5 md:gap-4 rounded-xl px-2.5 md:px-3 transition-[background-color,border-color] outline-hidden focus-visible:ring-2 focus-visible:ring-primary cursor-pointer md:cursor-default',
+						'state group grid items-center gap-2.5 md:gap-4 rounded-[12px] px-2.5 md:px-3.5 transition-colors duration-150 outline-hidden focus-visible:ring-2 focus-visible:ring-primary cursor-pointer md:cursor-default',
 						cols,
 						current
-							? 'bg-primary/12 border border-primary/25'
-							: 'border border-transparent border-b-outline-variant/30 hover:bg-on-surface/[0.04]'
+							? 'bg-[#D6002F]/[0.07] dark:bg-[#E11D48]/[0.11]'
+							: 'max-md:border-b max-md:border-outline-variant/25 hover:bg-on-surface/[0.04]'
 					]}
 				>
 					<button
@@ -596,20 +545,24 @@
 						tabindex="-1"
 						aria-label={current && player.playing ? t('player.pause') : t('common.playTitle', { title: tr.title })}
 						onclick={() => (current ? player.toggle() : player.play(view, i))}
-						class={['hidden md:grid h-8 place-items-center text-[13px] font-medium tabular-nums cursor-pointer', current ? 'text-primary' : 'text-on-surface-variant']}
+						class={[
+							'hidden md:grid h-8 place-items-center text-[13px] font-medium tabular-nums cursor-pointer',
+							current ? 'text-primary' : 'text-on-surface-variant'
+						]}
 					>
 						{#if current && player.playing}
 							<span class="group-hover:hidden"><Equalizer /></span>
-							<span class="hidden text-on-surface group-hover:block"><Pause size={18} fill="currentColor" /></span>
+							<span class="hidden text-on-surface group-hover:block"><Pause size={17} fill="currentColor" /></span>
 						{:else}
 							<span class="group-hover:hidden">{i + 1}</span>
-							<span class="hidden text-on-surface group-hover:block"><Play size={18} fill="currentColor" /></span>
+							<span class="hidden text-on-surface group-hover:block"><Play size={17} fill="currentColor" /></span>
 						{/if}
 					</button>
-					<div class="flex min-w-0 items-center gap-3">
+
+					<div class="flex min-w-0 items-center gap-3.5">
 						{#if showArt}
-							<div class={['relative shrink-0 overflow-hidden rounded-[9px] ring-1 ring-on-surface/10', rowHeight === 56 ? 'size-10' : 'size-11']}>
-								<Cover hue={tr.hue} src={tr.cover} px={48} class="size-full" />
+							<div class="relative size-11 md:size-10 shrink-0 overflow-hidden rounded-[8px] ring-1 ring-on-surface/[0.08]">
+								<Cover hue={tr.hue} src={tr.cover} px={48} class="size-full rounded-[8px]" />
 								{#if current && player.playing}
 									<span class="md:hidden absolute inset-0 grid place-items-center bg-scrim/50 text-white">
 										<Equalizer />
@@ -621,8 +574,11 @@
 								{#if current && player.playing}<Equalizer />{:else}{i + 1}{/if}
 							</span>
 						{/if}
+
 						<div class="min-w-0 flex-1">
-							<p class={['truncate text-[14px] font-semibold leading-snug', current ? 'text-primary' : 'text-on-surface']}>{tr.title}</p>
+							<p class={['truncate text-[14px] font-semibold leading-snug tracking-[-0.01em]', current ? 'text-primary' : 'text-on-surface']}>
+								{tr.title}
+							</p>
 							<div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-on-surface-variant">
 								{#if download.state !== 'none'}
 									<span
@@ -648,16 +604,25 @@
 							</div>
 						</div>
 					</div>
-					{#if showAlbum}<p class="hidden md:block min-w-0 truncate text-[13px] text-on-surface-variant">{tr.album}</p>{/if}
+
+					{#if showAlbum}
+						<p class="hidden md:block min-w-0 truncate text-[13px] text-on-surface-variant">{tr.album}</p>
+					{/if}
+
 					<div class="flex shrink-0 items-center justify-end gap-0.5">
-						<span class="hidden md:inline-block w-11 pr-2 text-right text-[12.5px] text-on-surface-variant tabular-nums">{tr.duration ? fmt(tr.duration) : ''}</span>
+						<span class="hidden md:inline-block w-12 pr-3.5 text-right text-[12.5px] text-on-surface-variant tabular-nums">
+							{tr.duration ? fmt(tr.duration) : ''}
+						</span>
 						<button
 							type="button"
 							tabindex={isRovingRow ? 0 : -1}
 							onclick={() => ui.toggleLike(tr)}
 							aria-label={liked ? t('common.unlike') : t('common.like')}
 							aria-pressed={liked}
-							class={['state grid size-8 shrink-0 place-items-center rounded-full transition-colors cursor-pointer', liked ? 'text-primary' : 'text-on-surface-variant/75 hover:text-on-surface']}
+							class={[
+								'state grid size-8 shrink-0 place-items-center rounded-full transition-colors cursor-pointer',
+								liked ? 'text-primary' : 'text-on-surface-variant/75 hover:text-on-surface'
+							]}
 						>
 							<Heart size={16} fill={liked ? 'currentColor' : 'none'} />
 						</button>
@@ -680,7 +645,7 @@
 							onclick={(e) => menu.openFrom(trackMenu(tr), e.currentTarget)}
 							class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant/80 transition-colors hover:text-on-surface cursor-pointer"
 						>
-							<Ellipsis size={16} />
+							<Ellipsis size={16} class="md:rotate-90" />
 						</button>
 					</div>
 				</div>
@@ -695,9 +660,16 @@
 
 {#snippet head(key: 'title' | 'album' | 'duration', label: string, extra: string)}
 	<span role="columnheader" aria-sort={dirOf(key)} class={['min-w-0', extra]}>
-		<button type="button" onclick={() => cycle(key)} class={['inline-flex max-w-full items-center gap-1 rounded-xs transition-colors hover:text-on-surface focus-visible:text-on-surface', dirOf(key) !== 'none' && 'text-on-surface']}>
+		<button
+			type="button"
+			onclick={() => cycle(key)}
+			class={[
+				'inline-flex max-w-full items-center gap-1 rounded-xs transition-colors hover:text-on-surface focus-visible:text-on-surface cursor-pointer',
+				dirOf(key) !== 'none' && 'text-on-surface'
+			]}
+		>
 			<span class="truncate">{label}</span>
-			{#if dirOf(key) === 'ascending'}<ArrowUp size={16} />{:else if dirOf(key) === 'descending'}<ArrowDown size={16} />{/if}
+			{#if dirOf(key) === 'ascending'}<ArrowUp size={15} />{:else if dirOf(key) === 'descending'}<ArrowDown size={15} />{/if}
 		</button>
 	</span>
 {/snippet}

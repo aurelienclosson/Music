@@ -1,107 +1,73 @@
+<!--
+  Desktop v3 Minimal Floating TopBar (Penpot N01 v3, D01 v3, N03 v3).
+  Provides left `<` `>` history navigation (`WindowNav`), centered pill SearchField (`Ctrl K`),
+  and right action cluster (Listen Together, Settings, Avatar, and WindowControls clearance),
+  blending seamlessly over full-bleed playlist/album headers.
+-->
 <script lang="ts">
-	import { page } from '$app/state';
 	import AccountMenu from '#lib/components/shared/auth/AccountMenu.svelte';
 	import SearchField from '#lib/components/shared/ui/SearchField.svelte';
 	import TogetherButton from '#lib/components/shared/ui/TogetherButton.svelte';
-	import { Compass, House, Library, Settings } from '#lib/icons/index.ts';
+	import WindowNav from './WindowNav.svelte';
+	import { Settings } from '#lib/icons/index.ts';
+	import { appWindow } from '#lib/desktop/window.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
-
-	const path = $derived(page.url.pathname);
-
-	const navLinks = $derived([
-		{ href: '/', label: t('nav.home'), icon: House, on: path === '/' && !ui.expanded },
-		{
-			href: '/explore',
-			label: t('nav.explore'),
-			icon: Compass,
-			on: (path.startsWith('/explore') || path.startsWith('/browse') || path.startsWith('/search')) && !ui.expanded
-		},
-		{
-			href: '/library',
-			label: t('nav.library'),
-			icon: Library,
-			on: (path.startsWith('/library') || path.startsWith('/playlist/')) && !ui.expanded
-		}
-	]);
 </script>
 
-<!-- Desktop TopBar Capsule (validated Penpot N01/D01):
-     Single centered 44px frosted pill uniting Avatar · Accueil/Explorer/Bibliothèque · Always-visible SearchField (Ctrl K) · Listen Together · Settings -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
 	data-topbar
 	data-tauri-drag-region
-	class="@container seaow-desktop-flex relative z-50 w-full min-w-0 shrink-0 items-center justify-center pt-0.5 pb-1"
+	ondblclick={(e) => {
+		if (!(e.target as Element | null)?.closest?.('[data-top-nav], button, a, input, form')) {
+			appWindow.toggleMaximize();
+		}
+	}}
+	class="@container seaow-desktop-flex relative z-40 h-[52px] w-full min-w-0 shrink-0 items-center justify-between gap-4 px-5 select-none"
 >
-	<div
-		data-top-nav
-		data-topbar-row
-		class="relative z-20 inline-flex h-[44px] max-w-full min-w-0 items-center gap-1 rounded-full border border-outline-variant/75 bg-surface-container/92 px-1.5 backdrop-blur-2xl [box-shadow:var(--seaow-shadow-floating),var(--seaow-glass-inset)]"
-	>
-		<!-- Account Avatar -->
-		<AccountMenu compact align="left" side="down" />
+	<!-- Left: `<` `>` History Navigation -->
+	<div data-tauri-drag-region class="flex min-w-0 flex-1 items-center">
+		<WindowNav />
+	</div>
 
-		<!-- 3 Sober Navigation Tabs (neutral frosted active pill + crisp 4px crimson dot) -->
-		<nav
-			aria-label={t('nav.label')}
-			class="flex min-w-0 items-center gap-0.5"
-		>
-			{#each navLinks as item (item.href)}
-				{@const Icon = item.icon}
-				<a
-					href={item.href}
-					data-sveltekit-preload-code="viewport"
-					data-sveltekit-preload-data="hover"
-					onclick={(event) => {
-						if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-						ui.setExpanded(false);
-						ui.libraryOpen = false;
-						ui.closeDesktopPopovers();
-					}}
-					title={item.label}
-					aria-label={item.label}
-					aria-current={item.on ? 'page' : undefined}
-					class={[
-						'relative inline-flex h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px] whitespace-nowrap transition-[background-color,color,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96]',
-						item.on
-							? 'bg-surface-container-highest text-on-surface font-semibold'
-							: 'text-on-surface-variant font-medium hover:bg-on-surface/[0.05] hover:text-on-surface'
-					]}
-				>
-					<Icon size={15} fill={item.on ? 'currentColor' : 'none'} />
-					<span class={item.on ? 'hidden @[520px]:inline' : 'hidden @[680px]:inline'}>{item.label}</span>
-					{#if item.on}
-						<span aria-hidden="true" class="pointer-events-none absolute bottom-[3px] left-1/2 size-1 -translate-x-1/2 rounded-full bg-primary"></span>
-					{/if}
-				</a>
-			{/each}
-		</nav>
-
-		<span aria-hidden="true" class="mx-1 h-5 w-px shrink-0 bg-outline-variant/75"></span>
-
-		<!-- Always-visible inline Search Field (Ctrl K) -->
+	<!-- Center: Pill Search Trigger / Input (`Ctrl K`) -->
+	<div data-top-nav class="flex shrink-0 items-center justify-center">
 		<SearchField
 			embedded
-			class="w-[148px] @[640px]:w-[186px] @[820px]:w-[228px] @[1000px]:w-[258px] transition-[width] duration-200"
+			class="w-[210px] @[640px]:w-[290px] @[880px]:w-[360px] @[1120px]:w-[396px] transition-[width] duration-200"
 		/>
+	</div>
 
-		<span aria-hidden="true" class="mx-1 h-5 w-px shrink-0 bg-outline-variant/75"></span>
+	<!-- Right: Listen Together · Settings · Avatar · WindowControls slot -->
+	<div
+		data-tauri-drag-region
+		class={[
+			'flex min-w-0 flex-1 items-center justify-end',
+			appWindow.available && 'pr-[114px]'
+		]}
+	>
+		<div data-top-nav class="flex items-center gap-1.5">
+			<TogetherButton compact />
 
-		<!-- Listen Together -->
-		<TogetherButton compact />
+			<button
+				type="button"
+				onclick={() => {
+					ui.closeDesktopPopovers();
+					ui.settingsOpen = true;
+				}}
+				aria-label={t('settings.title')}
+				title={t('settings.title')}
+				class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-[transform,color,background-color] duration-150 hover:bg-on-surface/[0.07] hover:text-on-surface active:scale-94 cursor-pointer"
+			>
+				<Settings size={16} />
+			</button>
 
-		<!-- Settings -->
-		<button
-			type="button"
-			onclick={() => {
-				ui.closeDesktopPopovers();
-				ui.settingsOpen = true;
-			}}
-			aria-label={t('settings.title')}
-			title={t('settings.title')}
-			class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-[transform,color,background-color] duration-200 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.05] hover:bg-on-surface/[0.07] hover:text-on-surface active:scale-[0.94] cursor-pointer"
-		>
-			<Settings size={16} />
-		</button>
+			<AccountMenu compact align="right" side="down" />
+
+			{#if appWindow.available}
+				<span aria-hidden="true" class="ml-1.5 h-3.5 w-px shrink-0 bg-on-surface/12"></span>
+			{/if}
+		</div>
 	</div>
 </header>

@@ -1,11 +1,14 @@
+<!--
+  Vertical drag splitter for resizing the Desktop v3 Left Sidebar.
+  Coalesces pointer samples per animation frame, supports double-click reset,
+  and exposes full ARIA keyboard resize navigation.
+-->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { LIBRARY_DEFAULT, LIBRARY_MAX, LIBRARY_MIN, ui } from '#lib/shared/ui.svelte.ts';
 	import { createSidebarResize } from '#desktop/sidebarResize.ts';
 
-	// Measure once on pointer-down: the handle keeps its initial grab offset, including when
-	// the visible library is narrower than its saved preference in a small window.
 	let dragging = $state(false);
 	let pointer: number | null = null;
 	let startX = 0;
@@ -39,9 +42,9 @@
 	function key(e: KeyboardEvent) {
 		const step = e.shiftKey ? 48 : 16;
 		if (e.key === 'ArrowRight') {
-			ui.setLibraryWidth(ui.libraryWidth === LIBRARY_MIN ? 240 : ui.libraryWidth + step);
+			ui.setLibraryWidth(ui.libraryWidth === LIBRARY_MIN ? 228 : ui.libraryWidth + step);
 		} else if (e.key === 'ArrowLeft') {
-			ui.setLibraryWidth(ui.libraryWidth - step < 240 ? LIBRARY_MIN : ui.libraryWidth - step);
+			ui.setLibraryWidth(ui.libraryWidth - step < 228 ? LIBRARY_MIN : ui.libraryWidth - step);
 		} else if (e.key === 'Home') ui.setLibraryWidth(LIBRARY_MIN);
 		else if (e.key === 'End') ui.setLibraryWidth(LIBRARY_MAX);
 		else return;
@@ -49,7 +52,6 @@
 	}
 </script>
 
-<!-- A focusable separator is a splitter widget (ARIA): it takes the keyboard and the pointer. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	role="separator"
@@ -78,11 +80,11 @@
 	onlostpointercapture={end}
 	ondblclick={() => ui.setLibraryWidth(LIBRARY_DEFAULT)}
 	onkeydown={key}
-	class="group absolute inset-y-0 -right-3 z-20 w-3 cursor-col-resize touch-none outline-none"
+	class="group absolute inset-y-0 -right-1.5 z-30 w-3 cursor-col-resize touch-none outline-none"
 >
 	<span
 		class={[
-			'absolute inset-y-8 left-1/2 w-1 -translate-x-1/2 rounded-full transition-colors group-focus-visible:bg-primary group-hover:bg-outline',
+			'absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 transition-colors group-focus-visible:bg-primary group-hover:bg-primary/45',
 			dragging && 'bg-primary'
 		]}
 	></span>

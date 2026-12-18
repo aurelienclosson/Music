@@ -1,3 +1,8 @@
+<!--
+  Playlist & Podcast collection route (`/playlist/[id]`): delegates mobile (< 768px or height < 500px)
+  to MobileCollectionView and renders the Desktop v3 full-bleed atmospheric header + borderless
+  editorial track table (`# / TITRE / ALBUM / DURÉE` — Penpot N03 v3) with dock clearance.
+-->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -47,8 +52,6 @@
 		};
 	});
 
-	// An edit made from a menu (a box ticked or unticked) shows here at once. Edits made before this
-	// page opened are already in what it loaded.
 	let seen = untrack(() => membership.last?.seq ?? 0);
 	$effect(() => {
 		const edit = membership.last;
@@ -57,18 +60,15 @@
 		if (playlistKey(edit.playlist) === playlistKey(id)) loader.applyEdit(edit.add, edit.track);
 	});
 
-	// The top-bar search filters and ranks this playlist while the page is open.
 	$effect(() => pageSearch.use('playlist:' + id, t('playlist.fallback')));
 
 	const v = $derived(loader.view);
 
-	// Synchronize live cover from YouTube Music with the library sidebar
 	$effect(() => {
 		const cover = v?.cover;
 		if (v) untrack(() => library.setServerCover(id, cover));
 	});
 
-	// Update view immediately when cover, title, or description is edited via PlaylistCoverDialog
 	onMount(() => {
 		const handleCoverUpdate = (e: Event) => {
 			const detail = (e as CustomEvent<{ id: string; cover: string | null }>).detail;
@@ -96,12 +96,10 @@
 	});
 
 	const needle = $derived(pageSearch.query.trim());
-	// Use the server-reported sort order for this playlist ('newest-first' or 'oldest-first').
 	const addedOrder = $derived<'newest-first' | 'oldest-first'>(
 		playlistKey(v?.id ?? id) === 'LM' ? 'newest-first' : (v?.addedOrder ?? 'newest-first')
 	);
 
-	// Sorting, filtering, and shuffling require the complete track list: while active, the rest is fetched in one go.
 	let sorting = $state(false);
 	let loadingAll = $state(false);
 	let allTracksError = $state(false);
@@ -112,8 +110,8 @@
 	const defaultOrdered = $derived(
 		addedOrder === 'oldest-first' ? [...(v?.tracks ?? [])].reverse() : (v?.tracks ?? [])
 	);
-	const shown = $derived(filterRank(v?.tracks ?? [], needle, (t) => [t.title, t.artist, t.album]));
-	const playableTracks = $derived(orderedTracks.length > 0 ? orderedTracks : (needle ? shown : defaultOrdered));
+	const shown = $derived(filterRank(v?.tracks ?? [], needle, (tr) => [tr.title, tr.artist, tr.album]));
+	const playableTracks = $derived(orderedTracks.length > 0 ? orderedTracks : needle ? shown : defaultOrdered);
 
 	async function ensureAllLoaded(fallbackToMore = false): Promise<Track[]> {
 		const targetId = playlistKey(id);
@@ -133,7 +131,7 @@
 				const raw = await api.playlistTracks(targetId, controller.signal);
 				if (stale()) return [];
 				const all = membership.reconcile(targetId, raw, targetView.addedOrder);
-				membership.seed(targetId, all.map((t) => t.id));
+				membership.seed(targetId, all.map((tr) => tr.id));
 				if (!stale() && loader.view && playlistKey(loader.view.id) === targetId) {
 					loader.view = { ...loader.view, tracks: all, continuation: null };
 					api.setCached(`page:playlist:${targetId}`, loader.view);
@@ -176,7 +174,6 @@
 		player.play(tracks, 0);
 	}
 
-	// Proactively load remaining tracks in the background so sorting, filtering, and shuffling are instant
 	$effect(() => {
 		const cont = v?.continuation;
 		const viewId = v ? playlistKey(v.id) : '';
@@ -186,16 +183,13 @@
 		}
 	});
 
-	// When playback starts from this playlist and there are remaining unreached tracks,
-	// ensure the full playlist is loaded to keep player.original and queue updated with all tracks.
 	$effect(() => {
 		const curId = player.current?.id;
 		const hasCont = Boolean(v?.continuation);
 		const shuffleEnabled = player.shuffle;
 		if (curId && hasCont) {
 			untrack(() => {
-				if (!v?.continuation || !v.tracks.some((t) => t.id === curId)) return;
-				// A song may also be playing from another playlist. Only extend this list's queue.
+				if (!v?.continuation || !v.tracks.some((tr) => tr.id === curId)) return;
 				const expected = defaultOrdered;
 				if (needle || player.queue.length !== expected.length) return;
 				const queuedIds = player.queue.map((track) => track.id);
@@ -206,7 +200,9 @@
 				}
 				const sameQueue = shuffleEnabled
 					? queuedIds.every((trackId, index) => trackId === expectedIds[index])
-					: expectedIds.some((_, offset) => queuedIds.every((trackId, index) => trackId === expectedIds[(index + offset) % expectedIds.length]));
+					: expectedIds.some((_, offset) =>
+							queuedIds.every((trackId, index) => trackId === expectedIds[(index + offset) % expectedIds.length])
+						);
 				if (!sameQueue) return;
 				const queueVersion = player.queueVersion;
 				const targetId = playlistKey(id);
@@ -214,15 +210,21 @@
 				const order = addedOrder;
 				const prevLen = v.tracks.length;
 				void ensureAllLoaded(false).then((all) => {
-					if (auth.epoch === epoch && all.length > prevLen && playlistKey(id) === targetId && player.queueVersion === queueVersion && player.current?.id === curId) {
+					if (
+						auth.epoch === epoch &&
+						all.length > prevLen &&
+						playlistKey(id) === targetId &&
+						player.queueVersion === queueVersion &&
+						player.current?.id === curId
+					) {
 						const fullOrdered = order === 'oldest-first' ? [...all].reverse() : all;
 						player.setOriginalQueue(fullOrdered);
 						if (player.shuffle) {
-							const curIdx = fullOrdered.findIndex((t) => t.id === curId);
+							const curIdx = fullOrdered.findIndex((tr) => tr.id === curId);
 							const rest = curIdx >= 0 ? fullOrdered.filter((_, i) => i !== curIdx) : fullOrdered;
 							player.setQueue([player.current!, ...shuffle(rest)], 0);
 						} else {
-							const curIdx = fullOrdered.findIndex((t) => t.id === curId);
+							const curIdx = fullOrdered.findIndex((tr) => tr.id === curId);
 							player.setQueue(fullOrdered, curIdx >= 0 ? curIdx : player.index);
 						}
 					}
@@ -230,7 +232,6 @@
 			});
 		}
 	});
-
 </script>
 
 {#if loader.status === 'ready' && v}
@@ -266,43 +267,37 @@
 			}}
 		/>
 	{:else}
-		<CollectionHeader
-			id={v.id}
-			kind={v.id.startsWith('MPSP') ? t('kind.podcast') : t('kind.playlist')}
-			title={v.title}
-			byline={v.byline}
-			hue={v.hue}
-			mosaic={v.mosaic}
-			cover={v.cover}
-			tracks={isAndroid ? (needle ? defaultOrdered : playableTracks) : defaultOrdered}
-			playbackTracks={playableTracks}
-			count={v.count}
-			stats={v.stats}
-			description={v.description}
-			hasMore={Boolean(v.continuation)}
-			onplay={handlePlay}
-			onshuffle={handleShuffle}
-			onalltracksloaded={(raw) => {
-				const all = membership.reconcile(id, raw, v?.addedOrder);
-				if (loader.view && playlistKey(loader.view.id) === playlistKey(id)) {
-					loader.view = { ...loader.view, tracks: all, continuation: null };
-					api.setCached(`page:playlist:${playlistKey(id)}`, loader.view);
-				}
-			}}
-		/>
+		<div class="min-w-0 pb-24">
+			<CollectionHeader
+				id={v.id}
+				kind={v.id.startsWith('MPSP') ? t('kind.podcast') : t('kind.playlist')}
+				title={v.title}
+				byline={v.byline}
+				hue={v.hue}
+				mosaic={v.mosaic}
+				cover={v.cover}
+				tracks={isAndroid ? (needle ? defaultOrdered : playableTracks) : defaultOrdered}
+				playbackTracks={playableTracks}
+				count={v.count}
+				stats={v.stats}
+				description={v.description}
+				hasMore={Boolean(v.continuation)}
+				onplay={handlePlay}
+				onshuffle={handleShuffle}
+				onalltracksloaded={(raw) => {
+					const all = membership.reconcile(id, raw, v?.addedOrder);
+					if (loader.view && playlistKey(loader.view.id) === playlistKey(id)) {
+						loader.view = { ...loader.view, tracks: all, continuation: null };
+						api.setCached(`page:playlist:${playlistKey(id)}`, loader.view);
+					}
+				}}
+			/>
 
-		{#if v.tracks.length > 0}
-			<div class="mb-3 flex items-center justify-end">
-				<div class="relative flex h-9 w-full max-w-[260px] items-center rounded-full border border-outline-variant/65 bg-surface-container-low/90 px-3 transition-colors focus-within:border-primary/45 focus-within:bg-surface-container-high/70">
-					<Search size={14} class="shrink-0 text-on-surface-variant" />
-					<input
-						type="search"
-						bind:value={pageSearch.query}
-						placeholder={t('desktop.playlist.filterPlaceholder')}
-						aria-label={t('desktop.playlist.filterPlaceholder')}
-						class="min-w-0 flex-1 bg-transparent px-2 text-[12.5px] text-on-surface placeholder:text-on-surface-variant/75 outline-none"
-					/>
-					{#if pageSearch.query}
+			{#if pageSearch.query}
+				<div class="mb-3 flex items-center justify-end">
+					<div class="inline-flex h-8 items-center gap-2 rounded-full border border-on-surface/10 bg-surface-container-low/85 px-3 text-[12.5px] text-on-surface">
+						<Search size={13} class="shrink-0 text-on-surface-variant" />
+						<span class="max-w-[200px] truncate">{pageSearch.query}</span>
 						<button
 							type="button"
 							onclick={() => (pageSearch.query = '')}
@@ -311,40 +306,46 @@
 						>
 							<X size={12} />
 						</button>
-					{/if}
+					</div>
 				</div>
-			</div>
-		{/if}
+			{/if}
 
-		{#key v.id}
-			<TrackList
-				tracks={shown}
-				showAlbum
-				toolbar
-				warm={2}
-				added={needle ? undefined : addedOrder}
-				bind:sorting
-				bind:ordered={orderedTracks}
+			{#key v.id}
+				<TrackList
+					tracks={shown}
+					showAlbum
+					warm={2}
+					added={needle ? undefined : addedOrder}
+					bind:sorting
+					bind:ordered={orderedTracks}
+				/>
+			{/key}
+
+			{#if v.tracks.length === 0 && !v.continuation}
+				<EmptyState
+					title={t(v.id.startsWith('MPSP') ? 'empty.podcastEpisodesTitle' : playlistKey(id) === 'LM' ? 'empty.likedTitle' : 'empty.playlistTitle')}
+					description={t(v.id.startsWith('MPSP') ? 'empty.podcastEpisodesHint' : playlistKey(id) === 'LM' ? 'empty.likedHint' : 'empty.playlistHint')}
+				>
+					{#snippet icon()}
+						{#if v.id.startsWith('MPSP')}<MicVocal size={24} />{:else if playlistKey(id) === 'LM'}<Heart size={24} />{:else}<ListMusic size={24} />{/if}
+					{/snippet}
+					{#snippet action()}
+						<Button href={v.id.startsWith('MPSP') ? '/browse/podcasts' : '/explore'}>
+							{t(v.id.startsWith('MPSP') ? 'library.browsePodcasts' : 'nav.explore')}
+						</Button>
+					{/snippet}
+				</EmptyState>
+			{:else if needle && shown.length === 0 && !v.continuation}
+				<p role="status" class="py-10 text-center text-body-lg text-on-surface-variant">{t('page.noMatch', { q: needle })}</p>
+			{/if}
+
+			<InfiniteScroll
+				hasMore={Boolean(v.continuation)}
+				loading={loader.loadingMore || loadingAll}
+				error={allTracksError}
+				onloadmore={() => void ensureAllLoaded(true)}
 			/>
-		{/key}
-		{#if v.tracks.length === 0 && !v.continuation}
-			<EmptyState
-				title={t(v.id.startsWith('MPSP') ? 'empty.podcastEpisodesTitle' : playlistKey(id) === 'LM' ? 'empty.likedTitle' : 'empty.playlistTitle')}
-				description={t(v.id.startsWith('MPSP') ? 'empty.podcastEpisodesHint' : playlistKey(id) === 'LM' ? 'empty.likedHint' : 'empty.playlistHint')}
-			>
-				{#snippet icon()}
-					{#if v.id.startsWith('MPSP')}<MicVocal size={24} />{:else if playlistKey(id) === 'LM'}<Heart size={24} />{:else}<ListMusic size={24} />{/if}
-				{/snippet}
-				{#snippet action()}
-					<Button href={v.id.startsWith('MPSP') ? '/browse/podcasts' : '/explore'}>
-						{t(v.id.startsWith('MPSP') ? 'library.browsePodcasts' : 'nav.explore')}
-					</Button>
-				{/snippet}
-			</EmptyState>
-		{:else if needle && shown.length === 0 && !v.continuation}
-			<p role="status" class="py-10 text-center text-body-lg text-on-surface-variant">{t('page.noMatch', { q: needle })}</p>
-		{/if}
-		<InfiniteScroll hasMore={Boolean(v.continuation)} loading={loader.loadingMore || loadingAll} error={allTracksError} onloadmore={() => void ensureAllLoaded(true)} />
+		</div>
 	{/if}
 {:else if ui.mobile}
 	<div class="min-h-full bg-[var(--mob-bg-canvas)] px-4 pt-[max(0.25rem,env(safe-area-inset-top,0px))] pb-8 text-[var(--mob-ink-primary)]">
@@ -367,7 +368,10 @@
 				<p class="text-[13px] text-[var(--mob-ink-secondary)]">{t('page.error.hint')}</p>
 				<button
 					type="button"
-					onclick={() => { autoLoadAttemptedFor = ''; attempt++; }}
+					onclick={() => {
+						autoLoadAttemptedFor = '';
+						attempt++;
+					}}
 					class="mt-1 h-11 rounded-full bg-[var(--mob-play-cta-bg)] px-6 text-[14px] font-semibold text-[var(--mob-play-cta-ink)]"
 				>
 					{t('common.retry')}
@@ -382,5 +386,11 @@
 		{/if}
 	</div>
 {:else}
-	<PageState status={loader.status === 'error' ? 'error' : 'loading'} onretry={() => { autoLoadAttemptedFor = ''; attempt++; }} />
+	<PageState
+		status={loader.status === 'error' ? 'error' : 'loading'}
+		onretry={() => {
+			autoLoadAttemptedFor = '';
+			attempt++;
+		}}
+	/>
 {/if}

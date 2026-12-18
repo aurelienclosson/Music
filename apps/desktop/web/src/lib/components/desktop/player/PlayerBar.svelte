@@ -1,16 +1,19 @@
+<!--
+  Desktop v3 Floating Levitating Dock Player (Penpot N01 v3, D01 v3, N03 v3).
+  Centered capsule dock (`max-width: 980px`, `height: ~72px`, `border-radius: 22px`):
+  - Left: 46px rounded cover, bold track title, inline green `download-done` badge + artist, `[ ♥ ] [ ≣✓ / ≣+ ]`
+  - Center: transport row (`🔀 ⏮ ▶/⏸ ⏭ 🔁`) stacked cleanly above the living PixelWave scrubber
+  - Right: microphone (`Paroles`), queue (`File d'attente`), `• <Device>` Connect indicator, volume slider, expand (`⤢`)
+-->
 <script lang="ts">
 	import {
-		ChevronUp,
-		FastForward,
 		Heart,
+		ListMusic,
 		MicVocal,
-		MonitorPlay,
 		Pause,
-		PictureInPicture2,
 		Play,
 		Repeat,
 		Repeat1,
-		Rewind,
 		Shuffle,
 		Volume1,
 		Volume2,
@@ -20,21 +23,20 @@
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
-	import IconButton from '#lib/components/shared/ui/IconButton.svelte';
 	import PlayerProgress from '#lib/components/shared/player/PlayerProgress.svelte';
-	import QueueDropdown from './QueueDropdown.svelte';
 	import Slider from '#lib/components/shared/ui/Slider.svelte';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { menu } from '#lib/shared/menu.svelte.ts';
 	import { playlistMenu, trackMenu } from '#lib/shared/menus.ts';
-	import { toggleMini } from '#lib/desktop/mini.ts';
+	import { offline } from '#lib/shared/offline.svelte.ts';
 	import { isTrackInAnyPlaylist } from '#lib/shared/picker.svelte.ts';
 	import { player } from '#lib/shared/player.svelte.ts';
-	import { inMini, inTauri } from '#lib/shared/settings.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
 
 	const cur = $derived(player.current);
+	const curCover = $derived(cur ? (offline.getTrack(cur.id)?.cover ?? cur.cover) : undefined);
+	const curDownloaded = $derived(cur ? offline.isTrackDownloaded(cur.id) : false);
 	const liked = $derived(cur ? ui.isLiked(cur.id) : false);
 	const inPlaylist = $derived(cur ? isTrackInAnyPlaylist(cur.id) : false);
 	const waiting = $derived(player.loading || player.buffering);
@@ -48,26 +50,22 @@
 		ui.desktopDevicesOpen = !ui.desktopDevicesOpen;
 	}
 
-	const side =
-		'player-skip state grid size-9 shrink-0 place-items-center rounded-full text-on-surface transition-transform duration-150 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.06] active:scale-[0.92] disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
+	const skipBtn =
+		'state grid size-7.5 shrink-0 place-items-center rounded-full text-on-surface transition-transform duration-150 hover:scale-[1.08] active:scale-[0.92] disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
+	const utilBtn =
+		'state relative grid size-7.5 shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
 </script>
 
-<!-- Desktop Floating PixelWave Player Bar (validated Penpot N01/D01) -->
 <footer
 	data-desktop-playerbar
-	class="@container/player seaow-desktop-flex relative z-50 min-w-0 shrink-0 flex-col gap-1.5 px-4 pt-2 pb-2.5"
+	class="@container/player seaow-desktop-flex relative z-30 mx-auto w-full max-w-[980px] min-w-0 shrink-0 items-center rounded-[22px] border border-[var(--seaow-v3-dock-border)] bg-[var(--seaow-v3-dock-bg)] px-3.5 py-2 backdrop-blur-2xl [box-shadow:var(--seaow-v3-dock-shadow),var(--seaow-glass-inset)]"
 	aria-label={t('player.label')}
 >
-	<div class="pointer-events-none absolute inset-0 -z-10 rounded-[20px] border border-outline-variant/75 bg-surface-container/94 backdrop-blur-2xl [box-shadow:var(--seaow-shadow-floating),var(--seaow-glass-inset)]"></div>
-
-	<!-- Top full-width live PixelWave scrubber -->
-	<PlayerProgress />
-
-	<div class="player-layout grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
-		<!-- Left: Artwork + Title/Artist + Heart + Playlist status -->
+	<div class="dock-grid grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(240px,380px)_minmax(0,1fr)] items-center gap-3">
+		<!-- Left: 46px Cover + Track Title + inline ↓✓ Artist + [ ♥ ] [ ≣✓ / ≣+ ] -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
-			class="player-track flex min-w-0 items-center gap-3"
+			class="dock-track flex min-w-0 items-center gap-2.5"
 			oncontextmenu={(e) => {
 				if (cur) menu.openAt(trackMenu(cur), e);
 			}}
@@ -80,34 +78,48 @@
 					title={ui.expanded ? t('player.hidePlayer') : t('player.showPlayer')}
 					aria-expanded={ui.expanded}
 					aria-controls="expanded-player"
-					class="group relative shrink-0 rounded-[10px] transition-transform duration-150 ease-out motion-reduce:transition-none hover:scale-[1.04] active:scale-[0.95] cursor-pointer"
+					class="group relative shrink-0 rounded-[11px] transition-transform duration-150 ease-out hover:scale-[1.03] active:scale-[0.96] cursor-pointer"
 				>
-					<Cover hue={cur.hue} src={cur.cover} px={56} class="size-11 rounded-[10px] ring-1 ring-on-surface/10" />
-					<span class={['absolute inset-0 grid place-items-center rounded-[10px] bg-scrim/55 text-white transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100', ui.expanded ? 'opacity-100' : 'opacity-0']}>
-						<ChevronUp size={18} class={['transition-transform duration-150 ease-out motion-reduce:transition-none', ui.expanded && 'rotate-180']} />
-					</span>
+					<Cover
+						hue={cur.hue}
+						src={curCover}
+						px={56}
+						class="size-[46px] rounded-[11px] ring-1 ring-on-surface/10"
+					/>
 				</button>
-				<div class="min-w-0 max-w-[230px]">
-					<p class="truncate text-[13.5px] font-semibold leading-snug text-on-surface" title={cur.title}>{cur.title}</p>
+
+				<div class="min-w-0 max-w-[190px]">
+					<p class="truncate text-[13.5px] font-bold leading-snug tracking-[-0.01em] text-on-surface" title={cur.title}>
+						{cur.title}
+					</p>
 					{#if waiting}
-						<p role="status" class="flex min-w-0 items-center gap-1.5 text-[12px] text-on-surface-variant">
+						<p role="status" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-on-surface-variant">
 							<span aria-hidden="true" class="size-2.5 shrink-0 animate-spin rounded-full border border-current border-r-transparent"></span>
 							<span class="truncate">{player.loading ? t('player.loading') : t('player.buffering')}</span>
 						</p>
 					{:else}
-						<ArtistLinks track={cur} class="block truncate text-[12px] text-on-surface-variant" />
+						<div class="mt-0.5 flex min-w-0 items-center gap-1 text-[11.5px] text-on-surface-variant">
+							{#if curDownloaded}
+								<MobileStatusIcon kind="download-done" size={12} class="shrink-0" />
+							{/if}
+							<ArtistLinks track={cur} class="block min-w-0 truncate" />
+						</div>
 					{/if}
 				</div>
-				<div class="flex shrink-0 items-center gap-0.5 pl-1">
+
+				<div class="flex shrink-0 items-center gap-0.5 pl-0.5">
 					<button
 						type="button"
 						aria-label={liked ? t('common.unlike') : t('common.like')}
 						title={liked ? t('common.unlike') : t('common.like')}
 						aria-pressed={liked}
 						onclick={() => ui.toggleLike(cur)}
-						class={['state grid size-8 shrink-0 place-items-center rounded-full transition-colors cursor-pointer', liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface']}
+						class={[
+							'state grid size-7.5 shrink-0 place-items-center rounded-full transition-colors cursor-pointer',
+							liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+						]}
 					>
-						<Heart size={17} fill={liked ? 'currentColor' : 'none'} />
+						<Heart size={16} fill={liked ? 'currentColor' : 'none'} />
 					</button>
 					<button
 						type="button"
@@ -115,108 +127,139 @@
 						title={t('menu.addToPlaylist')}
 						aria-haspopup="menu"
 						onclick={(e) => menu.openFrom(playlistMenu(cur), e.currentTarget as HTMLElement)}
-						class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
+						class="state grid size-7.5 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
 					>
-						<MobileStatusIcon kind={inPlaylist ? 'playlist-done' : 'list-plus'} size={17} />
+						<MobileStatusIcon kind={inPlaylist ? 'playlist-done' : 'list-plus'} size={16} />
 					</button>
 				</div>
 			{:else}
-				<p class="truncate text-[13px] font-medium text-on-surface-variant select-none">{t('player.nothing')}</p>
+				<div class="flex items-center gap-2.5 pl-1">
+					<div class="size-[46px] shrink-0 rounded-[11px] border border-on-surface/[0.06] bg-surface-container-high/70"></div>
+					<p class="truncate text-[12.5px] font-medium text-on-surface-variant select-none">
+						{t('player.nothing')}
+					</p>
+				</div>
 			{/if}
 		</div>
 
-		<!-- Center: Transport Controls with 42px Solid High-Contrast Play/Pause CTA -->
-		<div class="player-transport flex shrink-0 items-center justify-center gap-2">
-			<button
-				type="button"
-				onclick={() => player.cycleShuffle()}
-				aria-label={shuffleLabel}
-				title={shuffleLabel}
-				aria-pressed={player.shuffle}
-				disabled={player.queue.length < 2}
-				class={[
-					'player-mode state relative grid size-8.5 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35 cursor-pointer',
-					player.shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
-				]}
-			>
-				<Shuffle size={17} />
-				{#if player.shuffle}
-					<span aria-hidden="true" class="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-primary"></span>
-				{/if}
-			</button>
-
-			<button type="button" onclick={() => player.prev()} aria-label={t('player.prev')} title={t('player.prev')} disabled={!cur} class={side}>
-				<Rewind size={20} fill="currentColor" />
-			</button>
-
-			<button
-				type="button"
-				onclick={() => player.toggle()}
-				aria-label={player.playing ? t('player.pause') : t('player.play')}
-				title={player.playing ? t('player.pause') : t('player.play')}
-				aria-pressed={player.playing}
-				aria-busy={waiting}
-				disabled={!cur}
-				class="player-toggle grid size-[42px] shrink-0 place-items-center rounded-full bg-[var(--seaow-play-cta-bg)] text-[var(--seaow-play-cta-ink)] shadow-md transition-transform duration-150 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.06] active:scale-[0.93] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
-			>
-				{#if player.playing}
-					<Pause size={20} fill="currentColor" />
-				{:else}
-					<Play size={20} fill="currentColor" class="translate-x-[1px]" />
-				{/if}
-			</button>
-
-			<button type="button" onclick={() => player.next()} aria-label={t('player.next')} title={t('player.next')} disabled={!cur} class={side}>
-				<FastForward size={20} fill="currentColor" />
-			</button>
-
-			<button
-				type="button"
-				onclick={() => player.cycleRepeat()}
-				aria-label={player.repeat === 'one' ? t('player.repeatOne') : player.repeat === 'all' ? t('player.repeatAll') : t('player.repeatOff')}
-				title={player.repeat === 'one' ? t('player.repeatOne') : player.repeat === 'all' ? t('player.repeatAll') : t('player.repeatOff')}
-				aria-pressed={player.repeat !== 'off'}
-				disabled={!cur}
-				class={[
-					'player-mode state relative grid size-8.5 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35 cursor-pointer',
-					player.repeat !== 'off' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
-				]}
-			>
-				{#if player.repeat === 'one'}<Repeat1 size={17} />{:else}<Repeat size={17} />{/if}
-				{#if player.repeat !== 'off'}
-					<span aria-hidden="true" class="absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-primary"></span>
-				{/if}
-			</button>
-		</div>
-
-		<!-- Right: Audio Output Pill · Volume · Clip · Mini-player · Expand -->
-		<div class="player-extras flex min-w-0 items-center justify-end gap-1.5">
-			{#if player.hasClip}
+		<!-- Center: Stacked Transport Row + Living PixelWave Scrubber -->
+		<div class="dock-center flex min-w-0 flex-col items-center justify-center gap-0.5">
+			<div class="flex items-center justify-center gap-2.5">
 				<button
 					type="button"
-					aria-label={t('player.video')}
-					title={t('player.video')}
-					aria-pressed={player.video}
-					onclick={() => {
-						if (player.video && ui.expanded) player.setVideo(false);
-						else {
-							player.setVideo(true);
-							ui.setExpanded(true);
-						}
-					}}
+					onclick={() => player.cycleShuffle()}
+					aria-label={shuffleLabel}
+					title={shuffleLabel}
+					aria-pressed={player.shuffle}
+					disabled={player.queue.length < 2}
 					class={[
-						'player-extra state hidden @[860px]/player:inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors cursor-pointer',
-						player.video
-							? 'border-primary/40 bg-primary/14 text-primary'
-							: 'border-outline-variant/70 bg-surface-container-high/85 text-on-surface-variant hover:text-on-surface'
+						utilBtn,
+						player.shuffle ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
 					]}
 				>
-					<MonitorPlay size={14} />
-					<span>{t('video.clip')}</span>
+					<Shuffle size={15} />
+					{#if player.shuffle}
+						<span aria-hidden="true" class="absolute -bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-primary"></span>
+					{/if}
 				</button>
-			{/if}
 
-			<!-- Clickable Audio Output / Devices Pill (Penpot N01/D01) -->
+				<button
+					type="button"
+					onclick={() => player.prev()}
+					aria-label={t('player.prev')}
+					title={t('player.prev')}
+					disabled={!cur}
+					class={skipBtn}
+				>
+					<PhosphorIcon name="skip-back-fill" size={15} />
+				</button>
+
+				<button
+					type="button"
+					onclick={() => player.toggle()}
+					aria-label={player.playing ? t('player.pause') : t('player.play')}
+					title={player.playing ? t('player.pause') : t('player.play')}
+					aria-pressed={player.playing}
+					aria-busy={waiting}
+					disabled={!cur}
+					class="grid size-[36px] shrink-0 place-items-center rounded-full bg-[var(--seaow-play-cta-bg)] text-[var(--seaow-play-cta-ink)] shadow-sm transition-transform duration-150 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.06] active:scale-[0.93] disabled:pointer-events-none disabled:opacity-35 cursor-pointer"
+				>
+					{#if player.playing}
+						<Pause size={16} fill="currentColor" />
+					{:else}
+						<Play size={16} fill="currentColor" class="translate-x-[1px]" />
+					{/if}
+				</button>
+
+				<button
+					type="button"
+					onclick={() => player.next()}
+					aria-label={t('player.next')}
+					title={t('player.next')}
+					disabled={!cur}
+					class={skipBtn}
+				>
+					<PhosphorIcon name="skip-forward-fill" size={15} />
+				</button>
+
+				<button
+					type="button"
+					onclick={() => player.cycleRepeat()}
+					aria-label={player.repeat === 'one' ? t('player.repeatOne') : player.repeat === 'all' ? t('player.repeatAll') : t('player.repeatOff')}
+					title={player.repeat === 'one' ? t('player.repeatOne') : player.repeat === 'all' ? t('player.repeatAll') : t('player.repeatOff')}
+					aria-pressed={player.repeat !== 'off'}
+					disabled={!cur}
+					class={[
+						utilBtn,
+						player.repeat !== 'off' ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+					]}
+				>
+					{#if player.repeat === 'one'}<Repeat1 size={15} />{:else}<Repeat size={15} />{/if}
+					{#if player.repeat !== 'off'}
+						<span aria-hidden="true" class="absolute -bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full bg-primary"></span>
+					{/if}
+				</button>
+			</div>
+
+			<div class="w-full">
+				<PlayerProgress />
+			</div>
+		</div>
+
+		<!-- Right: Paroles · File d'attente · • <Device Name> · Volume Slider · Expand (⤢) -->
+		<div class="dock-extras flex min-w-0 items-center justify-end gap-1">
+			<!-- Microphone (Paroles) -->
+			<button
+				type="button"
+				onclick={() => ui.togglePanel('lyrics')}
+				disabled={!cur && ui.panel !== 'lyrics'}
+				aria-label={t('player.lyrics')}
+				title={t('player.lyrics')}
+				aria-pressed={ui.panel === 'lyrics'}
+				class={[
+					utilBtn,
+					ui.panel === 'lyrics' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
+				]}
+			>
+				<MicVocal size={15} />
+			</button>
+
+			<!-- Queue (File d'attente) -->
+			<button
+				type="button"
+				onclick={() => ui.togglePanel('queue')}
+				aria-label={t('player.queue')}
+				title={t('player.queue')}
+				aria-pressed={ui.panel === 'queue'}
+				class={[
+					utilBtn,
+					ui.panel === 'queue' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
+				]}
+			>
+				<ListMusic size={15} />
+			</button>
+
+			<!-- Seaow Connect Indicator (`• <Device Name>` with green status dot) -->
 			<button
 				type="button"
 				data-desktop-output-pill
@@ -226,31 +269,36 @@
 				title={t('desktop.rail.devices')}
 				aria-expanded={ui.desktopDevicesOpen}
 				class={[
-					'state hidden @[760px]/player:inline-flex h-7.5 max-w-[168px] shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors cursor-pointer',
+					'state hidden @[720px]/player:inline-flex h-7 max-w-[144px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
-						? 'border-primary/45 bg-primary/14 text-primary'
-						: 'border-outline-variant/70 bg-surface-container-high/85 text-on-surface hover:border-on-surface/20'
+						? 'bg-primary/12 text-primary'
+						: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
 				]}
 			>
-				<PhosphorIcon name={connect.activeOutputIcon} size={14} class="shrink-0 text-primary" />
+				<span
+					aria-hidden="true"
+					class="size-[6px] shrink-0 rounded-full bg-[var(--seaow-color-success)]"
+				></span>
 				<span class="truncate">{connect.activeOutputLabel}</span>
 			</button>
 
-			<!-- Volume control -->
-			<div class="player-volume group/volume relative flex items-center">
-				<IconButton
-					label={player.muted ? t('player.unmute') : t('player.mute')}
-					pressed={player.muted}
-					class="player-extra size-8"
+			<!-- Volume Speaker + Compact Inline Slider -->
+			<div class="group/volume relative flex items-center gap-1">
+				<button
+					type="button"
+					aria-label={player.muted ? t('player.unmute') : t('player.mute')}
+					title={player.muted ? t('player.unmute') : t('player.mute')}
+					aria-pressed={player.muted}
 					onclick={() => {
 						if (player.muted && player.volume === 0) player.volume = 50;
 						player.muted = !player.muted;
 					}}
+					class={[utilBtn, 'text-on-surface-variant hover:text-on-surface']}
 				>
-					{#if vol === 0}<VolumeX size={17} />{:else if vol < 50}<Volume1 size={17} />{:else}<Volume2 size={17} />{/if}
-				</IconButton>
-				<div class="player-volume-panel invisible pointer-events-none absolute bottom-[calc(100%+12px)] left-1/2 z-50 w-40 rounded-2xl border border-outline-variant/75 bg-surface-container-high p-3 opacity-0 shadow-elevation-3 transition-opacity group-hover/volume:visible group-hover/volume:pointer-events-auto group-hover/volume:opacity-100 group-focus-within/volume:visible group-focus-within/volume:pointer-events-auto group-focus-within/volume:opacity-100 before:absolute before:inset-x-0 before:top-full before:h-4">
-					<p class="player-volume-caption mb-2 flex justify-between text-label-md text-on-surface-variant"><span>{t('player.volume')}</span><span class="tabular-nums">{vol}%</span></p>
+					{#if vol === 0}<VolumeX size={15} />{:else if vol < 50}<Volume1 size={15} />{:else}<Volume2 size={15} />{/if}
+				</button>
+
+				<div class="dock-volume-panel invisible pointer-events-none absolute bottom-[calc(100%+12px)] left-1/2 z-50 w-36 -translate-x-1/2 rounded-2xl border border-outline-variant/75 bg-surface-container-high p-3 opacity-0 shadow-elevation-3 transition-opacity group-hover/volume:visible group-hover/volume:pointer-events-auto group-hover/volume:opacity-100 group-focus-within/volume:visible group-focus-within/volume:pointer-events-auto group-focus-within/volume:opacity-100 before:absolute before:inset-x-0 before:top-full before:h-3">
 					<Slider
 						class="w-full"
 						label={t('player.volume')}
@@ -268,63 +316,61 @@
 				</div>
 			</div>
 
-			<!-- Compact-window fallback triggers when the 1024px+ right Action Rail is hidden -->
-			<div class="flex items-center gap-0.5 min-[1024px]:hidden">
-				<QueueDropdown />
-				<IconButton
-					label={t('player.lyrics')}
-					active={ui.panel === 'lyrics'}
-					pressed={ui.panel === 'lyrics'}
-					expanded={ui.panel === 'lyrics'}
-					disabled={!cur && ui.panel !== 'lyrics'}
-					class="player-extra size-8"
-					onclick={() => ui.togglePanel('lyrics')}
-				>
-					<MicVocal size={16} />
-				</IconButton>
-			</div>
-
-			{#if inTauri && !inMini}
-				<IconButton label={t('player.mini')} class="player-extra size-8" onclick={() => void toggleMini()}>
-					<PictureInPicture2 size={16} />
-				</IconButton>
-			{/if}
-
-			<IconButton
-				label={ui.expanded ? t('player.hidePlayer') : t('player.showPlayer')}
-				active={ui.expanded}
-				pressed={ui.expanded}
-				disabled={!cur}
-				class="player-extra size-8"
+			<!-- Expand Sanctuary Player (`⤢`) -->
+			<button
+				type="button"
 				onclick={() => ui.setExpanded(!ui.expanded)}
+				disabled={!cur}
+				aria-label={ui.expanded ? t('player.hidePlayer') : t('player.showPlayer')}
+				title={ui.expanded ? t('player.hidePlayer') : t('player.showPlayer')}
+				aria-expanded={ui.expanded}
+				aria-controls="expanded-player"
+				class={[
+					utilBtn,
+					ui.expanded ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
+				]}
 			>
-				<ChevronUp size={17} class={['transition-transform duration-150', ui.expanded && 'rotate-180']} />
-			</IconButton>
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+					<path
+						d="M14.5 4.5h5v5M19.2 4.8l-5.7 5.7M9.5 19.5h-5v-5M4.8 19.2l5.7-5.7"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					/>
+				</svg>
+			</button>
 		</div>
 	</div>
 </footer>
 
 <style>
-	.player-volume-panel { transform: translateX(-50%); }
-
-	@container player (max-width: 720px) {
-		.player-layout {
+	@container player (max-width: 680px) {
+		.dock-grid {
 			grid-template-columns: minmax(0, 1fr) auto;
-			column-gap: 8px;
 			row-gap: 6px;
 		}
-		.player-track { grid-column: 1 / -1; grid-row: 1; }
-		.player-transport { grid-column: 1; grid-row: 2; justify-content: flex-start; }
-		.player-extras { grid-column: 2; grid-row: 2; }
+		.dock-track {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.dock-extras {
+			grid-column: 2;
+			grid-row: 1;
+		}
+		.dock-center {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
 	}
 
-	@container player (min-width: 900px) {
-		.player-volume-panel {
+	@container player (min-width: 820px) {
+		.dock-volume-panel {
 			position: static;
 			visibility: visible;
 			pointer-events: auto;
-			width: 82px;
-			margin-right: 4px;
+			width: 72px;
+			margin-right: 2px;
 			padding: 0;
 			border: 0;
 			border-radius: 0;
@@ -333,6 +379,5 @@
 			opacity: 1;
 			transform: none;
 		}
-		.player-volume-caption { display: none; }
 	}
 </style>

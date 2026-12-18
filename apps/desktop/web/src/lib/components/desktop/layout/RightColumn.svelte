@@ -1,8 +1,12 @@
+<!--
+  Desktop v3 architectural Left Sidebar shell (Penpot N01 v3 / D01 v3 / N03 v3).
+  Renders flush full-height atmospheric chrome on Desktop (`>= 768px` & `>= 500px`),
+  and an elevated rounded drawer when opened on narrow browser viewports (`compact = true`).
+-->
 <script lang="ts">
 	import LibraryPanel from './LibraryPanel.svelte';
 	import { ui } from '#lib/shared/ui.svelte.ts';
 
-	// The left library column ("Ma bibliothèque"). Only mobile (< 768px) uses its drawer variant.
 	let { compact = false }: { compact?: boolean } = $props();
 </script>
 
@@ -14,14 +18,14 @@
 	}}
 />
 
-<div class="flex h-full min-h-0 min-w-0 flex-col">
-	<div
-		class={[
-			'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-outline-variant/65 bg-surface-container-low/95 backdrop-blur-2xl [box-shadow:var(--seaow-shadow-floating),var(--seaow-glass-inset)] transition-[border-radius] duration-160 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
-			ui.libraryCompact && !compact ? 'rounded-[28px]' : 'rounded-[20px]',
-			compact && 'bg-surface-container/96 border-outline-variant/80 [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)]'
-		]}
-	>
-		<LibraryPanel drawer={compact} />
-	</div>
-</div>
+<aside
+	aria-label="Seaow"
+	class={[
+		'flex h-full min-h-0 min-w-0 flex-col overflow-hidden',
+		compact
+			? 'rounded-r-[22px] border-r border-outline-variant/80 bg-[var(--seaow-v3-sidebar-bg)] [box-shadow:var(--seaow-shadow-dialog)]'
+			: 'border-r border-[var(--seaow-v3-sidebar-border)] bg-[var(--seaow-v3-sidebar-bg)]'
+	]}
+>
+	<LibraryPanel drawer={compact} />
+</aside>

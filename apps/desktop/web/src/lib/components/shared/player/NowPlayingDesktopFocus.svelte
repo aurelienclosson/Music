@@ -1,17 +1,22 @@
 <!--
-  Desktop Mode Focus Cinéma overlay (Penpot 09_focus_cinema).
-  Minimalist centered artwork, title, PixelWave scrubber, audio output selector, transport, and
-  bottom 3-tab frosted pill (Paroles · Focus · File d'attente).
+  Desktop v3 Zen Focus Mode (`N07 v3 · Mode Focus`).
+  - Top header: collapse chevron `⌄` left, subtle uppercase `MODE FOCUS · <CONTEXT>` centered, window controls right
+  - Center stack: floating artwork (`~320–350px`), live active karaoke lyric line in large bold white/ink + next line
+    in soft muted fade below, bold track title + muted artist, centered PixelWave scrubber (`1:42 ~~~|─── 3:54`),
+    and minimal 5-control row (`♥   ⏮   [⏸]   ⏭   ≣✓`)
+  - Bottom center: symmetric `Paroles · Focus · File d'attente` pill centered directly beneath `Pause`
 -->
 <script lang="ts">
-	import { ChevronDown, Heart, ListMusic, MicVocal, Pause, Play } from '#lib/icons/index.ts';
+	import { ChevronDown, Heart, Pause, Play } from '#lib/icons/index.ts';
+	import DesktopSanctuaryPill from '#lib/components/desktop/player/DesktopSanctuaryPill.svelte';
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import { appWindow } from '#lib/desktop/window.ts';
+	import { api, isAbort, type Lyrics } from '#lib/shared/api.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
-	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { menu } from '#lib/shared/menu.svelte.ts';
 	import { playlistMenu } from '#lib/shared/menus.ts';
 	import type { Track } from '#lib/shared/mock.ts';
@@ -24,7 +29,7 @@
 		liked,
 		curInPlaylist,
 		waiting,
-		playingOnParts,
+		tab = 'lyrics',
 		ontriggerlike,
 		onselectdesktoptab
 	}: {
@@ -33,19 +38,109 @@
 		liked: boolean;
 		curInPlaylist: boolean;
 		waiting: boolean;
-		playingOnParts: string[];
+		tab?: 'next' | 'lyrics';
 		ontriggerlike: () => void;
 		onselectdesktoptab: (v: 'next' | 'lyrics') => void;
 	} = $props();
+
+	const LEAD_MS = 120;
+	let lyricsData = $state<Lyrics | null>(null);
+
+	$effect(() => {
+		const trackId = cur.id;
+		lyricsData = null;
+		const ctl = new AbortController();
+		api
+			.lyrics(trackId, ctl.signal)
+			.then((res) => {
+				if (!ctl.signal.aborted && cur.id === trackId) {
+					lyricsData = res;
+				}
+			})
+			.catch((err) => {
+				if (!isAbort(err) && !ctl.signal.aborted && cur.id === trackId) {
+					lyricsData = null;
+				}
+			});
+		return () => ctl.abort();
+	});
+
+	function findActiveIndex(lines: Lyrics['lines'], nowMs: number): number {
+		const len = lines.length;
+		if (len === 0 || nowMs < (lines[0].startMs ?? 0)) return -1;
+		if (nowMs >= (lines[len - 1].startMs ?? 0)) return len - 1;
+		let low = 0;
+		let high = len - 1;
+		let result = -1;
+		while (low <= high) {
+			const mid = (low + high) >> 1;
+			if ((lines[mid].startMs ?? 0) <= nowMs) {
+				result = mid;
+				low = mid + 1;
+			} else {
+				high = mid - 1;
+			}
+		}
+		return result;
+	}
+
+	const timedLines = $derived(
+		lyricsData?.synced && lyricsData.lines.some((l) => l.startMs != null)
+			? lyricsData.lines
+			: []
+	);
+
+	const activeIdx = $derived(
+		timedLines.length > 0 ? findActiveIndex(timedLines, player.elapsed * 1000 + LEAD_MS) : -1
+	);
+
+	const currentLyricLine = $derived.by(() => {
+		if (timedLines.length > 0) {
+			if (activeIdx >= 0) return (timedLines[activeIdx]?.text ?? '').trim() || '· · ·';
+			return (timedLines[0]?.text ?? '').trim();
+		}
+		if (lyricsData && lyricsData.lines.length > 0) {
+			const first = lyricsData.lines.find((l) => l.text.trim().length > 0);
+			return first?.text.trim() ?? '';
+		}
+		return '';
+	});
+
+	const nextLyricLine = $derived.by(() => {
+		if (timedLines.length > 0) {
+			const nextStart = activeIdx >= 0 ? activeIdx + 1 : 1;
+			for (let i = nextStart; i < timedLines.length; i++) {
+				const txt = (timedLines[i]?.text ?? '').trim();
+				if (txt) return txt;
+			}
+			return '';
+		}
+		if (lyricsData && lyricsData.lines.length > 1) {
+			const nonEmpty = lyricsData.lines.map((l) => l.text.trim()).filter(Boolean);
+			return nonEmpty[1] ?? '';
+		}
+		return '';
+	});
+
+	const focusContext = $derived(cur.album || cur.artist || t('player.nowPlaying'));
 </script>
 
-<!-- Desktop Mode Focus Cinéma (Penpot 09_focus_cinema) -->
 <div
 	data-desktop-focus-cinema
 	data-tauri-drag-region
-	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden px-8 pt-5 pb-7 select-none"
+	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden px-8 pb-5 select-none"
 >
-	<header data-tauri-drag-region class="grid grid-cols-[1fr_auto_1fr] items-center gap-4 pr-32">
+	<!-- Top Header: Collapse Chevron `⌄` · `MODE FOCUS · <CONTEXT>` · WindowControls slot -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<header
+		data-tauri-drag-region
+		ondblclick={(e) => {
+			if (!(e.target as Element | null)?.closest?.('button, a')) {
+				appWindow.toggleMaximize();
+			}
+		}}
+		class="grid h-[52px] shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4"
+	>
 		<div class="flex items-center">
 			<button
 				data-desktop-player-close
@@ -53,46 +148,61 @@
 				aria-label={t('player.hidePlayer')}
 				title={t('player.hidePlayer')}
 				onclick={() => {
-					ui.toggleFocusMode();
+					ui.setFocusMode(false);
 					ui.expanded = false;
 				}}
-				class="grid size-9 place-items-center rounded-full border border-outline-variant/55 bg-surface-container-low/75 text-on-surface-variant backdrop-blur-xl transition-colors hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
+				class="state grid size-9 place-items-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/[0.07] hover:text-on-surface cursor-pointer"
 			>
-				<ChevronDown size={20} />
+				<ChevronDown size={19} />
 			</button>
 		</div>
 
-		<div class="inline-flex h-8 items-center gap-2 rounded-full border border-primary/30 bg-primary/14 px-3.5 text-[12px] font-semibold text-primary backdrop-blur-xl">
-			<span class="size-1.5 rounded-full bg-primary animate-pulse"></span>
-			<span>{t('desktop.focus.activeBadge')}</span>
-		</div>
+		<p class="max-w-[460px] truncate text-center text-[11px] font-semibold tracking-[0.22em] uppercase text-on-surface-variant/75">
+			{t('desktop.rail.focus')} &nbsp;·&nbsp; {focusContext}
+		</p>
 
-		<div class="flex items-center justify-end">
-			<button
-				type="button"
-				onclick={() => ui.toggleFocusMode()}
-				class="inline-flex h-8 items-center justify-center rounded-full border border-outline-variant/65 bg-surface-container-low/80 px-3.5 text-[12px] font-semibold text-on-surface backdrop-blur-xl transition-colors hover:bg-surface-container-high cursor-pointer"
-			>
-				{t('desktop.focus.exit')}
-			</button>
-		</div>
+		<div class={[appWindow.available && 'pr-[108px]']}></div>
 	</header>
 
-	<div class="mx-auto flex w-full max-w-[540px] flex-col items-center justify-center gap-5 text-center">
+	<!-- Centered Zen Stack -->
+	<div class="mx-auto flex min-h-0 w-full max-w-[660px] flex-1 flex-col items-center justify-center gap-4 text-center">
 		<Cover
 			hue={cur.hue}
 			src={curCover}
 			px={640}
-			class="aspect-square w-[min(320px,36vh)] rounded-[22px] shadow-2xl ring-1 ring-on-surface/12"
+			class="aspect-square w-[clamp(180px,calc(100dvh-445px),340px)] shrink-0 rounded-[24px] shadow-2xl ring-1 ring-on-surface/10"
 		/>
 
-		<div class="w-full min-w-0">
-			<h2 class="truncate text-[26px] leading-tight font-extrabold tracking-[-0.03em] text-on-surface">{cur.title}</h2>
-			<p class="mt-1 truncate text-[15px] font-medium text-on-surface-variant">
-				<ArtistLinks track={cur} onnavigate={() => { ui.toggleFocusMode(); ui.expanded = false; }} />
+		{#if currentLyricLine}
+			<div class="flex min-h-[60px] w-full max-w-[620px] flex-col items-center justify-center px-4">
+				<p class="line-clamp-2 text-[22px] lg:text-[26px] leading-[1.24] font-extrabold tracking-[-0.025em] text-on-surface transition-opacity duration-300">
+					{currentLyricLine}
+				</p>
+				{#if nextLyricLine}
+					<p class="mt-1.5 line-clamp-1 text-[14px] lg:text-[15px] font-medium text-on-surface-variant/65 transition-opacity duration-300">
+						{nextLyricLine}
+					</p>
+				{/if}
+			</div>
+		{/if}
+
+		<!-- Track Title + Muted Artist -->
+		<div class="w-full max-w-[440px] min-w-0 pt-0.5">
+			<h2 class="truncate text-[17px] leading-snug font-bold tracking-[-0.018em] text-on-surface">
+				{cur.title}
+			</h2>
+			<p class="mt-0.5 truncate text-[13.5px] font-medium text-on-surface-variant">
+				<ArtistLinks
+					track={cur}
+					onnavigate={() => {
+						ui.setFocusMode(false);
+						ui.expanded = false;
+					}}
+				/>
 			</p>
 		</div>
 
+		<!-- Centered Living PixelWave Scrubber -->
 		<div class="w-full max-w-[500px]">
 			<PixelWaveProgress
 				variant="scrubber"
@@ -105,111 +215,80 @@
 			/>
 		</div>
 
-		<button
-			type="button"
-			onclick={() => {
-				ui.desktopTimerOpen = false;
-				ui.desktopDevicesOpen = !ui.desktopDevicesOpen;
-			}}
-			class="inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-3 text-[12px] text-on-surface-variant transition-colors hover:bg-on-surface/8 hover:text-on-surface cursor-pointer"
-		>
-			<PhosphorIcon name={connect.activeOutputIcon} size={14} class="shrink-0 text-primary" />
-			<span class="truncate">
-				<span>{playingOnParts[0]}</span><span class={['font-semibold', connect.isRemoteMode ? 'text-primary' : 'text-on-surface']}>{connect.activeOutputLabel}</span>{#if playingOnParts[1]}<span>{playingOnParts[1]}</span>{/if}
-			</span>
-		</button>
-
-		<div class="flex items-center justify-center gap-5">
+		<!-- Minimal 5-Control Row (`♥   ⏮   [⏸]   ⏭   ≣✓`) -->
+		<div class="flex items-center justify-center gap-6 pt-0.5">
 			<button
 				type="button"
 				onclick={ontriggerlike}
 				aria-label={liked ? t('common.unlike') : t('common.like')}
+				title={liked ? t('common.unlike') : t('common.like')}
 				aria-pressed={liked}
 				class={[
-					'grid size-10 place-items-center rounded-full transition-colors cursor-pointer',
-					liked ? 'text-primary hover:bg-primary/12' : 'text-on-surface-variant hover:bg-on-surface/8 hover:text-on-surface'
+					'state grid size-10 place-items-center rounded-full transition-colors cursor-pointer',
+					liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
 				]}
 			>
-				<Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+				<Heart size={19} fill={liked ? 'currentColor' : 'none'} />
 			</button>
+
 			<button
 				type="button"
 				onclick={() => player.prev()}
 				aria-label={t('player.prev')}
-				class="grid size-11 place-items-center rounded-full text-on-surface transition-colors hover:bg-on-surface/8 active:scale-92 cursor-pointer"
+				title={t('player.prev')}
+				class="state grid size-10 place-items-center rounded-full text-on-surface transition-transform hover:scale-105 active:scale-92 cursor-pointer"
 			>
-				<PhosphorIcon name="skip-back-fill" size={22} />
+				<PhosphorIcon name="skip-back-fill" size={20} />
 			</button>
+
 			<button
 				type="button"
 				onclick={() => player.toggle()}
 				aria-label={player.playing ? t('player.pause') : t('player.play')}
+				title={player.playing ? t('player.pause') : t('player.play')}
 				aria-pressed={player.playing}
 				aria-busy={waiting}
-				class="grid size-14 place-items-center rounded-full bg-[var(--seaow-play-cta-bg)] text-[var(--seaow-play-cta-ink)] shadow-xl transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+				class="grid size-[52px] place-items-center rounded-full bg-[var(--seaow-play-cta-bg)] text-[var(--seaow-play-cta-ink)] shadow-xl transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
 			>
 				<span class={[waiting && 'animate-pulse']}>
 					{#if player.playing}
-						<Pause size={24} fill="currentColor" />
+						<Pause size={22} fill="currentColor" />
 					{:else}
-						<Play size={24} fill="currentColor" class="translate-x-[1px]" />
+						<Play size={22} fill="currentColor" class="translate-x-[1px]" />
 					{/if}
 				</span>
 			</button>
+
 			<button
 				type="button"
 				onclick={() => player.next()}
 				aria-label={t('player.next')}
-				class="grid size-11 place-items-center rounded-full text-on-surface transition-colors hover:bg-on-surface/8 active:scale-92 cursor-pointer"
+				title={t('player.next')}
+				class="state grid size-10 place-items-center rounded-full text-on-surface transition-transform hover:scale-105 active:scale-92 cursor-pointer"
 			>
-				<PhosphorIcon name="skip-forward-fill" size={22} />
+				<PhosphorIcon name="skip-forward-fill" size={20} />
 			</button>
+
 			<button
 				type="button"
 				onclick={(e) => menu.openFrom(playlistMenu(cur), e.currentTarget)}
 				aria-label={t('menu.addToPlaylist')}
+				title={t('menu.addToPlaylist')}
 				aria-pressed={curInPlaylist}
-				class="grid size-10 place-items-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/8 hover:text-on-surface cursor-pointer"
+				class="state grid size-10 place-items-center rounded-full text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
 			>
-				<MobileStatusIcon kind={curInPlaylist ? 'playlist-done' : 'list-plus'} size={20} />
+				<MobileStatusIcon kind={curInPlaylist ? 'playlist-done' : 'list-plus'} size={19} />
 			</button>
 		</div>
 	</div>
 
-	<!-- Bottom 3-tab frosted pill (Paroles · Focus · File d'attente) -->
-	<div class="flex justify-center">
-		<div class="grid h-12 w-full max-w-[360px] grid-cols-3 items-center rounded-full border border-outline-variant/65 bg-surface-container-low/85 p-1 shadow-lg backdrop-blur-2xl">
-			<button
-				type="button"
-				onclick={() => {
-					ui.toggleFocusMode();
-					onselectdesktoptab('lyrics');
-				}}
-				class="inline-flex h-full items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
-			>
-				<MicVocal size={15} />
-				<span class="truncate">{t('player.lyrics')}</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => ui.toggleFocusMode()}
-				aria-pressed={true}
-				class="inline-flex h-full items-center justify-center gap-1.5 rounded-full bg-surface-container-highest px-3 text-[12.5px] font-bold text-primary shadow-xs cursor-pointer"
-			>
-				<PhosphorIcon name="crosshair-fill" size={15} />
-				<span class="truncate">{t('mobile.focus')}</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => {
-					ui.toggleFocusMode();
-					onselectdesktoptab('next');
-				}}
-				class="inline-flex h-full items-center justify-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
-			>
-				<ListMusic size={15} />
-				<span class="truncate">{t('mobile.queueTab')}</span>
-			</button>
-		</div>
+	<!-- Bottom Symmetric 3-Tab Pill (`Paroles · Focus · File d'attente`) centered directly below Pause -->
+	<div class="flex shrink-0 justify-center pt-1">
+		<DesktopSanctuaryPill
+			{tab}
+			focusMode={true}
+			onselecttab={onselectdesktoptab}
+			ontogglefocus={() => ui.toggleFocusMode()}
+		/>
 	</div>
 </div>

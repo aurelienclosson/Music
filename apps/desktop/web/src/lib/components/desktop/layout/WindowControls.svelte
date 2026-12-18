@@ -1,3 +1,7 @@
+<!--
+  Borderless Desktop window controls (`- □ ×`) and 7-edge resize hit zones.
+  Vertically aligned to the 52px v3 TopBar, Expanded Sanctuary Player header, and Focus Mode header.
+-->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Copy, Minus, Square, X } from '#lib/icons/index.ts';
@@ -25,7 +29,7 @@
 	});
 
 	const btn =
-		'state grid h-8 w-11 place-items-center text-on-surface-variant transition-colors';
+		'state grid h-8 w-9 place-items-center rounded-lg text-on-surface-variant transition-colors hover:bg-on-surface/[0.08] hover:text-on-surface cursor-pointer';
 </script>
 
 {#if appWindow.available}
@@ -38,7 +42,7 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="fixed inset-y-2 left-0 z-[70] w-1 cursor-w-resize" onmousedown={() => appWindow.startResizeDragging('West')}></div>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
-			<div class="fixed top-9 bottom-2 right-0 z-[70] w-1 cursor-e-resize" onmousedown={() => appWindow.startResizeDragging('East')}></div>
+			<div class="fixed top-12 bottom-2 right-0 z-[70] w-1 cursor-e-resize" onmousedown={() => appWindow.startResizeDragging('East')}></div>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="fixed top-0 left-0 z-[71] size-2 cursor-nw-resize" onmousedown={() => appWindow.startResizeDragging('NorthWest')}></div>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -46,9 +50,9 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="fixed bottom-0 right-0 z-[71] size-2 cursor-se-resize" onmousedown={() => appWindow.startResizeDragging('SouthEast')}></div>
 		{/if}
-		<div class="fixed top-0 right-0 z-[60] flex overflow-hidden rounded-bl-md">
+		<div class="fixed top-0 right-3 z-[60] flex h-[52px] items-center gap-0.5">
 			<button type="button" class={btn} aria-label={t('window.minimize')} title={t('window.minimize')} onclick={() => appWindow.minimize()}>
-				<Minus size={20} />
+				<Minus size={16} />
 			</button>
 			<button
 				type="button"
@@ -57,16 +61,16 @@
 				title={maximized ? t('window.restore') : t('window.maximize')}
 				onclick={() => appWindow.toggleMaximize()}
 			>
-				{#if maximized}<Copy size={15} class="-scale-x-100" />{:else}<Square size={15} />{/if}
+				{#if maximized}<Copy size={13} class="-scale-x-100" />{:else}<Square size={13} />{/if}
 			</button>
 			<button
 				type="button"
-				class="{btn} hover:bg-error hover:text-on-error"
+				class="{btn} hover:bg-error! hover:text-on-error!"
 				aria-label={t('common.close')}
 				title={t('common.close')}
 				onclick={() => appWindow.close()}
 			>
-				<X size={20} />
+				<X size={16} />
 			</button>
 		</div>
 	</div>
