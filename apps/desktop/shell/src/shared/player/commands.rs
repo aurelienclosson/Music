@@ -308,13 +308,11 @@ pub async fn player_load(
                 started: false,
             };
             engine.set_property("pause", "no")?;
-            engine.command(&[
-                "loadfile",
+            engine.loadfile(
                 &proxied_url,
                 "replace",
-                "-1",
                 &with_start(file_options(None, title.as_deref()), start),
-            ])?;
+            )?;
             log::info!(
                 "track handed to the audio engine after {} ms (encrypted offline .seao)",
                 started.elapsed().as_millis()
@@ -352,16 +350,14 @@ pub async fn player_load(
         started: false,
     };
     engine.set_property("pause", "no")?;
-    engine.command(&[
-        "loadfile",
+    engine.loadfile(
         &stream.url,
         "replace",
-        "-1",
         &with_start(
             file_options(stream.user_agent.as_deref(), title.as_deref()),
             start,
         ),
-    ])?;
+    )?;
     log::info!(
         "track handed to the audio engine after {} ms ({})",
         started.elapsed().as_millis(),

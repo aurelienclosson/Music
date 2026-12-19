@@ -264,13 +264,11 @@ pub async fn player_crossfade(
     };
     player.fading.store(true, Ordering::SeqCst);
     player.active.store(to, Ordering::SeqCst);
-    if let Err(err) = new.command(&[
-        "loadfile",
+    if let Err(err) = new.loadfile(
         &target_url,
         "replace",
-        "-1",
         &file_options(target_ua.as_deref(), title.as_deref()),
-    ]) {
+    ) {
         player.fading.store(false, Ordering::SeqCst);
         player.active.store(from, Ordering::SeqCst);
         remember(&player.snapshot[to], |s| *s = Snapshot::default());

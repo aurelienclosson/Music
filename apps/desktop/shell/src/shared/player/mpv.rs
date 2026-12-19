@@ -2,7 +2,7 @@
 //! binary discovery, log scrubbing, stream-tuning options, and file option encoding.
 
 use std::{
-    ffi::{c_char, c_int, c_void, CStr, CString},
+    ffi::{c_char, c_int, c_ulong, c_void, CStr, CString},
     path::PathBuf,
 };
 
@@ -29,6 +29,8 @@ pub(super) const DENO: &str = "deno.exe";
 pub(super) const DENO: &str = "deno";
 
 // Values from mpv/client.h.
+/// `MPV_MAKE_VERSION(2, 3)` (mpv 0.38+): `loadfile` gained the 4th positional `index` argument (`"-1"`).
+pub(super) const MPV_API_LOADFILE_INDEX: u64 = (2 << 16) | 3;
 pub(super) const FORMAT_FLAG: c_int = 3;
 pub(super) const FORMAT_DOUBLE: c_int = 5;
 pub(super) const EVENT_NONE: c_int = 0;
@@ -72,6 +74,7 @@ pub(super) struct MpvLogMessage {
 }
 
 pub(super) struct Api {
+    client_api_version: unsafe extern "C" fn() -> c_ulong,
     create: unsafe extern "C" fn() -> Handle,
     initialize: unsafe extern "C" fn(Handle) -> c_int,
     set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
@@ -89,6 +92,7 @@ pub(super) struct Api {
 pub(super) struct Engine {
     pub(super) api: Api,
     pub(super) handle: Handle,
+    api_version: u64,
 }
 
 // libmpv's client API may be called from any thread.
@@ -291,6 +295,7 @@ impl Engine {
             };
         }
         let api = Api {
+            client_api_version: sym!(b"mpv_client_api_version\0"),
             create: sym!(b"mpv_create\0"),
             initialize: sym!(b"mpv_initialize\0"),
             set_option_string: sym!(b"mpv_set_option_string\0"),
@@ -303,11 +308,13 @@ impl Engine {
             error_string: sym!(b"mpv_error_string\0"),
             _library: library,
         };
+        #[allow(clippy::unnecessary_cast)]
+        let api_version = unsafe { (api.client_api_version)() } as u64;
         let handle = unsafe { (api.create)() };
         if handle.is_null() {
             return Err("mpv_create failed".into());
         }
-        let engine = Engine { api, handle };
+        let engine = Engine { api, handle, api_version };
 
         // Audio only, no window, no config files, no external ytdl hook, no on-screen controls: Seaow Music is the interface.
         let mut options = mpv_base_options();
@@ -421,6 +428,21 @@ impl Engine {
         self.check(unsafe { (self.api.command)(self.handle, pointers.as_ptr()) })
             .map_err(|e| format!("{}: {e}", args[0]))
     }
+
+    /// Loads a URL with per-file options using the arity supported by the loaded `libmpv`:
+    /// mpv 0.38+ (`client_api_version >= 2.3`) requires the 4th positional `index` (`"-1"`),
+    /// whereas mpv <= 0.37 (e.g. Ubuntu 24.04 `libmpv2 0.37.0`, API `2.2`) takes 4 arguments.
+    pub(super) fn loadfile(&self, url: &str, mode: &str, options: &str) -> Result<(), String> {
+        if loadfile_uses_index_arg(self.api_version) {
+            self.command(&["loadfile", url, mode, "-1", options])
+        } else {
+            self.command(&["loadfile", url, mode, options])
+        }
+    }
+}
+
+pub(super) fn loadfile_uses_index_arg(api_version: u64) -> bool {
+    api_version >= MPV_API_LOADFILE_INDEX
 }
 
 /// UI volume (0 to 100, linear slider) to mpv's `volume`: a square curve feels even to the ear.
@@ -480,7 +502,7 @@ pub(super) fn video_options(
 
 #[cfg(test)]
 mod tests {
-    use super::mpv_base_options;
+    use super::{loadfile_uses_index_arg, mpv_base_options, MPV_API_LOADFILE_INDEX};
 
     #[test]
     fn mpv_base_options_disable_user_config_scripts_and_external_ytdl_hook() {
@@ -491,5 +513,13 @@ mod tests {
         assert_eq!(find_opt("ytdl"), Some("no"));
         assert_eq!(find_opt("ytdl-format"), None);
         assert_eq!(find_opt("script-opts"), None);
+    }
+
+    #[test]
+    fn loadfile_arity_adapts_at_client_api_2_3_boundary() {
+        assert!(!loadfile_uses_index_arg((2 << 16) | 2));
+        assert!(!loadfile_uses_index_arg((1 << 16) | 109));
+        assert!(loadfile_uses_index_arg(MPV_API_LOADFILE_INDEX));
+        assert!(loadfile_uses_index_arg((2 << 16) | 5));
     }
 }

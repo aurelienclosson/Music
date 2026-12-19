@@ -156,7 +156,7 @@ async fn recover_active_track(
         file_options(stream.user_agent.as_deref(), title.as_deref()),
         resume_pos,
     );
-    if let Err(e) = engine.command(&["loadfile", &stream.url, "replace", "-1", &opts]) {
+    if let Err(e) = engine.loadfile(&stream.url, "replace", &opts) {
         log::warn!("mid-track recovery loadfile failed: {e}");
         fail_recovery(&e);
     }
@@ -603,7 +603,7 @@ pub(super) async fn play_clip(
     player.active.store(2, Ordering::SeqCst);
     let audio_source = stream.audio.as_deref().unwrap_or(&stream.video);
     let opts = with_start(file_options(Some(&stream.user_agent), title), start);
-    engine.command(&["loadfile", audio_source, "replace", "-1", &opts])?;
+    engine.loadfile(audio_source, "replace", &opts)?;
     let _ = player.app.emit(
         "seaow://video",
         json!({"type": "showing", "on": true, "videoUrl": video_url, "title": title}),

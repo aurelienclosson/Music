@@ -410,9 +410,7 @@ fn loopback_resetting_http_stream_recovers_cleanly_in_libmpv() {
     });
 
     let url = format!("http://127.0.0.1:{port}/test.wav");
-    engine
-        .command(&["loadfile", &url, "replace", "-1", "ytdl=no"])
-        .unwrap();
+    engine.loadfile(&url, "replace", "ytdl=no").unwrap();
 
     let (mut loaded, mut reached_eof, mut best_pos) = (false, false, 0.0f64);
     let deadline = Instant::now() + Duration::from_secs(10);
