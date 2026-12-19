@@ -1,0 +1,263 @@
+//! Frameless Desktop TopBar with Back/Forward navigation, `Search… (Ctrl K)` pill, Listen Together
+//! E2E popover trigger, Settings button, Account avatar, and custom window controls.
+
+use iced::widget::{
+    button, column, container, horizontal_space, mouse_area, row, text, text_input,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length};
+
+use super::widgets::{
+    floating_dock_style, ghost_button_style, primary_cta_button_style, search_input_style,
+    INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD,
+};
+use crate::state::navigation::SettingsSection;
+use crate::state::{AppState, Message};
+use crate::theme::rgb_to_iced;
+
+pub const SEARCH_PLACEHOLDER: &str = "Search\u{2026} (Ctrl K)";
+pub const TOPBAR_LISTEN_TOGETHER_LABEL: &str = "Listen Together";
+
+/// Returns the deterministic widget ID used to focus the Search pill on `Ctrl+K`.
+pub fn search_input_id() -> text_input::Id {
+    text_input::Id::new("desktop_topbar_search_input")
+}
+
+/// Renders custom frameless window controls (`—`, `□`, `×`) shared by TopBar and Sanctuary header.
+pub fn frameless_window_controls<'a>(
+    ink_rgb: [u8; 3],
+    muted_rgb: [u8; 3],
+    danger_rgb: [u8; 3],
+    maximized: bool,
+) -> Element<'a, Message> {
+    let win_btn = |glyph: &'static str, msg: Message, is_close: bool| {
+        button(
+            container(text(glyph).size(13).font(INTER_MEDIUM))
+                .center_x(Length::Fixed(34.0))
+                .center_y(Length::Fixed(28.0)),
+        )
+        .on_press(msg)
+        .padding(0)
+        .style(move |_, status| {
+            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let bg = if hovered && is_close {
+                Some(Background::Color(rgb_to_iced(danger_rgb, 0.92)))
+            } else if hovered {
+                Some(Background::Color(rgb_to_iced(ink_rgb, 0.09)))
+            } else {
+                None
+            };
+            let fg = if hovered && is_close {
+                Color::WHITE
+            } else if hovered {
+                rgb_to_iced(ink_rgb, 1.0)
+            } else {
+                rgb_to_iced(muted_rgb, 1.0)
+            };
+            button::Style {
+                background: bg,
+                text_color: fg,
+                border: Border {
+                    radius: 7.0.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                ..button::Style::default()
+            }
+        })
+    };
+
+    let max_glyph = if maximized { "\u{2750}" } else { "\u{25a1}" };
+    row![
+        win_btn("\u{2014}", Message::WindowMinimize, false),
+        win_btn(max_glyph, Message::WindowToggleMaximize, false),
+        win_btn("\u{00d7}", Message::WindowClose, true),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Renders the 52px frameless TopBar (zero app name text).
+pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
+    let tokens = state.tokens();
+
+    let back_btn = {
+        let b = button(text("\u{2039}").size(18).font(INTER_SEMIBOLD))
+            .padding([4, 10])
+            .style(move |_, status| ghost_button_style(tokens, false, 9.0, status));
+        if state.nav.can_go_back() {
+            b.on_press(Message::NavigateBack)
+        } else {
+            b
+        }
+    };
+
+    let fwd_btn = {
+        let b = button(text("\u{203a}").size(18).font(INTER_SEMIBOLD))
+            .padding([4, 10])
+            .style(move |_, status| ghost_button_style(tokens, false, 9.0, status));
+        if state.nav.can_go_forward() {
+            b.on_press(Message::NavigateForward)
+        } else {
+            b
+        }
+    };
+
+    let search_field = text_input(SEARCH_PLACEHOLDER, &state.search_query)
+        .id(search_input_id())
+        .on_input(Message::SearchInputChanged)
+        .on_submit(Message::SubmitSearch)
+        .size(13)
+        .font(INTER_MEDIUM)
+        .padding([8, 14])
+        .width(Length::Fixed(320.0))
+        .style(move |_, status| search_input_style(tokens, status));
+
+    let mut search_cluster = row![search_field].spacing(6).align_y(Alignment::Center);
+    if !state.search_query.is_empty() {
+        search_cluster = search_cluster.push(
+            button(text("\u{00d7}").size(14))
+                .on_press(Message::ClearSearch)
+                .padding([5, 9])
+                .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
+        );
+    }
+
+    let drag_spacer_left = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fixed(52.0)),
+    )
+    .on_press(Message::WindowDragStart);
+
+    let drag_spacer_right = mouse_area(
+        container(horizontal_space())
+            .width(Length::Fill)
+            .height(Length::Fixed(52.0)),
+    )
+    .on_press(Message::WindowDragStart);
+
+    let lt_active =
+        state.listen_together.popover_open || state.listen_together.room_code.is_some();
+    let listen_together_btn = button(
+        row![
+            text("\u{25ce}").size(13),
+            text(TOPBAR_LISTEN_TOGETHER_LABEL)
+                .size(12)
+                .font(INTER_MEDIUM),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .on_press(Message::ToggleListenTogetherPopover)
+    .padding([6, 11])
+    .style(move |_, status| ghost_button_style(tokens, lt_active, 16.0, status));
+
+    let settings_btn = button(text("\u{2699}").size(16))
+        .on_press(Message::OpenSettings(SettingsSection::Appearance))
+        .padding([6, 10])
+        .style(move |_, status| {
+            ghost_button_style(tokens, state.settings_modal.is_some(), 10.0, status)
+        });
+
+    let avatar_badge = container(
+        text(state.account_initials.clone())
+            .size(11.5)
+            .font(INTER_BOLD)
+            .color(rgb_to_iced(tokens.on_primary, 1.0)),
+    )
+    .width(Length::Fixed(28.0))
+    .height(Length::Fixed(28.0))
+    .center_x(Length::Fixed(28.0))
+    .center_y(Length::Fixed(28.0))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.90))),
+        border: Border {
+            radius: 14.0.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
+        },
+        ..container::Style::default()
+    });
+
+    let win_controls = frameless_window_controls(
+        tokens.on_surface,
+        tokens.on_surface_variant,
+        tokens.error,
+        state.window_maximized,
+    );
+
+    container(
+        row![
+            row![back_btn, fwd_btn].spacing(4).align_y(Alignment::Center),
+            drag_spacer_left,
+            search_cluster,
+            drag_spacer_right,
+            row![
+                listen_together_btn,
+                settings_btn,
+                avatar_badge,
+                win_controls,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .padding([0, 14])
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(52.0))
+    .center_y(Length::Fixed(52.0))
+    .into()
+}
+
+/// Renders the Listen Together E2E (`AES-256-GCM`) popover card anchored below TopBar.
+pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> {
+    let tokens = state.tokens();
+
+    let body: Element<'a, Message> = if let Some(code) = &state.listen_together.room_code {
+        column![
+            text("Active E2E Room")
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            text(format!(
+                "Code: {code} \u{2022} {} listener online",
+                state.listen_together.peers_connected
+            ))
+            .size(12)
+            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            text("End-to-end encrypted (AES-256-GCM, monotonic seq)")
+                .size(11)
+                .color(rgb_to_iced(tokens.success, 1.0)),
+            button(text("Leave Session").size(12).font(INTER_SEMIBOLD))
+                .on_press(Message::LeaveListenTogetherRoom)
+                .padding([7, 14])
+                .style(move |_, status| ghost_button_style(tokens, true, 10.0, status)),
+        ]
+        .spacing(8)
+        .into()
+    } else {
+        column![
+            text(TOPBAR_LISTEN_TOGETHER_LABEL)
+                .size(14)
+                .font(INTER_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            text("Synchronize playback in real time inside an E2E AES-256-GCM encrypted room.")
+                .size(12)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            button(text("Start Private Session").size(12).font(INTER_SEMIBOLD))
+                .on_press(Message::StartListenTogetherRoom)
+                .padding([8, 14])
+                .style(move |_, status| primary_cta_button_style(tokens, 10.0, status)),
+        ]
+        .spacing(10)
+        .into()
+    };
+
+    container(body)
+        .width(Length::Fixed(296.0))
+        .padding(16)
+        .style(move |_| floating_dock_style(tokens, 16.0))
+        .into()
+}
