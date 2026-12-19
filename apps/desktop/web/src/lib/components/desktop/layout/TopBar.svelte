@@ -1,8 +1,8 @@
 <!--
-  Desktop v3 Minimal Floating TopBar (Penpot N01 v3, D01 v3, N03 v3).
-  Provides left `<` `>` history navigation (`WindowNav`), centered pill SearchField (`Ctrl K`),
-  and right action cluster (Listen Together, Settings, Avatar, and WindowControls clearance),
-  blending seamlessly over full-bleed playlist/album headers.
+  Desktop Minimal Floating TopBar.
+  Uses a 3-column symmetric CSS Grid (`grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]`) with zero nested
+  double right-padding so `SearchField` sits at the exact mathematical center while right controls
+  align pixel-for-pixel with `WindowControls` (`124px` right reserve + `8px` divider spacing = `pr-[132px]`).
 -->
 <script lang="ts">
 	import AccountMenu from '#lib/components/shared/auth/AccountMenu.svelte';
@@ -24,50 +24,55 @@
 			appWindow.toggleMaximize();
 		}
 	}}
-	class="@container seaow-desktop-flex relative z-40 h-[52px] w-full min-w-0 shrink-0 items-center justify-between gap-4 px-5 select-none"
+	class="@container seaow-desktop-block relative z-40 w-full min-w-0 shrink-0 select-none"
 >
-	<!-- Left: `<` `>` History Navigation -->
-	<div data-tauri-drag-region class="flex min-w-0 flex-1 items-center">
-		<WindowNav />
-	</div>
-
-	<!-- Center: Pill Search Trigger / Input (`Ctrl K`) -->
-	<div data-top-nav class="flex shrink-0 items-center justify-center">
-		<SearchField
-			embedded
-			class="w-[210px] @[640px]:w-[290px] @[880px]:w-[360px] @[1120px]:w-[396px] transition-[width] duration-200"
-		/>
-	</div>
-
-	<!-- Right: Listen Together · Settings · Avatar · WindowControls slot -->
 	<div
 		data-tauri-drag-region
-		class={[
-			'flex min-w-0 flex-1 items-center justify-end',
-			appWindow.available && 'pr-[114px]'
-		]}
+		class="grid h-[52px] w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
 	>
-		<div data-top-nav class="flex items-center gap-1.5">
-			<TogetherButton compact />
+		<!-- Left: `<` `>` History Navigation -->
+		<div data-tauri-drag-region class="flex min-w-0 items-center pl-5">
+			<WindowNav />
+		</div>
 
-			<button
-				type="button"
-				onclick={() => {
-					ui.closeDesktopPopovers();
-					ui.settingsOpen = true;
-				}}
-				aria-label={t('settings.title')}
-				title={t('settings.title')}
-				class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-[transform,color,background-color] duration-150 hover:bg-on-surface/[0.07] hover:text-on-surface active:scale-94 cursor-pointer"
-			>
-				<Settings size={16} />
-			</button>
+		<!-- Center: Mathematically Centered Pill Search Trigger / Input (`Ctrl K`) -->
+		<div data-top-nav class="flex shrink-0 items-center justify-center">
+			<SearchField
+				embedded
+				class="w-[210px] @[640px]:w-[290px] @[880px]:w-[360px] @[1120px]:w-[400px] transition-[width] duration-200"
+			/>
+		</div>
 
-			<AccountMenu compact align="right" side="down" />
+		<!-- Right: Listen Together · Settings · Avatar · WindowControls Divider (`pr-[132px]`, zero double padding) -->
+		<div
+			data-tauri-drag-region
+			class={[
+				'flex min-w-0 items-center justify-end',
+				appWindow.available && !ui.panel ? 'pr-[132px]' : 'pr-5'
+			]}
+		>
+			<div data-top-nav class="flex items-center gap-1.5">
+				<TogetherButton compact />
 
-			{#if appWindow.available}
-				<span aria-hidden="true" class="ml-1.5 h-3.5 w-px shrink-0 bg-on-surface/12"></span>
-			{/if}
+				<button
+					type="button"
+					onclick={() => {
+						ui.closeDesktopPopovers();
+						ui.settingsOpen = true;
+					}}
+					aria-label={t('settings.title')}
+					title={t('settings.title')}
+					class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-[transform,color,background-color] duration-150 hover:bg-on-surface/[0.07] hover:text-on-surface active:scale-94 cursor-pointer"
+				>
+					<Settings size={16} />
+				</button>
+
+				<AccountMenu compact align="right" side="down" />
+
+				{#if appWindow.available && !ui.panel}
+					<span aria-hidden="true" class="ml-1.5 h-3.5 w-px shrink-0 bg-on-surface/12"></span>
+				{/if}
+			</div>
 		</div>
 	</div>
 </header>

@@ -1,6 +1,7 @@
-// What the YouTube Music client (apps/desktop/shell/src/shared/ytm) returns, and how it becomes what the interface
-// shows. The Rust side already hides the service's own layout; here the entries only get turned into
-// the `Track` and `Tile` view types the components use.
+/**
+ * Catalog data models, high-DPI & 1200x1200 HD cover artwork resolution (`coverSrc`, `hiResCover`),
+ * bounded speculative image preloading, and InnerTube-to-view mapping (`toTrack`, `toTile`).
+ */
 
 import type { Tile, TileKind, Track } from '#lib/shared/mock.ts';
 
@@ -155,6 +156,53 @@ export function coverSrc(url: string | null | undefined, px: number, dpr?: numbe
 		return `${url}=w${size}-h${size}`;
 	}
 	return url;
+}
+
+/**
+ * Upgrades Google (`googleusercontent.com`, `ggpht.com`) and YouTube (`i.ytimg.com`) artwork URLs
+ * to crisp high-resolution (`1200x1200` bounding box by default, preserving natural aspect ratio)
+ * without triggering 404s on video thumbnails or altering `data:`, `blob:`, `asset:`, or custom URLs.
+ */
+export function hiResCover(url: string | null | undefined, size = 1200): string | undefined {
+	if (!url) return undefined;
+	const trimmed = url.trim();
+	if (!trimmed) return undefined;
+	if (
+		trimmed.startsWith('data:') ||
+		trimmed.startsWith('blob:') ||
+		trimmed.startsWith('asset:') ||
+		trimmed.startsWith('http://127.0.0.1:')
+	) {
+		return trimmed;
+	}
+	const dim = Number.isFinite(size) && size > 0 ? Math.round(size) : 1200;
+	try {
+		const parsed = new URL(trimmed);
+		if (/(^|\.)(googleusercontent\.com|ggpht\.com)$/i.test(parsed.hostname)) {
+			const suffix = `=w${dim}-h${dim}-l92-rj`;
+			if (/=(?:w\d+(?:-h\d+)?|s\d+)(?:-[^/?#]*)?$/i.test(parsed.pathname)) {
+				parsed.pathname = parsed.pathname.replace(/=(?:w\d+(?:-h\d+)?|s\d+)(?:-[^/?#]*)?$/i, suffix);
+				return parsed.href;
+			}
+			if (!parsed.pathname.includes('=')) {
+				parsed.pathname = `${parsed.pathname}${suffix}`;
+				return parsed.href;
+			}
+			return parsed.href;
+		}
+		if (/(^|\.)ytimg\.com$/i.test(parsed.hostname)) {
+			const ytMatch = parsed.pathname.match(/^\/(vi|vi_webp)\/([^/]+)\/(default|mqdefault)\.(jpg|webp)$/i);
+			if (ytMatch) {
+				parsed.pathname = `/${ytMatch[1]}/${ytMatch[2]}/hqdefault.${ytMatch[4]}`;
+				parsed.search = '';
+				return parsed.href;
+			}
+			return trimmed;
+		}
+	} catch {
+		// Non-URL strings remain untouched
+	}
+	return trimmed;
 }
 
 const loadedImages = new Set<string>();

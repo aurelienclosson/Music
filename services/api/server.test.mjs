@@ -1,3 +1,7 @@
+/**
+ * Integration and WebSocket synchronization tests for the Seaow Connect API (`services/api`).
+ */
+
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -194,4 +198,88 @@ test('seaowapi Node + SQLite server handles health, CORS (incl. cdn.seaow.com), 
   const phoneOversizedP = new Promise((resolve) => wsPhone.once('close', (code) => resolve(code)));
   wsPhone.send('x'.repeat(70_000));
   assert.equal(await phoneOversizedP, 1009);
+});
+
+test('already-paired "PC Windows" device connecting over WS with a real hostname updates listDevices() and broadcasts to peers', async (t) => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'seaowapi-hostname-'));
+  const sqlitePath = path.join(tmpDir, 'connect.sqlite3');
+  const srv = createApiNodeServer({ sqlitePath });
+  t.after(async () => {
+    await srv.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  await new Promise((resolve) => srv.httpServer.listen(0, '127.0.0.1', resolve));
+  const port = srv.httpServer.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  const createRes = await fetch(`${base}/v1/connect/pair/create`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', Origin: 'https://tauri.localhost' },
+    body: JSON.stringify({ deviceId: 's26-ultra', deviceName: 'S26 Ultra de Aurelien', platform: 'android' }),
+  });
+  const created = await createRes.json();
+
+  const claimRes = await fetch(`${base}/v1/connect/pair/claim`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: created.code, deviceId: 'pc-win', deviceName: 'PC Windows', platform: 'windows' }),
+  });
+  const claimed = await claimRes.json();
+  assert.equal(srv.hub.listDevices(created.groupId).find((d) => d.deviceId === 'pc-win')?.deviceName, 'PC Windows');
+
+  const wsPhone = await connectWs(`ws://127.0.0.1:${port}/v1/connect/ws?groupId=${created.groupId}&deviceId=s26-ultra`, {
+    Origin: 'https://tauri.localhost',
+  });
+  const wsPc = await connectWs(`ws://127.0.0.1:${port}/v1/connect/ws?groupId=${created.groupId}&deviceId=pc-win`, {
+    Origin: 'https://tauri.localhost',
+  });
+  t.after(() => {
+    wsPhone.close();
+    wsPc.close();
+  });
+
+  const phoneWelcomeP = nextJsonMessage(wsPhone, (m) => m.type === 'welcome');
+  wsPhone.send(JSON.stringify({ type: 'auth', token: created.deviceToken }));
+  await phoneWelcomeP;
+
+  // PC authenticates with its real OS hostname -> stored name updates BEFORE welcome & peer broadcast.
+  const phoneSeesHostnameP = nextJsonMessage(
+    wsPhone,
+    (m) => m.type === 'devices_updated' && m.devices?.some((d) => d.deviceId === 'pc-win' && d.deviceName === 'DESKTOP-AURELIEN')
+  );
+  const pcWelcomeP = nextJsonMessage(wsPc, (m) => m.type === 'welcome');
+  wsPc.send(JSON.stringify({ type: 'auth', token: claimed.deviceToken, deviceName: '  DESKTOP-AURELIEN\r\n ' }));
+
+  const pcWelcome = await pcWelcomeP;
+  assert.equal(pcWelcome.devices.find((d) => d.deviceId === 'pc-win')?.deviceName, 'DESKTOP-AURELIEN');
+  const phoneUpdated = await phoneSeesHostnameP;
+  assert.equal(phoneUpdated.devices.find((d) => d.deviceId === 'pc-win')?.deviceName, 'DESKTOP-AURELIEN');
+  assert.equal(srv.hub.listDevices(created.groupId).find((d) => d.deviceId === 'pc-win')?.deviceName, 'DESKTOP-AURELIEN');
+
+  // Empty/control-only deviceName on state message must not clobber the stored hostname.
+  const ignoreEmptyP = nextJsonMessage(wsPhone, (m) => m.type === 'devices_updated');
+  wsPc.send(
+    JSON.stringify({
+      type: 'state',
+      deviceName: '  \r\n\0 ',
+      playback: { trackId: 'trk1', title: 'Midnight City', artist: 'M83', playing: true, position: 1, duration: 243 },
+    })
+  );
+  assert.equal((await ignoreEmptyP).devices.find((d) => d.deviceId === 'pc-win')?.deviceName, 'DESKTOP-AURELIEN');
+
+  // Late hostname update on an already-open socket (via state message) also updates listDevices() and broadcasts.
+  const lateUpdateP = nextJsonMessage(
+    wsPhone,
+    (m) => m.type === 'devices_updated' && m.devices?.some((d) => d.deviceId === 'pc-win' && d.deviceName === 'AURELIEN-STUDIO')
+  );
+  wsPc.send(
+    JSON.stringify({
+      type: 'state',
+      deviceName: 'AURELIEN-STUDIO',
+      playback: { trackId: 'trk1', title: 'Midnight City', artist: 'M83', playing: true, position: 4, duration: 243 },
+    })
+  );
+  assert.equal((await lateUpdateP).devices.find((d) => d.deviceId === 'pc-win')?.deviceName, 'AURELIEN-STUDIO');
+  assert.equal(srv.hub.listDevices(created.groupId).find((d) => d.deviceId === 'pc-win')?.deviceName, 'AURELIEN-STUDIO');
 });

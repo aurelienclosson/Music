@@ -1,12 +1,14 @@
 <!--
   Mobile Portrait Immersive Player (Penpot Screens 05 Now Playing, 07 Paroles, 08 File d'attente, 24 Clip).
-  Preserves the hoisted persistent 3-tab bottom pill with animated fused capsule across all 3 subviews.
+  Renders 100% uncropped 1200x1200 HD focal artwork with an organic breathing aura melting into
+  NowPlayingBackdrop, PixelWave scrubber, audio output pill, and persistent fused 3-tab bottom capsule.
 -->
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
+	import { classifyArtworkRatio, type ArtworkShape } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
@@ -14,6 +16,7 @@
 	import LyricsView from './LyricsView.svelte';
 	import NowPlayingMobileClipStage from './NowPlayingMobileClipStage.svelte';
 	import type { MobilePillCapsule } from './nowPlayingLayout.ts';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import type { Track } from '#lib/shared/mock.ts';
@@ -80,6 +83,26 @@
 		oncovertouchend: (e: TouchEvent) => void;
 		oncovertouchcancel: () => void;
 	} = $props();
+
+	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
+	let coverFailed = $state(false);
+	let coverShape = $state<ArtworkShape>('square');
+
+	$effect(() => {
+		void hdCover;
+		coverFailed = false;
+		coverShape = 'square';
+	});
+
+	function syncCoverAspect(img: HTMLImageElement) {
+		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+			coverShape = classifyArtworkRatio(img.naturalWidth, img.naturalHeight).shape;
+		}
+	}
+
+	function observeCoverImg(node: HTMLImageElement) {
+		if (node.complete && node.naturalWidth > 0) syncCoverAspect(node);
+	}
 </script>
 
 <!-- Mobile Portrait Immersive Player (Screens 05 Now Playing, 07 Paroles, 08 File d'attente) -->
@@ -164,7 +187,7 @@
 				</div>
 			</header>
 
-			<!-- Full-Bleed Artwork Reveal Viewport (or Docked 16:9 Clip — Penpot D24/N24: zero player controls on video) -->
+			<!-- Uncropped 1200x1200 HD Artwork Stage (or Docked 16:9 Clip — Penpot D24/N24) -->
 			{#if docked}
 				<NowPlayingMobileClipStage
 					bind:dockedStage
@@ -175,12 +198,59 @@
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					data-no-swipe
+					data-mobile-np-uncropped-stage={coverShape}
 					ontouchstart={oncovertouchstart}
 					ontouchmove={oncovertouchmove}
 					ontouchend={oncovertouchend}
 					ontouchcancel={oncovertouchcancel}
-					class="min-h-0 flex-1 w-full"
-				></div>
+					class="relative flex min-h-0 flex-1 w-full items-center justify-center px-6 py-2"
+				>
+					<div
+						class="relative flex max-h-full max-w-full items-center justify-center"
+						style:transform={coverDragX !== 0 || coverSnapping ? `translate3d(${coverDragX.toFixed(1)}px, 0, 0)` : undefined}
+						style:opacity={coverDragX !== 0 ? Math.max(0.45, 1 - Math.abs(coverDragX) / 220) : undefined}
+						style:transition={coverSnapping ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease' : undefined}
+					>
+						{#if hdCover && !coverFailed}
+							<!-- Organic subtle breathing aura melting seamlessly into NowPlayingBackdrop -->
+							<div
+								aria-hidden="true"
+								data-playing={player.playing ? 'true' : 'false'}
+								class="np-portrait-cover-aura pointer-events-none absolute -inset-5 -z-10 opacity-55 blur-[36px] saturate-[1.55]"
+							>
+								<img src={hdCover} alt="" draggable="false" class="size-full rounded-[32px] object-cover" />
+							</div>
+
+							{#key cur.id}
+								<img
+									src={hdCover}
+									alt=""
+									decoding="async"
+									draggable="false"
+									use:observeCoverImg
+									onload={(e) => syncCoverAspect(e.currentTarget as HTMLImageElement)}
+									onerror={() => (coverFailed = true)}
+									class={[
+										'mob-cover-in block rounded-[24px] shadow-[0_22px_52px_-14px_rgba(0,0,0,0.46)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+										player.playing ? 'scale-100' : 'scale-[0.955]',
+										coverShape === 'wide'
+											? 'h-auto w-[min(86vw,352px)] max-h-[38dvh] object-contain'
+											: coverShape === 'portrait'
+												? 'h-[min(41dvh,332px)] w-auto max-w-[84vw] object-contain'
+												: 'aspect-square w-[min(82vw,328px,41dvh)] object-cover'
+									]}
+								/>
+							{/key}
+						{:else}
+							<Cover
+								hue={cur.hue}
+								src={undefined}
+								px={512}
+								class="aspect-square w-[min(78vw,308px,39dvh)] !rounded-[24px] shadow-[0_20px_46px_-14px_rgba(0,0,0,0.42)]"
+							/>
+						{/if}
+					</div>
+				</div>
 			{/if}
 
 			<!-- Screen 05 Lower Controls Stack -->
@@ -344,7 +414,7 @@
 					onclick={() => onselectmobileview('player')}
 					class="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none active:opacity-75"
 				>
-					<Cover hue={cur.hue} src={curCover} px={128} class="size-[54px] shrink-0 rounded-[12px] shadow-md" />
+					<Cover hue={cur.hue} src={hdCover} px={256} class="size-[54px] shrink-0 rounded-[12px] shadow-md" />
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-[17px] font-bold leading-tight text-[var(--mob-ink-primary)]">{cur.title}</p>
 						<p class="mt-0.5 truncate text-[12px] font-normal text-[var(--mob-ink-secondary)]">{cur.artist}</p>
@@ -453,7 +523,7 @@
 					onclick={() => onselectmobileview('player')}
 					class="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none active:opacity-75"
 				>
-					<Cover hue={cur.hue} src={curCover} px={96} class="size-11 shrink-0 rounded-[10px] shadow-sm" />
+					<Cover hue={cur.hue} src={hdCover} px={256} class="size-11 shrink-0 rounded-[10px] shadow-sm" />
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-[15px] font-bold leading-tight text-[var(--mob-ink-primary)]">{cur.title}</p>
 						<p class="mt-0.5 truncate text-[12px] font-normal text-[var(--mob-accent-crimson)]">
@@ -556,3 +626,26 @@
 		</div>
 	</div>
 </div>
+
+<style>
+	@keyframes npPortraitCoverAura {
+		0% {
+			transform: translate3d(-2%, -2%, 0) scale(0.98);
+		}
+		100% {
+			transform: translate3d(2%, 2%, 0) scale(1.07);
+		}
+	}
+	.np-portrait-cover-aura {
+		animation: npPortraitCoverAura 18s ease-in-out infinite alternate;
+		will-change: transform;
+	}
+	.np-portrait-cover-aura[data-playing='false'] {
+		animation-play-state: paused;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.np-portrait-cover-aura {
+			animation: none;
+		}
+	}
+</style>

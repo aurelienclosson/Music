@@ -1,14 +1,19 @@
 <!--
-  Desktop v3 full-bleed atmospheric collection header (Penpot N03 v3 · Playlist & Album)
-  plus circular artist banner (`round`). Renders edge-to-edge blurred cover wash fading into
-  the page canvas, top-right circular [ ↓✓ / ↓ ] & [ ••• ] controls, centered monumental title,
-  metadata, optical [ 🔀 ] [ ▶ Écouter ] [ + ] triptych, and centered description.
+  Desktop v3 zero-cropping immersive collection & artist header (Playlist, Album, Podcast & Artist).
+  Renders a multi-layer 24s GPU-animated cover wallpaper bleeding edge-to-edge behind TopBar and
+  dissolving deep behind the tracklist with zero horizontal cut line, paired with a 100% uncropped
+  1200x1200 HD floating focal cover, monumental typography, and optical [ 🔀 ] [ ▶ Écouter ] [ + ] triptych.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { ArrowDown, CircleCheck, Ellipsis, Pencil, Play, Shuffle } from '#lib/icons/index.ts';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import {
+		classifyArtworkRatio,
+		type ArtworkShape
+	} from '#lib/components/desktop/views/immersiveArtwork.ts';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { api } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
 	import { t, tn } from '#lib/shared/i18n.svelte.ts';
@@ -104,8 +109,32 @@
 	const effectiveCover = $derived(
 		!round && library.hasPendingCover(id)
 			? (library.getCover(id) ?? cover)
-			: (cover ?? library.getCover(id))
+			: (cover ?? (!round ? library.getCover(id) : null))
 	);
+	const hdCover = $derived(hiResCover(effectiveCover, 1200) ?? effectiveCover ?? undefined);
+
+	let focalFailed = $state(false);
+	let focalRatio = $state(1);
+	let focalShape = $state<ArtworkShape>('square');
+
+	$effect(() => {
+		void hdCover;
+		focalFailed = false;
+		focalRatio = 1;
+		focalShape = 'square';
+	});
+
+	function syncFocalAspect(img: HTMLImageElement) {
+		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+			const res = classifyArtworkRatio(img.naturalWidth, img.naturalHeight);
+			focalRatio = res.ratio;
+			focalShape = res.shape;
+		}
+	}
+
+	function observeFocalImg(node: HTMLImageElement) {
+		if (node.complete && node.naturalWidth > 0) syncFocalAspect(node);
+	}
 
 	const formattedDuration = $derived.by(() => {
 		const mins = Math.max(1, Math.round(total / 60));
@@ -295,204 +324,228 @@
 	}
 </script>
 
-{#if round}
-	<!-- Artist showcase banner (`round`) -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<header
-		oncontextmenu={(e) => menu.openAt(buildMenu(), e)}
-		class="@container rise relative mb-6 flex min-h-[224px] items-end overflow-hidden rounded-[20px] bg-[#12121a] p-6 text-white ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)] md:px-8 md:py-7"
-		style="background-image: linear-gradient(125deg, hsl({hue} 70% 24%) 0%, hsl({(hue + 35) % 360} 62% 16%) 55%, #0c0c12 100%)"
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<header
+	data-desktop-collection-header
+	oncontextmenu={(e) => menu.openAt(buildMenu(), e)}
+	class="relative isolate -mx-3 md:-mx-5 -mt-2 mb-4 overflow-visible px-5 pt-5 pb-7 text-on-surface md:px-8 md:pt-7 md:pb-8"
+>
+	<!-- Layer 1: Full-Canvas Living Animated Wallpaper bleeding behind TopBar and melting deep behind tracklist -->
+	<div
+		aria-hidden="true"
+		data-collection-living-wallpaper
+		class="collection-wallpaper-melt pointer-events-none absolute -inset-x-6 top-0 -bottom-[320px] -z-20 overflow-hidden"
 	>
-		{#if effectiveCover}
-			<div class="pointer-events-none absolute inset-0 -z-20 overflow-hidden">
-				<Cover {hue} {mosaic} src={effectiveCover} px={960} class="size-full !rounded-none object-cover opacity-80" />
-			</div>
-			<div
-				aria-hidden="true"
-				class="pointer-events-none absolute inset-0 -z-10"
-				style="background: linear-gradient(96deg, rgba(10, 10, 14, 0.92) 0%, rgba(10, 10, 14, 0.68) 46%, rgba(10, 10, 14, 0.22) 100%)"
-			></div>
-		{/if}
-
-		<div class="w-full min-w-0">
-			<p class="mb-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-white/75">{kind}</p>
-			<h1 title={title} class="line-clamp-2 text-[30px] md:text-[38px] leading-[1.08] font-extrabold tracking-[-0.03em] text-white">
-				{title}
-			</h1>
-			{#if description}
-				<p class="mt-1.5 line-clamp-2 max-w-2xl text-[13.5px] text-white/80">{description}</p>
-			{/if}
-			<div class="mt-5 flex flex-wrap items-center gap-3">
-				<button
-					type="button"
-					onclick={handlePlay}
-					disabled={queueTracks.length === 0 || (!isAndroid && loadingPlay)}
-					class="inline-flex h-[42px] items-center justify-center gap-2.5 rounded-full bg-white px-6 text-[14px] leading-none font-bold text-[#0A0A0E] shadow-md transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96] disabled:opacity-50 cursor-pointer"
-				>
-					<Play size={15} fill="currentColor" class="translate-x-[1px]" />
-					<span>{t('mobile.listen')}</span>
-				</button>
-				<button
-					type="button"
-					onclick={handleShuffle}
-					disabled={loadingShuffle || queueTracks.length === 0}
-					aria-label={t('collection.shuffle')}
-					title={t('collection.shuffle')}
-					class="grid size-[42px] place-items-center rounded-full border border-white/18 bg-white/14 text-white backdrop-blur-md transition-colors hover:bg-white/24 disabled:opacity-50 cursor-pointer"
-				>
-					<Shuffle size={16} />
-				</button>
-				<button
-					type="button"
-					aria-label={t('common.moreOptions')}
-					aria-haspopup="menu"
-					onclick={(e) => menu.openFrom(buildMenu(), e.currentTarget)}
-					class="grid size-[42px] place-items-center rounded-full border border-white/18 bg-white/14 text-white backdrop-blur-md transition-colors hover:bg-white/24 cursor-pointer"
-				>
-					<Ellipsis size={20} />
-				</button>
-			</div>
-		</div>
-	</header>
-{:else}
-	<!-- Desktop v3 Full-Bleed Atmospheric Playlist / Album Header (Penpot N03 v3) -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<header
-		data-desktop-collection-header
-		oncontextmenu={(e) => menu.openAt(buildMenu(), e)}
-		class="rise relative isolate -mx-3 md:-mx-5 -mt-2 mb-3 overflow-hidden px-5 pt-5 pb-7 text-on-surface md:px-8 md:pt-7 md:pb-8"
-	>
-		<!-- Full-bleed blurred & saturated cover wash fading smoothly into the page canvas -->
-		<div class="pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
-			{#if effectiveCover || (mosaic && mosaic.length > 0)}
+		{#if hdCover || (mosaic && mosaic.length > 0)}
+			<div class="collection-aura-primary absolute inset-0">
 				<Cover
 					{hue}
 					{mosaic}
-					src={effectiveCover}
-					px={720}
-					class="size-full !rounded-none object-cover scale-[1.24] blur-[46px] saturate-[1.45] opacity-38 dark:opacity-62"
+					src={hdCover}
+					px={1024}
+					class="size-full !rounded-none object-cover scale-[1.34] blur-[60px] saturate-[1.55] opacity-38 dark:opacity-62"
 				/>
-			{:else}
-				<div
-					class="size-full opacity-45 dark:opacity-65"
-					style="background: radial-gradient(70% 95% at 50% 10%, hsl({hue} 72% 46% / 0.55) 0%, hsl({(hue + 38) % 360} 64% 34% / 0.25) 54%, transparent 100%)"
-				></div>
-			{/if}
-		</div>
-
-		<!-- Smooth edge-to-edge Daylight & Nocturne canvas dissolve -->
+			</div>
+			<div
+				class="collection-aura-orb absolute -top-[14%] left-[18%] h-[78%] w-[64%] rounded-full blur-[78px] opacity-30 dark:opacity-45"
+				style="background: radial-gradient(circle, hsl({hue} 78% 54% / 0.55) 0%, hsl({(hue + 38) % 360} 70% 42% / 0.24) 58%, transparent 100%)"
+			></div>
+		{:else}
+			<div
+				class="collection-aura-primary size-full opacity-45 dark:opacity-65"
+				style="background: radial-gradient(72% 90% at 50% 16%, hsl({hue} 72% 46% / 0.56) 0%, hsl({(hue + 38) % 360} 64% 34% / 0.26) 56%, transparent 100%)"
+			></div>
+		{/if}
 		<div
-			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 -z-10 dark:hidden"
-			style="background: linear-gradient(180deg, rgba(248, 248, 250, 0.22) 0%, rgba(248, 248, 250, 0.68) 58%, var(--seaow-color-background) 100%)"
+			class="absolute inset-0 dark:hidden"
+			style="background: linear-gradient(180deg, rgba(248, 248, 250, 0.14) 0%, rgba(248, 248, 250, 0.58) 54%, var(--seaow-color-background) 100%)"
 		></div>
 		<div
-			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 -z-10 hidden dark:block"
-			style="background: linear-gradient(180deg, rgba(10, 10, 14, 0.14) 0%, rgba(10, 10, 14, 0.56) 58%, var(--seaow-color-background) 100%)"
+			class="absolute inset-0 hidden dark:block"
+			style="background: linear-gradient(180deg, rgba(9, 9, 11, 0.12) 0%, rgba(9, 9, 11, 0.52) 56%, var(--seaow-color-background) 100%)"
 		></div>
+	</div>
 
-		<!-- Top-right circular [ ↓✓ / ↓ ] offline download & [ ••• ] overflow controls -->
-		<div class="absolute top-4 right-4 z-20 flex items-center gap-2.5 md:top-5 md:right-7">
-			{#if inTauri && (tracks.length > 0 || dlProgress.registered)}
-				{#if dlProgress.downloading && dlProgress.transferStarted && dlProgress.transferTotalCount > 0}
-					<span
-						role="status"
-						aria-live="polite"
-						aria-atomic="true"
-						class="rounded-full border border-on-surface/10 bg-surface-container/75 px-3 py-1 text-[12px] font-semibold tabular-nums text-on-surface-variant backdrop-blur-md dark:border-white/14 dark:bg-black/38 dark:text-white/85"
-					>
-						<span aria-hidden="true">{dlProgress.transferDownloadedCount} / {dlProgress.transferTotalCount}</span>
-						<span class="sr-only">{t('offline.collectionProgress', { n: dlProgress.transferDownloadedCount, total: dlProgress.transferTotalCount })}</span>
-					</span>
-				{/if}
-				<button
-					type="button"
-					disabled={loadingDownload}
-					aria-busy={loadingDownload || downloadingCollection}
-					aria-pressed={dlProgress.registered}
-					aria-label={downloadAction}
-					aria-describedby={downloadHint ? downloadHintId : undefined}
-					title={downloadHint ? `${downloadAction} · ${downloadHint}` : downloadAction}
-					onclick={handleDownload}
-					class={[
-						'state grid size-10 place-items-center rounded-full border backdrop-blur-md transition-colors cursor-pointer disabled:opacity-50',
-						dlProgress.downloaded
-							? 'border-on-surface/12 bg-on-surface/[0.07] text-success hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:hover:bg-black/56'
-							: 'border-on-surface/12 bg-on-surface/[0.07] text-on-surface hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56'
-					]}
+	<!-- Top-right circular [ ↓✓ / ↓ ] offline download & [ ••• ] overflow controls (clears TopBar at top: 60px right-6) -->
+	<div class="absolute top-4 right-5 z-20 flex items-center gap-2.5 md:right-6">
+		{#if !round && inTauri && (tracks.length > 0 || dlProgress.registered)}
+			{#if dlProgress.downloading && dlProgress.transferStarted && dlProgress.transferTotalCount > 0}
+				<span
+					role="status"
+					aria-live="polite"
+					aria-atomic="true"
+					class="rounded-full border border-on-surface/10 bg-surface-container/75 px-3 py-1 text-[12px] font-semibold tabular-nums text-on-surface-variant backdrop-blur-md dark:border-white/14 dark:bg-black/38 dark:text-white/85"
 				>
-					{#if dlProgress.downloaded}
-						<span class="sr-only"><CircleCheck size={1} /></span>
-						<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-							<path
-								d="M11 3.75v9.75m0 0-3.5-3.5m3.5 3.5 3.5-3.5M4.5 16.5v1.75A1.75 1.75 0 0 0 6.25 20h6.25"
-								stroke="var(--seaow-color-success, #22c55e)"
-								stroke-width="2.1"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/>
-							<circle cx="17.5" cy="17.5" r="5.5" fill="var(--seaow-color-success, #22c55e)" />
-							<path
-								d="M15.1 17.55l1.65 1.65 3.25-3.4"
-								stroke="#ffffff"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/>
-						</svg>
-					{:else if downloadingCollection || preparingDownload}
-						<ProgressRing
-							percent={dlProgress.percent}
-							size={20}
-							indeterminate={preparingDownload || dlProgress.syncing || dlProgress.transferTotalCount <= 0}
-							class="text-primary"
-						/>
-					{:else}
-						<ArrowDown size={18} />
-					{/if}
-				</button>
-				{#if downloadHint}<span id={downloadHintId} class="sr-only">{downloadHint}</span>{/if}
+					<span aria-hidden="true">{dlProgress.transferDownloadedCount} / {dlProgress.transferTotalCount}</span>
+					<span class="sr-only">{t('offline.collectionProgress', { n: dlProgress.transferDownloadedCount, total: dlProgress.transferTotalCount })}</span>
+				</span>
 			{/if}
-
 			<button
 				type="button"
-				aria-label={t('common.moreOptions')}
-				aria-haspopup="menu"
-				onclick={(e) => menu.openFrom(buildMenu(), e.currentTarget)}
-				class="state grid size-10 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-colors hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56 cursor-pointer"
+				disabled={loadingDownload}
+				aria-busy={loadingDownload || downloadingCollection}
+				aria-pressed={dlProgress.registered}
+				aria-label={downloadAction}
+				aria-describedby={downloadHint ? downloadHintId : undefined}
+				title={downloadHint ? `${downloadAction} · ${downloadHint}` : downloadAction}
+				onclick={handleDownload}
+				class={[
+					'state grid size-10 place-items-center rounded-full border backdrop-blur-md transition-colors cursor-pointer disabled:opacity-50',
+					dlProgress.downloaded
+						? 'border-on-surface/12 bg-on-surface/[0.07] text-success hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:hover:bg-black/56'
+						: 'border-on-surface/12 bg-on-surface/[0.07] text-on-surface hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56'
+				]}
 			>
-				<Ellipsis size={20} />
+				{#if dlProgress.downloaded}
+					<span class="sr-only"><CircleCheck size={1} /></span>
+					<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+						<path
+							d="M11 3.75v9.75m0 0-3.5-3.5m3.5 3.5 3.5-3.5M4.5 16.5v1.75A1.75 1.75 0 0 0 6.25 20h6.25"
+							stroke="var(--seaow-color-success, #22c55e)"
+							stroke-width="2.1"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/>
+						<circle cx="17.5" cy="17.5" r="5.5" fill="var(--seaow-color-success, #22c55e)" />
+						<path
+							d="M15.1 17.55l1.65 1.65 3.25-3.4"
+							stroke="#ffffff"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/>
+					</svg>
+				{:else if downloadingCollection || preparingDownload}
+					<ProgressRing
+						percent={dlProgress.percent}
+						size={20}
+						indeterminate={preparingDownload || dlProgress.syncing || dlProgress.transferTotalCount <= 0}
+						class="text-primary"
+					/>
+				{:else}
+					<ArrowDown size={18} />
+				{/if}
 			</button>
-		</div>
+			{#if downloadHint}<span id={downloadHintId} class="sr-only">{downloadHint}</span>{/if}
+		{/if}
 
-		<!-- Centered Monumental Stack -->
-		<div class="relative z-10 mx-auto flex max-w-3xl flex-col items-center pt-7 text-center md:pt-10">
+		<button
+			type="button"
+			aria-label={t('common.moreOptions')}
+			aria-haspopup="menu"
+			onclick={(e) => menu.openFrom(buildMenu(), e.currentTarget)}
+			class="state grid size-10 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-colors hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56 cursor-pointer"
+		>
+			<Ellipsis size={20} />
+		</button>
+	</div>
+
+	<!-- Layer 2: 100% Uncropped High-Res Focal Artwork + Centered Monumental Editorial Stage -->
+	<div class="rise relative z-10 mx-auto flex max-w-3xl flex-col items-center pt-2 text-center md:pt-3">
+		<div class="relative mb-5 flex items-center justify-center">
+			{#if hdCover && !focalFailed}
+				<div
+					aria-hidden="true"
+					class="pointer-events-none absolute -inset-3 -z-10 opacity-45 blur-[26px] saturate-[1.4] dark:opacity-65"
+				>
+					<img src={hdCover} alt="" draggable="false" class="size-full rounded-[26px] object-cover" />
+				</div>
+			{/if}
+
 			{#if canEditCover}
 				<button
 					type="button"
 					onclick={() => ui.openCoverDialog(id, title, tracks, description ?? '')}
 					title={t('library.editPlaylist')}
 					aria-label="{title} — {t('library.editPlaylist')}"
-					class="group/title relative inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl px-2 text-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+					data-collection-uncropped-cover={focalShape}
+					class="group/cover relative overflow-hidden rounded-[22px] shadow-[0_22px_50px_-12px_rgba(0,0,0,0.42)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.02] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
 				>
-					<h1 class="line-clamp-2 text-[34px] md:text-[46px] lg:text-[50px] leading-[1.06] font-extrabold tracking-[-0.035em] text-on-surface transition-colors group-hover/title:text-primary">
-						{title}
-					</h1>
-					<span class="hidden md:grid size-8 shrink-0 place-items-center rounded-full bg-on-surface/10 text-on-surface-variant opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100">
-						<Pencil size={15} />
+					{#if hdCover && !focalFailed}
+						<img
+							src={hdCover}
+							alt=""
+							draggable="false"
+							use:observeFocalImg
+							onload={(e) => syncFocalAspect(e.currentTarget as HTMLImageElement)}
+							onerror={() => (focalFailed = true)}
+							class={[
+								'block rounded-[22px]',
+								focalShape === 'wide'
+									? 'h-auto w-[280px] md:w-[328px] max-h-[224px] object-contain'
+									: focalShape === 'portrait'
+										? 'h-[208px] md:h-[224px] w-auto object-contain'
+										: 'size-[200px] md:size-[220px] object-cover'
+							]}
+						/>
+					{:else}
+						<Cover {hue} {mosaic} src={undefined} px={512} class="size-[200px] md:size-[220px] !rounded-[22px]" />
+					{/if}
+					<span class="pointer-events-none absolute inset-0 grid place-items-center rounded-[22px] bg-black/38 text-white opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100">
+						<Pencil size={20} />
 					</span>
 				</button>
 			{:else}
-				<h1
-					title={title}
-					class="line-clamp-2 text-[34px] md:text-[46px] lg:text-[50px] leading-[1.06] font-extrabold tracking-[-0.035em] text-on-surface"
+				<div
+					data-collection-uncropped-cover={focalShape}
+					class="relative overflow-hidden rounded-[22px] shadow-[0_22px_50px_-12px_rgba(0,0,0,0.42)]"
 				>
+					{#if hdCover && !focalFailed}
+						<img
+							src={hdCover}
+							alt=""
+							draggable="false"
+							use:observeFocalImg
+							onload={(e) => syncFocalAspect(e.currentTarget as HTMLImageElement)}
+							onerror={() => (focalFailed = true)}
+							class={[
+								'block rounded-[22px]',
+								focalShape === 'wide'
+									? 'h-auto w-[280px] md:w-[332px] max-h-[224px] object-contain'
+									: focalShape === 'portrait'
+										? 'h-[208px] md:h-[224px] w-auto object-contain'
+										: 'size-[200px] md:size-[220px] object-cover'
+							]}
+						/>
+					{:else}
+						<Cover {hue} {mosaic} src={undefined} px={512} class="size-[200px] md:size-[220px] !rounded-[22px]" />
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		{#if canEditCover}
+			<button
+				type="button"
+				onclick={() => ui.openCoverDialog(id, title, tracks, description ?? '')}
+				title={t('library.editPlaylist')}
+				aria-label="{title} — {t('library.editPlaylist')}"
+				class="group/title relative inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl px-2 text-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+			>
+				<h1 class="line-clamp-2 text-[32px] md:text-[42px] lg:text-[46px] leading-[1.07] font-extrabold tracking-[-0.035em] text-on-surface transition-colors group-hover/title:text-primary">
 					{title}
 				</h1>
-			{/if}
+				<span class="hidden md:grid size-8 shrink-0 place-items-center rounded-full bg-on-surface/10 text-on-surface-variant opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100">
+					<Pencil size={15} />
+				</span>
+			</button>
+		{:else}
+			<h1
+				title={title}
+				class="line-clamp-2 text-[32px] md:text-[42px] lg:text-[46px] leading-[1.07] font-extrabold tracking-[-0.035em] text-on-surface"
+			>
+				{title}
+			</h1>
+		{/if}
 
-			<p class="mt-2.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] font-medium text-on-surface-variant">
+		<p class="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] font-medium text-on-surface-variant">
+			{#if round}
+				<span class="font-semibold text-on-surface/92">{kind}</span>
+				{#if stats}
+					<span aria-hidden="true" class="opacity-55">·</span>
+					<span>{stats.replace(/\s*•\s*/g, '  ·  ')}</span>
+				{/if}
+			{:else}
 				{#if byline}
 					{#if bylineHref}
 						<a href={bylineHref} class="font-semibold text-on-surface transition-colors hover:text-primary">
@@ -513,31 +566,33 @@
 						<span>{formattedDuration}</span>
 					{/if}
 				{/if}
-			</p>
+			{/if}
+		</p>
 
-			<!-- Centered Optical Button Triptych: [ 🔀 ]  [ ▶ Écouter ]  [ + ] -->
-			<div class="mt-6 flex items-center justify-center gap-3.5">
-				<button
-					type="button"
-					onclick={handleShuffle}
-					disabled={loadingShuffle || queueTracks.length === 0}
-					aria-label={t('collection.shuffle')}
-					title={t('collection.shuffle')}
-					class="state grid size-11 shrink-0 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 hover:bg-on-surface/[0.13] active:scale-[0.95] disabled:opacity-45 dark:border-white/14 dark:bg-white/[0.11] dark:text-white dark:hover:bg-white/[0.19] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
-				>
-					<Shuffle size={17} />
-				</button>
+		<!-- Centered Optical Button Triptych: [ 🔀 ]  [ ▶ Écouter ]  [ + ] -->
+		<div class="mt-5 flex items-center justify-center gap-3.5">
+			<button
+				type="button"
+				onclick={handleShuffle}
+				disabled={loadingShuffle || queueTracks.length === 0}
+				aria-label={t('collection.shuffle')}
+				title={t('collection.shuffle')}
+				class="state grid size-11 shrink-0 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 hover:bg-on-surface/[0.13] active:scale-[0.95] disabled:opacity-45 dark:border-white/14 dark:bg-white/[0.11] dark:text-white dark:hover:bg-white/[0.19] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+			>
+				<Shuffle size={17} />
+			</button>
 
-				<button
-					type="button"
-					onclick={handlePlay}
-					disabled={queueTracks.length === 0 || (!isAndroid && loadingPlay)}
-					class="inline-flex h-11 items-center justify-center gap-2.5 rounded-full bg-[var(--seaow-play-cta-bg)] px-7 text-[14.5px] leading-none font-bold text-[var(--seaow-play-cta-ink)] shadow-md transition-transform duration-150 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.03] active:scale-[0.96] disabled:opacity-45 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-				>
-					<Play size={16} fill="currentColor" class="translate-x-[1px]" />
-					<span>{t('mobile.listen')}</span>
-				</button>
+			<button
+				type="button"
+				onclick={handlePlay}
+				disabled={queueTracks.length === 0 || (!isAndroid && loadingPlay)}
+				class="inline-flex h-11 items-center justify-center gap-2.5 rounded-full bg-[var(--seaow-play-cta-bg)] px-7 text-[14.5px] leading-none font-bold text-[var(--seaow-play-cta-ink)] shadow-md transition-transform duration-150 ease-[cubic-bezier(0.34,1.45,0.64,1)] hover:scale-[1.03] active:scale-[0.96] disabled:opacity-45 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+			>
+				<Play size={16} fill="currentColor" class="translate-x-[1px]" />
+				<span>{t('mobile.listen')}</span>
+			</button>
 
+			{#if !round}
 				<button
 					type="button"
 					aria-label={t('menu.addToPlaylist')}
@@ -550,13 +605,69 @@
 						<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" />
 					</svg>
 				</button>
-			</div>
-
-			{#if effectiveDescription}
-				<p class="mt-4 line-clamp-2 max-w-xl text-center text-[13.5px] leading-relaxed text-on-surface-variant">
-					{effectiveDescription}
-				</p>
 			{/if}
 		</div>
-	</header>
-{/if}
+
+		{#if effectiveDescription}
+			<p class="mt-4 line-clamp-2 max-w-xl text-center text-[13.5px] leading-relaxed text-on-surface-variant">
+				{effectiveDescription}
+			</p>
+		{/if}
+	</div>
+</header>
+
+<style>
+	.collection-wallpaper-melt {
+		-webkit-mask-image: linear-gradient(
+			180deg,
+			#000 0%,
+			#000 44%,
+			rgba(0, 0, 0, 0.54) 70%,
+			rgba(0, 0, 0, 0.16) 88%,
+			transparent 100%
+		);
+		mask-image: linear-gradient(
+			180deg,
+			#000 0%,
+			#000 44%,
+			rgba(0, 0, 0, 0.54) 70%,
+			rgba(0, 0, 0, 0.16) 88%,
+			transparent 100%
+		);
+	}
+
+	@keyframes collectionAuraDrift {
+		0% {
+			transform: translate3d(-1.8%, -1.2%, 0) scale(1);
+		}
+		100% {
+			transform: translate3d(2%, 1.8%, 0) scale(1.06);
+		}
+	}
+
+	@keyframes collectionOrbDrift {
+		0% {
+			transform: translate3d(-6%, -3%, 0) scale(0.96);
+		}
+		100% {
+			transform: translate3d(8%, 5%, 0) scale(1.08);
+		}
+	}
+
+	.collection-aura-primary {
+		animation: collectionAuraDrift 24s ease-in-out infinite alternate;
+		will-change: transform;
+	}
+
+	.collection-aura-orb {
+		animation: collectionOrbDrift 30s ease-in-out infinite alternate;
+		will-change: transform;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.collection-aura-primary,
+		.collection-aura-orb {
+			animation: none;
+		}
+	}
+</style>

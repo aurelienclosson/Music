@@ -136,7 +136,7 @@ test('initial library failure is visible and explicit retry invalidates stale ca
     await library.retry();
     assert.deepEqual(invalidated, ['library']);
     assert.equal(library.loadError, false);
-    assert.equal(Array.from(library.playlists, (item) => item.id).join(','), 'LM,PLfresh');
+    assert.equal(Array.from(library.playlists, (item) => item.id).join(','), 'PLfresh');
   } finally { destroy(); }
 });
 

@@ -9,6 +9,7 @@
 	import DesktopEditorialCard from '#lib/components/desktop/views/DesktopEditorialCard.svelte';
 	import DesktopEditorialTrackRow from '#lib/components/desktop/views/DesktopEditorialTrackRow.svelte';
 	import DesktopMoodTabs, { type DesktopTabItem } from '#lib/components/desktop/views/DesktopMoodTabs.svelte';
+	import { extractFirstName } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import Hero from '#lib/components/shared/navigation/Hero.svelte';
 	import EmptyState from '#lib/components/shared/layout/EmptyState.svelte';
 	import PageState from '#lib/components/shared/layout/PageState.svelte';
@@ -75,6 +76,7 @@
 	]);
 
 	const rotationLabel = $derived(i18n.locale === 'fr' ? 'En rotation' : 'On rotation');
+	const greetingFirstName = $derived(extractFirstName(who));
 
 	function dedupeTracks(list: Track[]): Track[] {
 		const seen = new Set<string>();
@@ -360,7 +362,7 @@
 <div class="min-w-0 space-y-9 pb-24">
 	<header class="rise flex flex-wrap items-baseline justify-between gap-x-8 gap-y-3 pt-1">
 		<h1 class="min-w-0 truncate text-[30px] lg:text-[32px] leading-[1.12] font-extrabold tracking-[-0.03em] text-on-surface">
-			{who ? `${greeting}, ${who}` : greeting}
+			{greetingFirstName ? `${greeting}, ${greetingFirstName}` : greeting}
 		</h1>
 
 		<DesktopMoodTabs
@@ -392,23 +394,23 @@
 					{/if}
 
 					{#if rotationRows.length > 0}
-						<section class="rise flex min-w-0 flex-col justify-between">
-							<div class="mb-3 flex items-baseline justify-between gap-3 px-1">
-								<h2 class="truncate text-[20px] font-bold tracking-[-0.02em] text-on-surface">
+						<section class="rise flex min-w-0 flex-col">
+							<div class="mb-3 flex h-7 items-center justify-between gap-3 px-1">
+								<h2 class="truncate text-[20px] leading-none font-bold tracking-[-0.02em] text-on-surface">
 									{rotationLabel}
 								</h2>
 								{#if rotationPool.length > 4}
 									<button
 										type="button"
 										onclick={openRotationAll}
-										class="shrink-0 text-[13px] font-semibold text-primary transition-opacity hover:opacity-80 cursor-pointer"
+										class="shrink-0 text-[13px] leading-none font-semibold text-primary transition-opacity hover:opacity-80 cursor-pointer"
 									>
 										{t('mobile.viewAll')}
 									</button>
 								{/if}
 							</div>
 
-							<div role="table" aria-label={rotationLabel} class="flex flex-col gap-1">
+							<div role="table" aria-label={rotationLabel} class="flex flex-1 flex-col justify-between gap-1">
 								{#each rotationRows as tr, idx (`${tr.id}:${idx}`)}
 									<DesktopEditorialTrackRow
 										track={tr}

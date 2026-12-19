@@ -25,7 +25,9 @@ import {
 	formatPairCode,
 	generateLocalDeviceId,
 	hashHue,
+	isGenericDeviceName,
 	parseIncomingTracks,
+	sanitizeDeviceName,
 	SEAOW_API_ORIGIN,
 	type AudioOutputDevice,
 	type ConnectCommand,
@@ -104,7 +106,12 @@ class SeaowConnectStore {
 	private initialized = false;
 
 	private readonly socket = new ConnectSocketClient({
-		getCredentials: () => ({ groupId: this.groupId, deviceId: this.deviceId, deviceToken: this.deviceToken }),
+		getCredentials: () => ({
+			groupId: this.groupId,
+			deviceId: this.deviceId,
+			deviceToken: this.deviceToken,
+			deviceName: this.deviceName
+		}),
 		onConnectedChange: (v) => { this.connected = v; },
 		onWelcome: (msg) => {
 			if (Array.isArray(msg.devices)) this.applyGroupState(msg.devices, msg.activeDeviceId ?? null, msg.serverTime);
@@ -189,6 +196,7 @@ class SeaowConnectStore {
 			this.saveCreds();
 		}
 		this.refreshAudioOutputs();
+		void this.resolveDesktopHostname();
 		window.__SEAOW_ON_ANDROID_AUDIO_DEVICES__ = () => {
 			this.switchingOutputId = null;
 			this.refreshAudioOutputs();
@@ -226,7 +234,46 @@ class SeaowConnectStore {
 		if (parsed.deviceId) this.deviceId = parsed.deviceId;
 		if (parsed.groupId) this.groupId = parsed.groupId;
 		if (parsed.deviceToken) this.deviceToken = parsed.deviceToken;
-		if (!this.deviceName && parsed.deviceName) this.deviceName = parsed.deviceName;
+		const savedName = sanitizeDeviceName(parsed.deviceName);
+		if (savedName && !isGenericDeviceName(savedName) && isGenericDeviceName(this.deviceName)) {
+			this.deviceName = savedName;
+		}
+	}
+
+	private async resolveDesktopHostname(): Promise<void> {
+		if (
+			isAndroid ||
+			typeof window === 'undefined' ||
+			!('__TAURI_INTERNALS__' in window) ||
+			'__SEAOW_PREVIEW__' in window
+		) {
+			return;
+		}
+		try {
+			const { invoke } = await import('@tauri-apps/api/core');
+			const raw = await invoke<string>('device_hostname');
+			const host = sanitizeDeviceName(raw);
+			if (!host || (isGenericDeviceName(host) && !isGenericDeviceName(this.deviceName))) return;
+			const changed = host !== this.deviceName;
+			this.deviceName = host;
+			this.saveCreds();
+			this.refreshAudioOutputs();
+			if (this.linkedDevices.length > 0) {
+				this.linkedDevices = this.linkedDevices.map((d) =>
+					d.deviceId === this.deviceId ? { ...d, deviceName: host } : d
+				);
+			}
+			if (this.groupId && this.deviceToken) {
+				if (this.socket.isOpen()) {
+					this.publishPlaybackState({ claimActive: !player.isRemote && player.localIsPlaying });
+					if (changed) this.socket.syncDeviceName(host);
+				} else if (changed) {
+					this.socket.ensureAlive();
+				}
+			}
+		} catch {
+			// Keep fallback platform name when Tauri command is unavailable
+		}
 	}
 
 	private saveCreds() {
@@ -242,7 +289,11 @@ class SeaowConnectStore {
 		if (typeof serverTime === 'number' && Number.isFinite(serverTime) && serverTime > 0) {
 			this.serverClockOffsetMs = serverTime - Date.now();
 		}
-		this.linkedDevices = devices;
+		const ownName = sanitizeDeviceName(this.deviceName);
+		this.linkedDevices =
+			ownName && !isGenericDeviceName(ownName)
+				? devices.map((d) => (d.deviceId === this.deviceId && isGenericDeviceName(d.deviceName) ? { ...d, deviceName: ownName } : d))
+				: devices;
 		if (activeDeviceId !== undefined) this.activeDeviceId = activeDeviceId;
 		this.syncRemoteSession();
 	}
@@ -548,6 +599,7 @@ class SeaowConnectStore {
 		const cur = snap.current;
 		this.socket.sendJson({
 			type: 'state',
+			deviceName: this.deviceName,
 			claimActive: Boolean(opts.claimActive || snap.playing),
 			playback: {
 				trackId: cur?.id ?? null, title: cur?.title ?? '', artist: cur?.artist ?? '', album: cur?.album ?? '',

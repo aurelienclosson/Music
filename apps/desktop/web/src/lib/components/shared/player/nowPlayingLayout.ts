@@ -1,10 +1,11 @@
 /**
  * Shared layout math, DOM actions, and utility helpers for the NowPlaying player views.
- * Encapsulates mobile fused-capsule geometry, desktop split-queue sizing/persistence,
- * portal mounting, desktop focus management, and track-link sharing.
+ * Encapsulates mobile fused-capsule geometry, desktop 2-tab capsule geometry, high-res cover
+ * upscaling, split-queue sizing/persistence, portal mounting, desktop focus restoration, and sharing.
  */
 
 import type { Track } from '#lib/shared/mock.ts';
+import { hiResCover } from '#lib/shared/catalog.ts';
 import { trackUrl } from '#lib/shared/links.ts';
 import { videoWindowShortcut } from '#lib/desktop/videoShortcuts.ts';
 
@@ -53,37 +54,30 @@ export function computeMobilePillCapsule(
 export interface DesktopPillCapsule {
 	left: string;
 	width: string;
-	focusActive: boolean;
 }
 
 /**
- * Symmetric 1/3 sliding capsule geometry for the Desktop v3 Sanctuary & Focus 3-tab pill
- * (`Paroles · Focus · File d'attente`, Penpot N06 v3 & N07 v3).
- * Guarantees equal 1/3 column widths so `Focus` remains optically centered beneath `Pause`.
+ * Symmetric 50% / 50% sliding capsule geometry for the Desktop Sanctuary 2-tab pill
+ * (`Paroles · File d'attente`) rendered inside a `grid-cols-2 gap-1 p-1` container.
  */
-export function computeDesktopPillCapsule(
-	desktopTab: 'lyrics' | 'next',
-	focusMode: boolean
-): DesktopPillCapsule {
-	if (focusMode) {
-		return {
-			left: 'calc(33.3333% + 1.333px)',
-			width: 'calc(33.3333% - 2.667px)',
-			focusActive: true
-		};
-	}
+export function computeDesktopPillCapsule(desktopTab: 'lyrics' | 'next'): DesktopPillCapsule {
 	if (desktopTab === 'lyrics') {
 		return {
 			left: '4px',
-			width: 'calc(33.3333% - 2.667px)',
-			focusActive: false
+			width: 'calc(50% - 6px)'
 		};
 	}
 	return {
-		left: 'calc(66.6667% - 1.333px)',
-		width: 'calc(33.3333% - 2.667px)',
-		focusActive: false
+		left: 'calc(50% + 2px)',
+		width: 'calc(50% - 6px)'
 	};
+}
+
+/**
+ * Delegates high-res `1200x1200` HD cover upscaling to `#lib/shared/catalog.ts`.
+ */
+export function upgradeCoverHd(url: string | null | undefined, size = 1200): string | undefined {
+	return hiResCover(url, size);
 }
 
 export function loadInitialQueueRatio(): number {
@@ -185,17 +179,15 @@ export function resolveDesktopNowPlayingKey(
 		videoFloating: boolean;
 		videoShown: boolean;
 		expanded: boolean;
-		focusMode: boolean;
 		carMode: boolean;
 		hasCurrent: boolean;
 	}
-): 'exit-fullscreen' | 'exit-focus' | 'collapse' | 'toggle' | 'toggle-fullscreen' | null {
+): 'exit-fullscreen' | 'collapse' | 'toggle' | 'toggle-fullscreen' | null {
 	if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || opts.modalOrMenuOpen) return null;
 	const target = e.target as Element | null;
 	if (target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return null;
 	if (e.key === 'Escape') {
 		if (opts.videoFullscreen) return 'exit-fullscreen';
-		if (opts.focusMode) return 'exit-focus';
 		if (opts.expanded && !opts.carMode) return 'collapse';
 		return null;
 	}

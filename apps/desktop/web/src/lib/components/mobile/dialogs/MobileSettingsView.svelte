@@ -1,4 +1,9 @@
 <script lang="ts">
+	/**
+	 * Mobile Settings rounded bottom sheet (`MobileSettingsView.svelte`).
+	 * Displays the signed-in Google Account `Prénom Nom` (`auth.name`), Nocturne/Daylight theme,
+	 * language, 10-band Sound & EQ sheet trigger, offline downloads, linked devices, Last.fm, and app version/logs.
+	 */
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { fade, fly, slide } from 'svelte/transition';
@@ -34,10 +39,7 @@
 	let lfmPassword = $state('');
 	let lfmConnecting = $state(false);
 
-	$effect(() => {
-		void auth.avatar;
-		imgFailed = false;
-	});
+	$effect(() => { void auth.avatar; imgFailed = false; });
 
 	$effect(() => {
 		if (!ui.settingsOpen) {
@@ -53,64 +55,35 @@
 			try {
 				const info = JSON.parse(window.__SEAOW_ANDROID__?.getAppBuildInfo?.() ?? '{}');
 				if (typeof info.versionName === 'string') androidVersion = info.versionName;
-			} catch {
-				// Keep fallback version
-			}
+			} catch {}
 		}
 	});
 
 	$effect(() => {
 		if (!ui.settingsOpen || !expanded) return;
-		return registerMobileOverlay(() => {
-			expanded = null;
-			confirmOfflineClear = false;
-		});
+		return registerMobileOverlay(() => { expanded = null; confirmOfflineClear = false; });
 	});
 
 	$effect(() => {
 		const u = lastfm.username;
-		untrack(() => {
-			if (u && !lfmAccount) lfmAccount = u;
-		});
+		untrack(() => { if (u && !lfmAccount) lfmAccount = u; });
 	});
 
-	const displayName = $derived(ui.displayName.trim() || auth.name.trim());
-	const avatarInitial = $derived(displayName ? displayName[0].toUpperCase() : '');
+	const accountName = $derived(auth.name.trim() || ui.displayName.trim());
+	const avatarInitial = $derived(accountName ? accountName[0].toUpperCase() : '');
 
 	const themeLabel = $derived(
-		theme.mode === 'light'
-			? t('mobile.settings.themeLightLabel')
-			: theme.mode === 'dark'
-				? t('mobile.settings.themeDarkLabel')
-				: t('settings.system')
+		theme.mode === 'light' ? t('mobile.settings.themeLightLabel') : theme.mode === 'dark' ? t('mobile.settings.themeDarkLabel') : t('settings.system')
 	);
 	const languageLabel = $derived(locales.find((l) => l.id === i18n.locale)?.label ?? i18n.locale);
-
-	const qualityKeys: Record<Quality, Key> = {
-		low: 'settings.qualityLow',
-		normal: 'settings.qualityNormal',
-		high: 'settings.qualityHigh'
-	};
+	const qualityKeys: Record<Quality, Key> = { low: 'settings.qualityLow', normal: 'settings.qualityNormal', high: 'settings.qualityHigh' };
 	const qualityLabel = $derived(t(qualityKeys[audio.quality]));
-
-	const eqPresetKeys: Record<'flat' | 'bass' | 'treble' | 'vocal', Key> = {
-		flat: 'sound.preset.flat',
-		bass: 'sound.preset.bass',
-		treble: 'sound.preset.treble',
-		vocal: 'sound.preset.vocal'
-	};
+	const eqPresetKeys: Record<'flat' | 'bass' | 'treble' | 'vocal', Key> = { flat: 'sound.preset.flat', bass: 'sound.preset.bass', treble: 'sound.preset.treble', vocal: 'sound.preset.vocal' };
 	const eqPresetLabel = $derived.by(() => {
-		const match = PRESETS.find((p) =>
-			p.bands.every((g, i) => Math.abs((audio.bands[i] ?? 0) - g) < 0.01)
-		);
+		const match = PRESETS.find((p) => p.bands.every((g, i) => Math.abs((audio.bands[i] ?? 0) - g) < 0.01));
 		return match ? t(eqPresetKeys[match.id]) : t('mobile.eqCustom');
 	});
-
-	const offlineSummary = $derived(
-		offline.tracks.length > 0
-			? `${tn('collection.tracks', offline.tracks.length)} · ${t('mobile.manage')}`
-			: t('mobile.manage')
-	);
+	const offlineSummary = $derived(offline.tracks.length > 0 ? `${tn('collection.tracks', offline.tracks.length)} · ${t('mobile.manage')}` : t('mobile.manage'));
 
 	const unifiedVersion = $derived(
 		mobileUiUpdater.supported && mobileUiUpdater.state.currentUiVersion && mobileUiUpdater.state.currentUiVersion !== 'embedded'
@@ -128,15 +101,8 @@
 	}
 
 	function handleSettingsSwipeRight(): boolean | void {
-		if (confirmOfflineClear) {
-			confirmOfflineClear = false;
-			return true;
-		}
-		if (expanded !== null) {
-			expanded = null;
-			return true;
-		}
-		// Return undefined so swipeSheet animates the settings sheet off-screen to the right and closes it.
+		if (confirmOfflineClear) { confirmOfflineClear = false; return true; }
+		if (expanded !== null) { expanded = null; return true; }
 	}
 
 	function openDownloadsView() {
@@ -145,22 +111,10 @@
 	}
 
 	function handleKey(e: KeyboardEvent) {
-		if (
-			!ui.settingsOpen ||
-			ui.soundOpen ||
-			ui.togetherOpen ||
-			ui.hasOpenMobileSheet ||
-			e.defaultPrevented ||
-			e.key !== 'Escape'
-		)
-			return;
+		if (!ui.settingsOpen || ui.soundOpen || ui.togetherOpen || ui.hasOpenMobileSheet || e.defaultPrevented || e.key !== 'Escape') return;
 		e.preventDefault();
-		if (expanded) {
-			expanded = null;
-			confirmOfflineClear = false;
-		} else {
-			closeSettings();
-		}
+		if (expanded) { expanded = null; confirmOfflineClear = false; }
+		else closeSettings();
 	}
 
 	async function clearOfflineDownloads() {
@@ -272,7 +226,7 @@
 							</span>
 							<div class="min-w-0 flex-1">
 								<p class="truncate text-[15px] font-semibold text-[var(--mob-ink-primary)]">
-									{displayName || t('account.label')}
+									{accountName || t('account.label')}
 								</p>
 								<p class="truncate text-[12px] text-[var(--mob-ink-secondary)]">
 									{t('mobile.settings.yourAccount')}

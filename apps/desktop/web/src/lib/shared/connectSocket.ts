@@ -3,7 +3,7 @@
  * reconnection controller for Seaow Connect (`wss://api.seaow.com/v1/connect/ws`).
  */
 
-import { SEAOW_API_ORIGIN, type ConnectCommand, type LinkedDevice } from './connectProtocol.ts';
+import { sanitizeDeviceName, SEAOW_API_ORIGIN, type ConnectCommand, type LinkedDevice } from './connectProtocol.ts';
 
 export const WS_PING_INTERVAL_MS = 25_000;
 const ACTIVE_DRIFT_SYNC_INTERVAL_MS = 15_000;
@@ -18,7 +18,7 @@ export interface ConnectSocketMessage {
 }
 
 export interface ConnectSocketCallbacks {
-	getCredentials(): { groupId: string; deviceId: string; deviceToken: string };
+	getCredentials(): { groupId: string; deviceId: string; deviceToken: string; deviceName?: string };
 	onConnectedChange(connected: boolean): void;
 	onWelcome(msg: ConnectSocketMessage): void;
 	onDevicesUpdated(msg: ConnectSocketMessage): void;
@@ -31,6 +31,7 @@ export interface ConnectSocketCallbacks {
 export class ConnectSocketClient {
 	private ws: WebSocket | null = null;
 	private wsGroupId = '';
+	private sentDeviceName = '';
 	private pingTimer: ReturnType<typeof setInterval> | null = null;
 	private driftSyncTimer: ReturnType<typeof setInterval> | null = null;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -86,7 +87,16 @@ export class ConnectSocketClient {
 			this.wsGroupId = groupId;
 			ws.onopen = () => {
 				if (this.ws !== ws) return;
-				ws.send(JSON.stringify({ type: 'auth', token: deviceToken }));
+				const latest = this.callbacks.getCredentials();
+				const cleanName = sanitizeDeviceName(latest.deviceName);
+				this.sentDeviceName = cleanName;
+				ws.send(
+					JSON.stringify(
+						cleanName
+							? { type: 'auth', token: latest.deviceToken || deviceToken, deviceName: cleanName }
+							: { type: 'auth', token: deviceToken }
+					)
+				);
 				this.startHeartbeat(ws);
 			};
 			ws.onmessage = (ev) => {
@@ -108,6 +118,7 @@ export class ConnectSocketClient {
 				this.stopHeartbeat();
 				this.ws = null;
 				this.wsGroupId = '';
+				this.sentDeviceName = '';
 				this.callbacks.onConnectedChange(false);
 				if (ev.code === 4001 || ev.code === 4003) {
 					this.callbacks.onAuthRejected();
@@ -140,7 +151,19 @@ export class ConnectSocketClient {
 			this.ws = null;
 		}
 		this.wsGroupId = '';
+		this.sentDeviceName = '';
 		this.callbacks.onConnectedChange(false);
+	}
+
+	syncDeviceName(deviceName: string): void {
+		const cleanName = sanitizeDeviceName(deviceName);
+		if (!cleanName || cleanName === this.sentDeviceName) return;
+		if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+			const { deviceToken } = this.callbacks.getCredentials();
+			if (deviceToken && this.sendJson({ type: 'auth', token: deviceToken, deviceName: cleanName })) {
+				this.sentDeviceName = cleanName;
+			}
+		}
 	}
 
 	private startHeartbeat(ws: WebSocket): void {

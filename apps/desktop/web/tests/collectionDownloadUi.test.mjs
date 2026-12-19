@@ -54,7 +54,13 @@ async function evaluate(code, mocks, globals = {}) {
   const linkBoundary = (name) => {
     if (cache.has(name)) return cache.get(name);
     const pending = (async () => {
-      if (!mocks[name] && (name === '#lib/shared/libraryData.ts' || name === '#lib/shared/libraryDrag.ts')) {
+      if (
+        !mocks[name] &&
+        (name === '#lib/shared/libraryData.ts' ||
+          name === '#lib/shared/libraryDrag.ts' ||
+          name === '#lib/shared/catalog.ts' ||
+          name === '#lib/components/desktop/views/immersiveArtwork.ts')
+      ) {
         const depUrl = new URL(`../src/lib/${name.slice(5)}`, import.meta.url);
         const depSrc = await readFile(depUrl, 'utf8');
         const depCode = ts.transpileModule(depSrc, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;

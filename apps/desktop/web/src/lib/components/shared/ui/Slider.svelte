@@ -1,5 +1,8 @@
 <script lang="ts">
-	// Seaow precision slider: expands subtly on hover/drag with a glowing thumb.
+	/**
+	 * Shared precision range slider (`Slider.svelte`) with continuous sub-pixel pointer tracking,
+	 * fractional scrubbing across playback durations, and keyboard navigation.
+	 */
 	let {
 		value,
 		min = 0,
@@ -32,18 +35,34 @@
 	} = $props();
 
 	let track = $state<HTMLElement>();
+	let dragRatio = $state<number | null>(null);
 
 	const shown = $derived(Math.min(max, Math.max(min, Number.isFinite(preview ?? value) ? (preview ?? value) : min)));
 	const span = $derived(Math.max(0, max - min));
 	const unavailable = $derived(disabled || span <= 0);
-	const pct = $derived(span > 0 ? Math.min(100, Math.max(0, ((shown - min) / span) * 100)) : 0);
+	const pct = $derived(
+		dragRatio !== null
+			? dragRatio * 100
+			: span > 0
+				? Math.min(100, Math.max(0, ((shown - min) / span) * 100))
+				: 0
+	);
+
+	function ratioAt(clientX: number): number {
+		if (!track) return 0;
+		const r = track.getBoundingClientRect();
+		if (r.width <= 0) return 0;
+		return Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+	}
 
 	function valueAt(clientX: number) {
 		if (!track) return min;
-		const r = track.getBoundingClientRect();
-		const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-		const raw = min + Math.round((ratio * span) / step) * step;
-		return Math.min(max, Math.max(min, Number(raw.toFixed(4))));
+		const ratio = ratioAt(clientX);
+		const raw =
+			(step === 1 && span > 100) || (step < 1 && span > 24)
+				? min + ratio * span
+				: min + Math.round((ratio * span) / step) * step;
+		return Math.min(max, Math.max(min, Number(raw.toFixed(3))));
 	}
 
 	function down(e: PointerEvent) {
@@ -52,6 +71,7 @@
 		(e.currentTarget as HTMLElement).focus({ preventScroll: true });
 		dragging = true;
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		dragRatio = ratioAt(e.clientX);
 		const next = valueAt(e.clientX);
 		preview = next;
 		oninput?.(next);
@@ -59,6 +79,7 @@
 
 	function move(e: PointerEvent) {
 		if (!dragging || unavailable) return;
+		dragRatio = ratioAt(e.clientX);
 		const next = valueAt(e.clientX);
 		preview = next;
 		oninput?.(next);
@@ -67,6 +88,7 @@
 	function up() {
 		if (!dragging) return;
 		dragging = false;
+		dragRatio = null;
 		const final = preview;
 		preview = null;
 		if (!unavailable && final !== null) onchange(final);
@@ -74,6 +96,7 @@
 
 	function cancel() {
 		dragging = false;
+		dragRatio = null;
 		preview = null;
 	}
 

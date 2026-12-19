@@ -7,6 +7,7 @@
 	import { api, isAbort, type MoreView } from '#lib/shared/api.ts';
 	import DesktopExploreView from '#lib/components/desktop/views/DesktopExploreView.svelte';
 	import InfiniteScroll from '#lib/components/shared/ui/InfiniteScroll.svelte';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { t, type Key } from '#lib/shared/i18n.svelte.ts';
 	import { moods } from '#lib/shared/mock.ts';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
@@ -188,7 +189,7 @@
 					data-mob-card
 					class="relative block aspect-[112/104] overflow-hidden rounded-[16px] shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
 				>
-					<Cover hue={mCard.hue} src={mCard.cover} px={260} class="size-full rounded-[16px]" />
+					<Cover hue={mCard.hue} src={hiResCover(mCard.cover, 1200) ?? mCard.cover} px={544} class="size-full rounded-[16px]" />
 					<span
 						aria-hidden="true"
 						class="pointer-events-none absolute inset-0"

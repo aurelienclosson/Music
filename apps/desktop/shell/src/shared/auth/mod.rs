@@ -11,6 +11,8 @@ mod cookies;
 mod mobile_verify;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_mobile;
 
 pub use commands::*;
 #[cfg(any(not(target_os = "android"), test))]
@@ -355,6 +357,32 @@ impl Auth {
             return false;
         }
         f(&mut guard);
+        true
+    }
+
+    fn update_and_save_session_if_epoch<F>(&self, expected_epoch: u64, f: F) -> bool
+    where
+        F: FnOnce(&mut Session),
+    {
+        let mut guard = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if self.session_epoch.load(Ordering::SeqCst) != expected_epoch {
+            return false;
+        }
+        f(&mut guard);
+        if guard.signed_in {
+            let saved = SavedIdentity {
+                authuser: guard.authuser.clone(),
+                page_id: guard.page_id.clone(),
+                cookie_header: (!guard.cookie_header.is_empty())
+                    .then(|| guard.cookie_header.clone()),
+                sapisid: (!guard.sapisid.is_empty()).then(|| guard.sapisid.clone()),
+                cookie_scope_version: guard.cookie_scope_version,
+                name: (!guard.name.trim().is_empty()).then(|| guard.name.clone()),
+            };
+            if let Ok(raw) = serde_json::to_string(&saved) {
+                let _ = fs_secure::write_private_atomic(&self.identity_file, raw.as_bytes());
+            }
+        }
         true
     }
 

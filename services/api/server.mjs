@@ -87,7 +87,7 @@ export function createApiNodeServer({
     });
   }
 
-  return { httpServer, wss: hub.wss, db: store.db, close: closeAll };
+  return { httpServer, wss: hub.wss, db: store.db, store, hub, close: closeAll };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

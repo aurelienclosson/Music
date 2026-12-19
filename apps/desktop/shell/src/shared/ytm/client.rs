@@ -588,6 +588,17 @@ impl Ytm {
         self.call("account/account_menu", json!({}), "en").await
     }
 
+    /// The Google account identity switcher payload (`account/accounts_list`), which includes
+    /// `googleAccountHeaderRenderer` carrying the user's Google Account full name (`Prénom Nom`).
+    pub async fn accounts_list(&self) -> Result<Value, String> {
+        self.call(
+            "account/accounts_list",
+            json!({ "callCircumstance": 2 }),
+            "en",
+        )
+        .await
+    }
+
     /// The id to play to see a track as a video: itself when it already is one, the clip YouTube
     /// Music links to it, or else the best match among the videos a search finds (the answer for a
     /// song does not always carry its clip). None when the song has no clip.

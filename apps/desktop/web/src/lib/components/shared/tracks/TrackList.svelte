@@ -141,8 +141,8 @@
 	const cool = () => clearTimeout(hover);
 	const cols = $derived(
 		showAlbum
-			? 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1.45fr)_minmax(0,1fr)_11.5rem]'
-			: 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1fr)_11.5rem]'
+			? 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1.45fr)_minmax(0,1fr)_4.5rem_6.5rem]'
+			: 'grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.5rem_minmax(0,1fr)_4.5rem_6.5rem]'
 	);
 
 	// Virtual windowing for large collections
@@ -496,15 +496,17 @@
 		<div
 			role="row"
 			aria-rowindex="1"
+			data-tracklist-header
 			class={[
 				'hidden md:grid items-center gap-4 border-b border-on-surface/[0.08] px-3.5 pb-2.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-on-surface-variant/85',
 				cols
 			]}
 		>
 			<span role="columnheader" class="text-center">#</span>
-			{@render head('title', t('list.title'), '')}
-			{#if showAlbum}{@render head('album', t('list.album'), '')}{/if}
-			{@render head('duration', t('list.duration'), 'text-right pr-[112px]')}
+			{@render head('title', t('list.title'), 'text-left')}
+			{#if showAlbum}{@render head('album', t('list.album'), 'text-left')}{/if}
+			{@render head('duration', t('list.duration'), 'flex justify-end text-right')}
+			<span aria-hidden="true"></span>
 		</div>
 
 		<div role="rowgroup" bind:this={bodyEl} class="relative pt-1.5">
@@ -546,7 +548,7 @@
 						aria-label={current && player.playing ? t('player.pause') : t('common.playTitle', { title: tr.title })}
 						onclick={() => (current ? player.toggle() : player.play(view, i))}
 						class={[
-							'hidden md:grid h-8 place-items-center text-[13px] font-medium tabular-nums cursor-pointer',
+							'hidden md:grid h-8 w-full place-items-center text-[13px] font-medium tabular-nums cursor-pointer',
 							current ? 'text-primary' : 'text-on-surface-variant'
 						]}
 					>
@@ -606,13 +608,14 @@
 					</div>
 
 					{#if showAlbum}
-						<p class="hidden md:block min-w-0 truncate text-[13px] text-on-surface-variant">{tr.album}</p>
+						<p class="hidden md:block min-w-0 truncate text-left text-[13px] text-on-surface-variant">{tr.album}</p>
 					{/if}
 
-					<div class="flex shrink-0 items-center justify-end gap-0.5">
-						<span class="hidden md:inline-block w-12 pr-3.5 text-right text-[12.5px] text-on-surface-variant tabular-nums">
-							{tr.duration ? fmt(tr.duration) : ''}
-						</span>
+					<span class="hidden md:flex items-center justify-end text-right text-[12.5px] text-on-surface-variant tabular-nums">
+						{tr.duration ? fmt(tr.duration) : ''}
+					</span>
+
+					<div class="flex shrink-0 items-center justify-end gap-1">
 						<button
 							type="button"
 							tabindex={isRovingRow ? 0 : -1}

@@ -109,6 +109,29 @@ export function generateLocalDeviceId(): string {
 	return `dev_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
 }
 
+export const GENERIC_DEVICE_NAMES = new Set([
+	'PC Windows',
+	'PC Linux',
+	'Mac',
+	'Android',
+	'Seaow Web',
+	'Desktop',
+	'Haut-parleur',
+	'Speaker',
+	'Cet appareil',
+	'This device'
+]);
+
+export function sanitizeDeviceName(raw: unknown): string {
+	if (typeof raw !== 'string') return '';
+	return raw.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64);
+}
+
+export function isGenericDeviceName(name: string | null | undefined): boolean {
+	const clean = sanitizeDeviceName(name);
+	return !clean || GENERIC_DEVICE_NAMES.has(clean);
+}
+
 export function detectPlatform(android: boolean): ConnectPlatform {
 	if (android) return 'android';
 	if (typeof navigator === 'undefined') return 'web';

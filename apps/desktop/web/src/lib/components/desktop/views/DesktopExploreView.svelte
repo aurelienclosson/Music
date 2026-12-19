@@ -15,6 +15,7 @@
 	import Button from '#lib/components/shared/ui/Button.svelte';
 	import InfiniteScroll from '#lib/components/shared/ui/InfiniteScroll.svelte';
 	import { api, type MoreView, type ShelfView } from '#lib/shared/api.ts';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { i18n, t, type Key } from '#lib/shared/i18n.svelte.ts';
 	import { tileHref } from '#lib/shared/links.ts';
 	import { menu } from '#lib/shared/menu.svelte.ts';
@@ -342,9 +343,10 @@
 	</header>
 
 	{#if activeTab === 'featured'}
-		<!-- 3 Wide Photographic Editorial Banners (Penpot N02 v3) -->
+		<!-- 3 Wide Photographic Editorial Banners with Uncropped 1:1 HD Focal Artwork (Penpot N02 v3) -->
 		<div class="rise grid grid-cols-1 gap-5 md:grid-cols-3">
 			{#each editorialBanners as banner (banner.id)}
+				{@const bannerHdCover = hiResCover(banner.cover, 1200) ?? banner.cover}
 				<a
 					href={banner.href}
 					onclick={(e) => {
@@ -354,34 +356,51 @@
 						}
 					}}
 					class="group relative block min-h-[164px] lg:min-h-[178px] overflow-hidden rounded-[18px] bg-[#121218] ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)] outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
+					style="background-image: linear-gradient(132deg, hsl({banner.hue} 62% 26%) 0%, hsl({(banner.hue + 34) % 360} 52% 15%) 100%)"
 				>
-					<div class="pointer-events-none absolute inset-0 overflow-hidden">
+					<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
 						<Cover
 							hue={banner.hue}
 							mosaic={banner.mosaic}
-							src={banner.cover}
-							px={640}
-							class="size-full !rounded-none object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+							src={bannerHdCover}
+							px={1024}
+							class="size-full !rounded-none object-cover scale-[1.28] blur-[38px] saturate-[1.5] opacity-85 transition-transform duration-500 ease-out group-hover:scale-[1.33]"
 						/>
 					</div>
 					<span
 						aria-hidden="true"
 						class="pointer-events-none absolute inset-0"
-						style="background: linear-gradient(180deg, rgba(9, 9, 12, 0.08) 0%, rgba(9, 9, 12, 0.36) 46%, rgba(9, 9, 12, 0.88) 100%)"
+						style="background: linear-gradient(180deg, rgba(9, 9, 12, 0.14) 0%, rgba(9, 9, 12, 0.36) 48%, rgba(9, 9, 12, 0.84) 100%)"
 					></span>
 
-					<div class="relative z-10 flex h-full min-h-[164px] lg:min-h-[178px] items-end justify-between gap-4 p-5 lg:p-6 text-left">
-						<div class="min-w-0">
-							<span class="block truncate text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-white drop-shadow-xs">
+					<div class="relative z-10 flex h-full min-h-[164px] lg:min-h-[178px] items-center justify-between gap-3.5 p-5 lg:p-6 text-left">
+						<div class="flex h-full min-w-0 flex-1 flex-col justify-end self-stretch">
+							<span class="block truncate text-[21px] lg:text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-white drop-shadow-xs">
 								{banner.title}
 							</span>
-							<span class="mt-1 block truncate text-[13px] font-medium text-white/80">
+							<span class="mt-1 block truncate text-[13px] font-medium text-white/82">
 								{banner.subtitle}
 							</span>
 						</div>
-						<span class="grid size-9 shrink-0 place-items-center rounded-full border border-white/15 bg-black/42 text-white backdrop-blur-md transition-transform duration-200 group-hover:translate-x-0.5 group-hover:bg-white/20">
-							<ChevronRight size={16} />
-						</span>
+						<div class="flex shrink-0 items-center gap-2.5">
+							{#if bannerHdCover || (banner.mosaic && banner.mosaic.length > 0)}
+								<div
+									data-explore-banner-uncropped
+									class="size-[78px] lg:size-[90px] shrink-0 overflow-hidden rounded-[14px] shadow-[0_14px_28px_-8px_rgba(0,0,0,0.52)] ring-1 ring-white/15"
+								>
+									<Cover
+										hue={banner.hue}
+										mosaic={banner.mosaic}
+										src={bannerHdCover}
+										px={544}
+										class="size-full !rounded-[14px] object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+									/>
+								</div>
+							{/if}
+							<span class="grid size-8 shrink-0 place-items-center rounded-full border border-white/15 bg-black/42 text-white backdrop-blur-md transition-transform duration-200 group-hover:translate-x-0.5 group-hover:bg-white/20">
+								<ChevronRight size={15} />
+							</span>
+						</div>
 					</div>
 				</a>
 			{/each}
@@ -580,13 +599,17 @@
 						class="group relative flex h-[104px] items-end overflow-hidden rounded-[16px] bg-[#121218] p-4 ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)] outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
 					>
 						{#if mood.cover}
-							<div class="pointer-events-none absolute inset-0 overflow-hidden">
+							{@const moodHdCover = hiResCover(mood.cover, 1200) ?? mood.cover}
+							<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
 								<Cover
 									hue={mood.hue}
-									src={mood.cover}
-									px={320}
-									class="size-full !rounded-none object-cover opacity-75 transition-transform duration-500 ease-out group-hover:scale-105"
+									src={moodHdCover}
+									px={544}
+									class="size-full !rounded-none object-cover scale-[1.22] blur-[22px] saturate-[1.4] opacity-80 transition-transform duration-500 ease-out group-hover:scale-125"
 								/>
+							</div>
+							<div class="pointer-events-none absolute top-2.5 right-2.5 z-10 size-12 overflow-hidden rounded-[10px] shadow-md ring-1 ring-white/14">
+								<Cover hue={mood.hue} src={moodHdCover} px={256} class="size-full !rounded-[10px] object-cover" />
 							</div>
 						{/if}
 						<span

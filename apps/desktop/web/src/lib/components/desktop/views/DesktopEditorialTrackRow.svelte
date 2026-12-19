@@ -69,7 +69,8 @@
 	ondblclick={handleDblClick}
 	oncontextmenu={(e) => menu.openAt(trackMenu(track), e)}
 	class={[
-		'group flex items-center gap-3.5 rounded-[14px] px-3 py-2 transition-colors duration-150',
+		'group flex items-center gap-3.5 rounded-[14px] px-3 transition-colors duration-150',
+		coverSize === 44 ? 'h-[60px]' : 'h-[64px]',
 		current
 			? 'bg-[#D6002F]/[0.07] dark:bg-[#E11D48]/[0.13]'
 			: 'hover:bg-on-surface/[0.04]'

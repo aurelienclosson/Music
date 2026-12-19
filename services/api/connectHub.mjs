@@ -8,7 +8,7 @@
  */
 
 import { WebSocketServer, WebSocket } from 'ws';
-import { sanitizePlaybackSnapshot, validId } from './db.mjs';
+import { sanitizeDeviceName, sanitizePlaybackSnapshot, validId } from './db.mjs';
 
 export const WS_PING_INTERVAL_MS = 30_000;
 export const WS_STALE_TIMEOUT_MS = 90_000;
@@ -177,6 +177,12 @@ export function createConnectHub({
     }
   }
 
+  function syncOptionalDeviceName(groupId, deviceId, rawName) {
+    const sanitizedName = sanitizeDeviceName(rawName);
+    if (!sanitizedName) return false;
+    return Boolean(store.updateDeviceName(groupId, deviceId, sanitizedName));
+  }
+
   function finalizeAuthenticatedSocket(ws, groupId, deviceId, ts) {
     closeDeviceSockets(groupId, deviceId, 'replaced_connection', ws);
     store.updateDeviceSeen(ts, groupId, deviceId);
@@ -188,6 +194,7 @@ export function createConnectHub({
 
   function handlePlaybackState(groupId, deviceId, data) {
     const ts = now();
+    syncOptionalDeviceName(groupId, deviceId, data.deviceName ?? data.playback?.deviceName);
     const snapshot = sanitizePlaybackSnapshot(data.playback, ts);
     store.updateDevicePlayback(ts, JSON.stringify(snapshot), groupId, deviceId);
 
@@ -362,7 +369,25 @@ export function createConnectHub({
           clearTimeout(meta.authTimer);
           meta.authTimer = null;
         }
+        syncOptionalDeviceName(groupId, deviceId, data.deviceName);
         finalizeAuthenticatedSocket(ws, groupId, deviceId, now());
+        return;
+      }
+
+      if (data.type === 'auth') {
+        if (typeof data.token === 'string' && !store.verifyDeviceToken(groupId, deviceId, data.token)) {
+          ws.close(4001, 'unauthorized');
+          return;
+        }
+        if (syncOptionalDeviceName(groupId, deviceId, data.deviceName)) {
+          const ts = now();
+          broadcast(groupId, {
+            type: 'devices_updated',
+            activeDeviceId: getActiveDeviceId(groupId),
+            devices: listDevices(groupId),
+            serverTime: ts,
+          });
+        }
         return;
       }
 
@@ -373,6 +398,19 @@ export function createConnectHub({
 
       if (data.type === 'state' && data.playback && typeof data.playback === 'object') {
         handlePlaybackState(groupId, deviceId, data);
+        return;
+      }
+
+      if (data.type === 'state' && typeof data.deviceName === 'string') {
+        if (syncOptionalDeviceName(groupId, deviceId, data.deviceName)) {
+          const ts = now();
+          broadcast(groupId, {
+            type: 'devices_updated',
+            activeDeviceId: getActiveDeviceId(groupId),
+            devices: listDevices(groupId),
+            serverTime: ts,
+          });
+        }
         return;
       }
 

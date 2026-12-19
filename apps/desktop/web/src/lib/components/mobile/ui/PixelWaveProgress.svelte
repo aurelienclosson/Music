@@ -1,4 +1,11 @@
 <script lang="ts">
+	/**
+	 * Sinusoidal Pixel-style wave progress bar & interactive scrubber (`PixelWaveProgress.svelte`).
+	 * Interpolates the playhead continuously at 60/120/144 Hz via `requestAnimationFrame` while playing
+	 * so the wave clip, remaining track, and vertical pill thumb glide seamlessly without 250ms/1s steps,
+	 * and provides continuous sub-pixel scrubbing (`0.001s` resolution) during drag.
+	 */
+	import { onDestroy } from 'svelte';
 	import { fmt } from '#lib/shared/mock.ts';
 
 	let {
@@ -29,14 +36,67 @@
 		class?: string;
 	} = $props();
 
+	const nowPerf = () =>
+		typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+
 	let trackEl = $state<HTMLDivElement>();
 	let trackWidth = $state(400);
 	let pointerId: number | null = null;
 	let preview = $state<number | null>(null);
 	let dragging = $state(false);
+	let smoothValue = $state(0);
+
+	let anchorValue = 0;
+	let anchorPerf = 0;
+	let rafId: number | null = null;
 
 	const safeMax = $derived(Number.isFinite(max) && max > 0 ? max : 0);
-	const current = $derived(preview ?? value);
+	const safePropValue = $derived(Number.isFinite(value) && value > 0 ? value : 0);
+
+	function stopRaf() {
+		if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+			cancelAnimationFrame(rafId);
+		}
+		rafId = null;
+	}
+
+	// Re-anchor interpolation whenever the upstream playhead prop or track duration updates.
+	$effect(() => {
+		const incoming = safeMax > 0 ? Math.min(safeMax, safePropValue) : 0;
+		const perf = nowPerf();
+		anchorValue = incoming;
+		anchorPerf = perf;
+		// Preserve forward monotonicity against tiny (<0.35s) IPC jitter while snapping instantly on seeks/resets.
+		if (!playing || dragging || incoming <= 0.25 || incoming >= smoothValue || smoothValue - incoming > 0.35) {
+			smoothValue = incoming;
+		}
+	});
+
+	// Drive 60/120/144 Hz display-rate playhead interpolation while actively playing and not scrubbing.
+	$effect(() => {
+		const shouldAnimate =
+			playing && !dragging && preview === null && safeMax > 0 && typeof requestAnimationFrame === 'function';
+		if (!shouldAnimate) {
+			stopRaf();
+			return;
+		}
+		const tickFrame = () => {
+			if (!playing || dragging || preview !== null || safeMax <= 0) {
+				rafId = null;
+				return;
+			}
+			const dtSec = Math.min(1.5, Math.max(0, (nowPerf() - anchorPerf) / 1000));
+			const next = Math.min(safeMax, anchorValue + dtSec);
+			if (next > smoothValue) {
+				smoothValue = next;
+			}
+			rafId = requestAnimationFrame(tickFrame);
+		};
+		rafId = requestAnimationFrame(tickFrame);
+		return () => stopRaf();
+	});
+
+	const current = $derived(preview ?? (playing && !dragging ? smoothValue : safePropValue));
 	const clamped = $derived(safeMax > 0 ? Math.max(0, Math.min(safeMax, Number.isFinite(current) ? current : 0)) : 0);
 	const pct = $derived(safeMax > 0 ? (clamped / safeMax) * 100 : 0);
 	const unavailable = $derived(disabled || safeMax <= 0);
@@ -54,7 +114,6 @@
 			const x0 = i * WAVE_PERIOD;
 			const xMid = x0 + half;
 			const x1 = x0 + WAVE_PERIOD;
-			// Smooth cubic wave matching Pixel MediaPlayer aesthetic
 			d += ` C ${x0 + half * 0.42} ${centerY - amp}, ${x0 + half * 0.58} ${centerY - amp}, ${xMid} ${centerY}`;
 			d += ` C ${xMid + half * 0.42} ${centerY + amp}, ${xMid + half * 0.58} ${centerY + amp}, ${x1} ${centerY}`;
 		}
@@ -73,7 +132,7 @@
 		const rect = trackEl.getBoundingClientRect();
 		if (rect.width <= 0) return clamped;
 		const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-		return Math.round(ratio * safeMax * 4) / 4;
+		return Number((ratio * safeMax).toFixed(3));
 	}
 
 	function cancel() {
@@ -115,6 +174,9 @@
 		if (!dragging || e.pointerId !== pointerId) return;
 		e.stopPropagation();
 		const finalVal = valueAt(e.clientX);
+		anchorValue = finalVal;
+		anchorPerf = nowPerf();
+		smoothValue = finalVal;
 		cancel();
 		onchange?.(finalVal);
 	}
@@ -129,9 +191,17 @@
 		else if (e.key === 'End') next = safeMax;
 		if (next !== null) {
 			e.preventDefault();
+			anchorValue = next;
+			anchorPerf = nowPerf();
+			smoothValue = next;
 			onchange?.(next);
 		}
 	}
+
+	onDestroy(() => {
+		stopRaf();
+		cancel();
+	});
 </script>
 
 {#if variant === 'mini'}

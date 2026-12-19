@@ -1,3 +1,10 @@
+/**
+ * Signed Minisign Android OTA UI updater (`lib/mobile/uiUpdater.svelte.ts`).
+ * Checks every 5 minutes while visible and on throttled foreground wakeups, stages & verifies
+ * signed UI bundles in the background without interrupting playback (`playbackBusy`), confirms
+ * rendered document boot health via private nonce challenge, and prompts when ready while open.
+ */
+
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '#lib/shared/events.ts';
 import { inTauri, isAndroid } from '#lib/shared/settings.ts';
@@ -7,7 +14,8 @@ import { mobileUpdater } from '#lib/mobile/updater.svelte.ts';
 
 export const ANDROID_UI_DOCUMENT_RELEASE_ID = import.meta.env.VITE_SEAOW_ANDROID_UI_RELEASE_ID ?? 'embedded';
 const DOCUMENT_UI_VERSION = import.meta.env.VITE_SEAOW_ANDROID_UI_VERSION ?? 'embedded';
-const CHECK_INTERVAL = 4 * 60 * 60 * 1000;
+const CHECK_INTERVAL = 5 * 60_000;
+const FOREGROUND_THROTTLE_MS = 60_000;
 export type UiUpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'applying' | 'error';
 export interface UiRelease {
 	version: string; releaseId: string; sequence: number; totalBytes: number; totalFiles: number;
@@ -179,12 +187,24 @@ class MobileUiUpdater {
 				if (!this.supported) { this.bootPending = false; return; }
 				const check = () => {
 					if (this.departing || document.visibilityState === 'hidden' || navigator.onLine === false) return;
-					if (this.apkBusy || this.accountBusy || mobileUpdater.dialogOpen || mobileUpdater.overlayOpen) this.scheduleCheck(lifecycle, 30000);
-					else void this.check(false);
+					if (this.apkBusy || this.accountBusy || mobileUpdater.dialogOpen || mobileUpdater.overlayOpen) {
+						this.scheduleCheck(lifecycle, 30000);
+					} else if (this.lastAttempt === undefined || Date.now() - this.lastAttempt >= FOREGROUND_THROTTLE_MS) {
+						void this.check(false, true);
+						this.scheduleCheck(lifecycle, CHECK_INTERVAL);
+					}
+				};
+				const onVisibility = () => {
+					if (document.visibilityState === 'visible') check();
 				};
 				window.addEventListener('focus', check);
 				window.addEventListener('online', check);
-				this.stopEvents = () => { window.removeEventListener('focus', check); window.removeEventListener('online', check); };
+				document.addEventListener?.('visibilitychange', onVisibility);
+				this.stopEvents = () => {
+					window.removeEventListener('focus', check);
+					window.removeEventListener('online', check);
+					document.removeEventListener?.('visibilitychange', onVisibility);
+				};
 				// Startup automatic update: check right away (or apply immediately once boot is confirmed if already staged).
 				if (this.state.phase === 'ready') {
 					this.startupAutoPending = false;
@@ -302,13 +322,16 @@ class MobileUiUpdater {
 		}
 		if (autoApply) {
 			await this.maybeAutoActivate(lifecycle);
+		} else if (!this.bootPending && (this.phase as UiUpdatePhase) === 'ready' && !mobileUpdater.dialogOpen && !mobileUpdater.overlayOpen) {
+			this.dialogOpen = true;
 		}
 	}
-	check(manual = false): Promise<boolean> {
+	check(manual = false, foreground = false): Promise<boolean> {
 		if (!this.initialized || !this.supported || this.departing || this.apkBusy || this.accountBusy || this.cancelling || this.action === 'activate' || ['downloading', 'ready', 'applying'].includes(this.phase)) return Promise.resolve(false);
 		if (this.action === 'check' && this.activeCommand) { if (manual) this.dialogOpen = true; return this.activeCommand; }
 		if (!manual && (mobileUpdater.dialogOpen || mobileUpdater.overlayOpen)) return Promise.resolve(false);
-		if (!manual && this.lastAttempt !== undefined && Date.now() - this.lastAttempt < CHECK_INTERVAL) return Promise.resolve(false);
+		const minGap = foreground ? FOREGROUND_THROTTLE_MS : CHECK_INTERVAL;
+		if (!manual && this.lastAttempt !== undefined && Date.now() - this.lastAttempt < minGap) return Promise.resolve(false);
 		this.lastAttempt = Date.now();
 		return this.command('ui_update_check', 'check', manual, { autoFlow: !manual });
 	}

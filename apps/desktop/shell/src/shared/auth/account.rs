@@ -1,5 +1,6 @@
-//! Parsing YouTube Music `account_menu` payloads for profile identity,
-//! channel ID, subscription plan classification, and auth URL query hints.
+//! Parsing YouTube Music `account_menu` and `accounts_list` payloads for Google Account
+//! full name (`Prénom Nom`), profile identity, channel ID, subscription plan classification,
+//! and auth URL query hints.
 
 use serde_json::Value;
 #[cfg(any(not(target_os = "android"), test))]
@@ -53,6 +54,98 @@ pub(super) fn account_identity(menu: &Value) -> (String, Option<String>) {
     (name, avatar)
 }
 
+fn sanitize_google_full_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || trimmed.starts_with('@') || trimmed.contains('@') {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn extract_google_header_name(header: &Value) -> Option<String> {
+    if let Some(simple) = header
+        .pointer("/name/simpleText")
+        .and_then(Value::as_str)
+        .and_then(sanitize_google_full_name)
+    {
+        return Some(simple);
+    }
+    if let Some(runs) = header.pointer("/name/runs").and_then(Value::as_array) {
+        let joined: String = runs
+            .iter()
+            .filter_map(|r| r.get("text").and_then(Value::as_str))
+            .collect();
+        if let Some(name) = sanitize_google_full_name(&joined) {
+            return Some(name);
+        }
+    }
+    header
+        .get("name")
+        .and_then(Value::as_str)
+        .and_then(sanitize_google_full_name)
+}
+
+fn subtree_has_selected_account(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            if map.get("isSelected").and_then(Value::as_bool) == Some(true) {
+                return true;
+            }
+            map.values().any(subtree_has_selected_account)
+        }
+        Value::Array(items) => items.iter().any(subtree_has_selected_account),
+        _ => false,
+    }
+}
+
+/// Extracts the signed-in user's Google Account full name (`Prénom Nom`) from an
+/// `account/accounts_list` (or `account_menu`) payload via `googleAccountHeaderRenderer`
+/// (including `accountItemSectionHeaderRenderer -> googleAccountHeaderRenderer`), rejecting
+/// `@handles` and email addresses.
+pub(super) fn google_account_full_name(payload: &Value) -> Option<String> {
+    fn search_selected_section(value: &Value) -> Option<String> {
+        match value {
+            Value::Object(map) => {
+                if let Some(section) = map.get("accountItemSectionRenderer") {
+                    if subtree_has_selected_account(section) {
+                        if let Some(found) = search_any(section) {
+                            return Some(found);
+                        }
+                    }
+                }
+                map.values().find_map(search_selected_section)
+            }
+            Value::Array(items) => items.iter().find_map(search_selected_section),
+            _ => None,
+        }
+    }
+
+    fn search_any(value: &Value) -> Option<String> {
+        match value {
+            Value::Object(map) => {
+                if let Some(header) = map.get("googleAccountHeaderRenderer") {
+                    if let Some(name) = extract_google_header_name(header) {
+                        return Some(name);
+                    }
+                }
+                if let Some(sec_header) = map.get("accountItemSectionHeaderRenderer") {
+                    if let Some(header) = sec_header.get("googleAccountHeaderRenderer") {
+                        if let Some(name) = extract_google_header_name(header) {
+                            return Some(name);
+                        }
+                    }
+                }
+                map.values().find_map(search_any)
+            }
+            Value::Array(items) => items.iter().find_map(search_any),
+            _ => None,
+        }
+    }
+
+    search_selected_section(payload).or_else(|| search_any(payload))
+}
+
 fn channel_id(value: Option<&Value>) -> Option<String> {
     let id = value.and_then(Value::as_str)?;
     (id.len() == 24
@@ -64,7 +157,7 @@ fn channel_id(value: Option<&Value>) -> Option<String> {
     .then(|| id.to_owned())
 }
 
-fn account_channel_id(menu: &Value) -> Option<String> {
+pub(super) fn account_channel_id(menu: &Value) -> Option<String> {
     fn own_channel_item(value: &Value) -> Option<String> {
         match value {
             Value::Object(object) => {

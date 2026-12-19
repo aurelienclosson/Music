@@ -1,57 +1,38 @@
+/**
+ * Android native APK updater state machine (`lib/mobile/updater.svelte.ts`).
+ * Polls every 5 minutes while open and on throttled foreground wakeups, verifies SHA-256 & manifest
+ * freshness before download and commit, enforces store-managed vs direct flavor policy, and suspends
+ * cleanly across OTA UI document handoffs.
+ */
+
 import { inTauri, isAndroid } from '#lib/shared/settings.ts';
 import { player } from '#lib/shared/player.svelte.ts';
 import { toast } from '#lib/shared/toast.svelte.ts';
 import { t } from '#lib/shared/i18n.svelte.ts';
 import { sanitizeUpdateMessage } from '#lib/mobile/updateDiagnostics.ts';
+import type {
+	AndroidBuildInfo,
+	AndroidUpdatePayload,
+	MobilePostponeConfig,
+	MobilePostponeDelay,
+	MobileUpdateInfo,
+	MobileUpdateStage,
+	MobileUpdateStatus
+} from '#lib/mobile/updaterTypes.ts';
 
-export type MobilePostponeDelay = '1h' | '4h' | '8h' | '24h' | 'never';
-export type MobileUpdateStatus = 'idle' | 'checking' | 'none' | 'available' | 'installing' | 'failed';
-export type MobileUpdateStage = 'preparing' | 'downloading' | 'ready' | 'permission' | 'installing' | 'confirmation' | 'completed' | 'cancelled' | 'error';
-
-interface AndroidUpdatePayload {
-	type: string;
-	stage?: string;
-	got?: number;
-	total?: number;
-	percent?: number;
-	canCancel?: boolean;
-	reason?: string;
-	message?: string;
-	installerStatus?: number;
-	installerLegacyStatus?: number;
-	versionName?: string;
-	sha256?: string;
-}
-
-interface MobileUpdateInfo {
-	version: string;
-	notes?: string | null;
-	downloadUrl: string;
-	sha256?: string | null;
-	pubDate?: string | null;
-	size?: number | null;
-}
-
-interface AndroidBuildInfo {
-	versionName?: string;
-	versionCode?: number;
-	lastUpdateTime?: number;
-	apkSha256?: string;
-	distributionFlavor?: string;
-	isStoreManaged?: boolean;
-	allowsApkSideload?: boolean;
-	storeKind?: string;
-	storeName?: string;
-}
-
-interface PostponeConfig {
-	buildKey: string;
-	until: number;
-	autoInstall: boolean;
-	delay: MobilePostponeDelay;
-}
+export type { MobilePostponeDelay, MobileUpdateStage, MobileUpdateStatus };
 
 const STORAGE_KEY = 'seaow:mobile_update_postpone';
+const LAUNCH_CHECK_DELAY_MS = 3_000;
+const PERIODIC_CHECK_INTERVAL_MS = 5 * 60_000;
+const FOREGROUND_CHECK_THROTTLE_MS = 60_000;
+const POSTPONE_DURATIONS_MS: Record<MobilePostponeDelay, number> = {
+	'1h': 1 * 3600 * 1000,
+	'4h': 4 * 3600 * 1000,
+	'8h': 8 * 3600 * 1000,
+	'24h': 24 * 3600 * 1000,
+	never: -1
+};
 
 class MobileUpdater {
 	status = $state<MobileUpdateStatus>('idle');
@@ -103,29 +84,17 @@ class MobileUpdater {
 
 	private syncDistributionInfo() {
 		const info = this.readBuildInfo();
-		if (typeof info.isStoreManaged === 'boolean') {
-			this.isStoreManaged = info.isStoreManaged;
-		} else if (info.distributionFlavor === 'store') {
-			this.isStoreManaged = true;
-		}
-		if (typeof info.allowsApkSideload === 'boolean') {
-			this.allowsApkSideload = info.allowsApkSideload;
-		} else {
-			this.allowsApkSideload = !this.isStoreManaged;
-		}
-		if (typeof info.storeKind === 'string' && info.storeKind) {
-			this.storeKind = info.storeKind;
-		}
-		if (typeof info.storeName === 'string' && info.storeName) {
-			this.storeName = info.storeName;
-		}
+		if (typeof info.isStoreManaged === 'boolean') this.isStoreManaged = info.isStoreManaged;
+		else if (info.distributionFlavor === 'store') this.isStoreManaged = true;
+		this.allowsApkSideload = typeof info.allowsApkSideload === 'boolean' ? info.allowsApkSideload : !this.isStoreManaged;
+		if (typeof info.storeKind === 'string' && info.storeKind) this.storeKind = info.storeKind;
+		if (typeof info.storeName === 'string' && info.storeName) this.storeName = info.storeName;
 	}
 
 	openStoreListing(): boolean {
 		if (this.documentStopped || typeof window === 'undefined') return false;
 		try {
-			const opened = window.__SEAOW_ANDROID__?.openStoreListing?.();
-			if (opened) {
+			if (window.__SEAOW_ANDROID__?.openStoreListing?.()) {
 				this.dialogOpen = false;
 				this.overlayOpen = false;
 				return true;
@@ -143,36 +112,50 @@ class MobileUpdater {
 		this.syncDistributionInfo();
 		this.setupBridgeListener();
 		this.syncNativeState();
+
+		const maybeForegroundCheck = () => {
+			if (this.documentStopped || document.visibilityState === 'hidden') return;
+			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+			const cooldownMs = this.status === 'failed' ? 30_000 : FOREGROUND_CHECK_THROTTLE_MS;
+			if (this.lastCheckAt > 0 && Date.now() - this.lastCheckAt >= cooldownMs) {
+				void this.check(false);
+			}
+		};
 		const focus = () => {
 			this.syncDistributionInfo();
 			this.syncNativeState();
+			maybeForegroundCheck();
 		};
 		const visibility = () => {
 			if (document.visibilityState === 'visible') {
 				this.syncDistributionInfo();
 				this.syncNativeState();
-				const cooldownMs = this.status === 'failed' ? 30_000 : 5 * 60 * 1000;
-				if (this.lastCheckAt > 0 && Date.now() - this.lastCheckAt >= cooldownMs) {
-					void this.check(false);
-				}
+				maybeForegroundCheck();
 			}
 		};
 		window.addEventListener('focus', focus);
 		document.addEventListener('visibilitychange', visibility);
-		this.stopDomListeners = () => { window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visibility); };
+		const hasNavigator = typeof navigator !== 'undefined';
+		if (hasNavigator) window.addEventListener('online', maybeForegroundCheck);
+		this.stopDomListeners = () => {
+			window.removeEventListener('focus', focus);
+			document.removeEventListener('visibilitychange', visibility);
+			if (hasNavigator) window.removeEventListener('online', maybeForegroundCheck);
+		};
 
-		// Check shortly after launch so mandatory native updates surface promptly.
+		// Check 3s after launch so mandatory native updates surface promptly.
 		this.launchTimer = setTimeout(() => {
 			if (this.documentStopped) return;
 			this.launchTimer = null;
 			void this.check(false);
-		}, 3000);
+		}, LAUNCH_CHECK_DELAY_MS);
 
-		// Periodic background check every 30 minutes
+		// Live periodic background check every 5 minutes while the app is open & visible.
 		this.periodicTimer = setInterval(() => {
-			if (this.documentStopped) return;
+			if (this.documentStopped || document.visibilityState === 'hidden') return;
+			if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 			void this.check(false);
-		}, 30 * 60 * 1000);
+		}, PERIODIC_CHECK_INTERVAL_MS);
 	}
 
 	/** Terminal for this JS document; native jobs and persisted reminders are kept. */
@@ -182,9 +165,12 @@ class MobileUpdater {
 		this.requestGeneration++;
 		if (this.launchTimer !== null) clearTimeout(this.launchTimer);
 		if (this.periodicTimer !== null) clearInterval(this.periodicTimer);
-		this.launchTimer = null; this.periodicTimer = null;
-		this.clearPostponeTimer(); this.clearConfirmationRequest();
-		this.stopDomListeners?.(); this.stopDomListeners = undefined;
+		this.launchTimer = null;
+		this.periodicTimer = null;
+		this.clearPostponeTimer();
+		this.clearConfirmationRequest();
+		this.stopDomListeners?.();
+		this.stopDomListeners = undefined;
 		if (typeof window !== 'undefined' && this.updateListener && window.__SEAOW_ON_ANDROID_UPDATE__ === this.updateListener) {
 			delete window.__SEAOW_ON_ANDROID_UPDATE__;
 		}
@@ -195,8 +181,6 @@ class MobileUpdater {
 		if (typeof window === 'undefined' || this.documentStopped) return;
 		const listener = (p: AndroidUpdatePayload) => {
 			if (this.documentStopped || this.ignoreNativeState || (this.status === 'installing' && !this.nativeStarted)) return;
-			// Native persists the snapshot before notifying JS. Reading it also rejects delayed events
-			// from an earlier download/session after its result was dismissed or a new attempt began.
 			const snapshot = this.readNativeState();
 			if (snapshot !== undefined) {
 				if (snapshot) this.applyNativeState(snapshot, true);
@@ -316,41 +300,35 @@ class MobileUpdater {
 		if (this.documentStopped) return {};
 		try {
 			const raw = window.__SEAOW_ANDROID__?.getAppBuildInfo?.();
-			if (!raw) return {};
-			return JSON.parse(raw) as AndroidBuildInfo;
+			return raw ? (JSON.parse(raw) as AndroidBuildInfo) : {};
 		} catch {
 			return {};
 		}
 	}
 
-	private getPostponeConfig(): PostponeConfig | null {
+	private getPostponeConfig(): MobilePostponeConfig | null {
 		try {
 			const raw = localStorage.getItem(STORAGE_KEY);
 			if (!raw) return null;
-			const cfg = JSON.parse(raw) as Partial<PostponeConfig> | null;
+			const cfg = JSON.parse(raw) as Partial<MobilePostponeConfig> | null;
 			if (
 				!cfg || typeof cfg.buildKey !== 'string' || !cfg.buildKey ||
 				typeof cfg.until !== 'number' || !Number.isFinite(cfg.until) ||
 				typeof cfg.autoInstall !== 'boolean' ||
 				!['1h', '4h', '8h', '24h', 'never'].includes(cfg.delay ?? '')
 			) return null;
-			return cfg as PostponeConfig;
+			return cfg as MobilePostponeConfig;
 		} catch {
 			return null;
 		}
 	}
 
-	private savePostponeConfig(cfg: PostponeConfig | null) {
+	private savePostponeConfig(cfg: MobilePostponeConfig | null) {
 		if (this.documentStopped) return;
 		try {
-			if (cfg) {
-				localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-			} else {
-				localStorage.removeItem(STORAGE_KEY);
-			}
-		} catch {
-			// Ignore storage errors
-		}
+			if (cfg) localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+			else localStorage.removeItem(STORAGE_KEY);
+		} catch {}
 	}
 
 	private get currentBuildKey(): string {
@@ -379,16 +357,13 @@ class MobileUpdater {
 	}
 
 	private clearDiagnostics() {
-		this.errorReason = null;
-		this.errorMessage = null;
-		this.installerStatus = null;
-		this.installerLegacyStatus = null;
+		this.errorReason = null; this.errorMessage = null;
+		this.installerStatus = null; this.installerLegacyStatus = null;
 	}
 
 	private clearConfirmationRequest() {
 		if (this.confirmationTimer) clearTimeout(this.confirmationTimer);
-		this.confirmationTimer = null;
-		this.requestingConfirmation = false;
+		this.confirmationTimer = null; this.requestingConfirmation = false;
 	}
 
 	async check(manual = false): Promise<boolean> {
@@ -398,10 +373,7 @@ class MobileUpdater {
 			return false;
 		}
 		if (this.status === 'checking' || this.status === 'installing' || this.nativeStarted) return false;
-		// A completed-install marker from a previous update must never block checking for a newer release.
-		if (this.overlayOpen && this.stage === 'completed') {
-			this.dismissResult();
-		}
+		if (this.overlayOpen && this.stage === 'completed') this.dismissResult();
 		if (this.overlayOpen && ['cancelled', 'error'].includes(this.stage)) return false;
 
 		this.syncDistributionInfo();
@@ -438,9 +410,7 @@ class MobileUpdater {
 				const key = this.currentBuildKey;
 
 				if (cfg && cfg.buildKey === key) {
-					if (cfg.delay === 'never') {
-						return false;
-					}
+					if (cfg.delay === 'never') return false;
 					if (typeof cfg.until === 'number' && now < cfg.until) {
 						this.schedulePostponeTimer(cfg.until - now);
 						return false;
@@ -454,10 +424,10 @@ class MobileUpdater {
 
 				this.dialogOpen = true;
 				return true;
-			} else {
-				this.clearAvailableUpdate();
-				return false;
 			}
+
+			this.clearAvailableUpdate();
+			return false;
 		} catch (e) {
 			if (this.documentStopped || request !== this.requestGeneration) return false;
 			console.warn('Mobile update check failed:', e);
@@ -470,8 +440,6 @@ class MobileUpdater {
 		if (this.documentStopped || !inTauri || !isAndroid || this.status === 'checking') return;
 		this.syncDistributionInfo();
 
-		// Store-managed builds (Samsung Galaxy Store / Google Play) NEVER sideload APKs:
-		// open the authorized store listing directly so Auto Blocker remains active with zero friction.
 		if (this.isStoreManaged || !this.allowsApkSideload) {
 			if (!this.openStoreListing()) {
 				this.applyNativeState({ type: 'error', reason: 'store_managed_update' }, true);
@@ -488,21 +456,13 @@ class MobileUpdater {
 		const requestedBuildKey = this.currentBuildKey;
 		this.clearPostponeTimer();
 		this.savePostponeConfig(null);
-		this.status = 'installing';
-		this.stage = 'preparing';
-		this.downloadPercent = 0;
-		this.downloadBytes = 0;
-		this.downloadTotal = null;
-		this.installationPercent = null;
-		this.overlayOpen = true;
-		this.canCancel = this.supportsPreparedInstall;
-		this.commitRequested = false;
-		this.confirmingInstall = false;
-		this.cancelRequested = false;
-		this.clearConfirmationRequest();
-		this.clearDiagnostics();
-		this.lastPayloadKey = '';
-		this.dialogOpen = false;
+		this.status = 'installing'; this.stage = 'preparing';
+		this.downloadPercent = 0; this.downloadBytes = 0;
+		this.downloadTotal = null; this.installationPercent = null;
+		this.overlayOpen = true; this.canCancel = this.supportsPreparedInstall;
+		this.commitRequested = false; this.confirmingInstall = false; this.cancelRequested = false;
+		this.clearConfirmationRequest(); this.clearDiagnostics();
+		this.lastPayloadKey = ''; this.dialogOpen = false;
 
 		try {
 			window.__SEAOW_ANDROID__?.dismissUpdateResult?.();
@@ -540,10 +500,7 @@ class MobileUpdater {
 			if (window.__SEAOW_ANDROID__?.downloadAndInstallUpdate) {
 				this.nativeStarted = true;
 				this.ignoreNativeState = false;
-				window.__SEAOW_ANDROID__.downloadAndInstallUpdate(
-					this.downloadUrl,
-					this.expectedSha256 ?? ''
-				);
+				window.__SEAOW_ANDROID__.downloadAndInstallUpdate(this.downloadUrl, this.expectedSha256 ?? '');
 			} else {
 				throw new Error('Android update bridge unavailable');
 			}
@@ -665,9 +622,7 @@ class MobileUpdater {
 		}
 		try {
 			window.__SEAOW_ANDROID__?.dismissUpdateResult?.();
-		} catch {
-			// The local screen remains dismissible if the native activity is being recreated.
-		}
+		} catch {}
 		this.requestGeneration++;
 		this.overlayOpen = false;
 	}
@@ -690,34 +645,15 @@ class MobileUpdater {
 		if (this.documentStopped) return;
 		this.clearPostponeTimer();
 
-		let durationMs = 0;
-		switch (delay) {
-			case '1h':
-				durationMs = 1 * 3600 * 1000;
-				break;
-			case '4h':
-				durationMs = 4 * 3600 * 1000;
-				break;
-			case '8h':
-				durationMs = 8 * 3600 * 1000;
-				break;
-			case '24h':
-				durationMs = 24 * 3600 * 1000;
-				break;
-			case 'never':
-				durationMs = -1;
-				break;
-		}
-
+		const durationMs = POSTPONE_DURATIONS_MS[delay] ?? 0;
 		const until = durationMs < 0 ? -1 : Date.now() + durationMs;
 		const effectiveAuto = delay === 'never' || this.isStoreManaged ? false : autoInstall;
-		const cfg: PostponeConfig = {
+		this.savePostponeConfig({
 			buildKey: this.currentBuildKey,
 			until,
 			autoInstall: effectiveAuto,
 			delay
-		};
-		this.savePostponeConfig(cfg);
+		});
 		this.dialogOpen = false;
 
 		if (durationMs > 0) {

@@ -1,16 +1,19 @@
 <!--
-  Desktop v3 Expanded Sanctuary Player (`N06 v3 · Lecteur Agrandi`).
-  - Top bar: collapse chevron `⌄` left, centered `Titre | Clip` segmented pill, right `• <Device Name>` + video/PiP toggle + window controls
-  - Left column: monumental rounded album art (`~380–420px`), bold title + `[ ♥ ] [ ≣✓ / ≣+ ] [ ⋮ ]`, `↓✓ Artist`,
-    living PixelWave scrubber with timestamps, full transport (`🔀 ⏮ ⏸ ⏭ 🔁`), subtle full-width volume slider (`🔈 ────●── 🔊`)
-  - Right column: open editorial karaoke lyrics (`LyricsView`) or Queue (`QueueList`)
-  - Bottom center: symmetric 3-tab fused Focus pill (`Paroles · Focus · File d'attente`)
+  Desktop Expanded Sanctuary Player (`NowPlayingDesktopSplit`).
+  - Header (`52px`): separated from stage padding (`pl-4` left, `pr-[132px]` right with zero double padding)
+    so collapse `⌄` sits at `16px`, `Titre | Clip` (`grid-cols-2`) sits at the exact `50%` mathematical center
+    of the window, and `• <Hostname>` + PiP/Mini sit cleanly `8px` before the `|` & `- □ ×` window controls.
+  - Stage: borderless 100% uncropped `1200x1200` HD focal artwork (`aspect-square` `1:1` for square covers,
+    `object-contain` for non-square video thumbnails) melting via soft ambient aura into the living wallpaper,
+    paired with open editorial karaoke lyrics or queue.
+  - Bottom center: symmetric 2-tab `50% / 50%` capsule (`Paroles · File d'attente`).
 -->
 <script lang="ts">
 	import {
 		ChevronDown,
 		Heart,
 		MonitorPlay,
+		Music2,
 		Pause,
 		PictureInPicture2,
 		Play,
@@ -28,7 +31,6 @@
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
-	import Cover from '#lib/components/shared/cards/Cover.svelte';
 	import QueueList from '#lib/components/shared/tracks/QueueList.svelte';
 	import Slider from '#lib/components/shared/ui/Slider.svelte';
 	import LyricsView from './LyricsView.svelte';
@@ -36,6 +38,7 @@
 	import { toggleMini } from '#lib/desktop/mini.ts';
 	import { playerReveal } from '#lib/desktop/playerMotion.ts';
 	import { appWindow } from '#lib/desktop/window.ts';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { menu } from '#lib/shared/menu.svelte.ts';
@@ -88,6 +91,37 @@
 
 	const clipActive = $derived(Boolean(player.videoShown || player.video));
 	const desktopVolLevel = $derived(player.muted ? 0 : player.volume);
+	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
+
+	let coverFallback = $state(false);
+	let coverBroken = $state(false);
+	let nonSquareCover = $state(false);
+
+	const activeCoverSrc = $derived(coverFallback ? curCover : hdCover);
+
+	$effect(() => {
+		void hdCover;
+		void cur.id;
+		coverFallback = false;
+		coverBroken = false;
+		nonSquareCover = false;
+	});
+
+	function handleCoverLoad(e: Event) {
+		const img = e.currentTarget as HTMLImageElement;
+		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+			const ratio = img.naturalWidth / img.naturalHeight;
+			nonSquareCover = Math.abs(ratio - 1) > 0.12;
+		}
+	}
+
+	function handleCoverError() {
+		if (!coverFallback && curCover && hdCover && curCover !== hdCover) {
+			coverFallback = true;
+		} else {
+			coverBroken = true;
+		}
+	}
 
 	function toggleDesktopMute() {
 		if (player.muted && player.volume === 0) player.volume = 50;
@@ -104,10 +138,10 @@
 </script>
 
 <div
-	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden px-6 pb-5 md:px-10 select-none"
+	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden pb-5 select-none"
 	data-tauri-drag-region
 >
-	<!-- Top Bar: Collapse Chevron `⌄` · Centered `Titre | Clip` Pill · `• <Device Name>` + PiP/Video + WindowControls -->
+	<!-- Top Bar: Symmetric 3-Column Grid (`pl-4` left, `50%` mathematical center `Titre | Clip`, `pr-[132px]` right) -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header
 		data-tauri-drag-region
@@ -116,9 +150,9 @@
 				appWindow.toggleMaximize();
 			}
 		}}
-		class="grid h-[52px] shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
+		class="grid h-[52px] w-full shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
 	>
-		<div class="flex items-center">
+		<div class="flex items-center pl-4">
 			<button
 				data-desktop-player-close
 				type="button"
@@ -131,18 +165,18 @@
 			</button>
 		</div>
 
-		<!-- Centered `Titre | Clip` Segmented Pill -->
+		<!-- Mathematically Centered `Titre | Clip` Equal-Width 2-Column Pill -->
 		<div
 			role="group"
 			aria-label={t('player.video')}
-			class="inline-flex h-8.5 items-center gap-0.5 rounded-full border border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)] p-1 backdrop-blur-xl"
+			class="grid h-8.5 min-w-[152px] grid-cols-2 items-center gap-1 rounded-full border border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)] p-1 backdrop-blur-xl"
 		>
 			<button
 				type="button"
 				onclick={() => player.setVideo(false)}
 				aria-pressed={!clipActive}
 				class={[
-					'inline-flex h-full items-center justify-center rounded-full px-4 text-[12px] transition-colors cursor-pointer',
+					'inline-flex h-full items-center justify-center rounded-full px-3.5 text-[12px] leading-none transition-colors cursor-pointer',
 					!clipActive
 						? 'bg-[var(--seaow-v3-pill-thumb)] font-bold text-on-surface shadow-xs'
 						: 'font-medium text-on-surface-variant hover:text-on-surface'
@@ -159,7 +193,7 @@
 				}}
 				aria-pressed={clipActive}
 				class={[
-					'inline-flex h-full items-center justify-center rounded-full px-4 text-[12px] transition-colors disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
+					'inline-flex h-full items-center justify-center rounded-full px-3.5 text-[12px] leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
 					clipActive
 						? 'bg-[var(--seaow-v3-pill-thumb)] font-bold text-on-surface shadow-xs'
 						: 'font-medium text-on-surface-variant hover:text-on-surface'
@@ -173,22 +207,21 @@
 			data-tauri-drag-region
 			class={[
 				'flex items-center justify-end gap-1.5',
-				appWindow.available && 'pr-[108px]'
+				appWindow.available ? 'pr-[132px]' : 'pr-4'
 			]}
 		>
-			<!-- `• <Device Name>` Seaow Connect Output Trigger -->
+			<!-- `• <Hostname>` Output Trigger -->
 			<button
 				type="button"
 				data-desktop-devices-trigger
 				onclick={() => {
-					ui.desktopTimerOpen = false;
 					ui.desktopDevicesOpen = !ui.desktopDevicesOpen;
 				}}
 				aria-label={t('desktop.rail.devices')}
 				title={t('desktop.rail.devices')}
 				aria-expanded={ui.desktopDevicesOpen}
 				class={[
-					'state inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors cursor-pointer',
+					'state inline-flex h-8 max-w-[172px] items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-none font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
 						? 'bg-primary/14 text-primary'
 						: 'text-on-surface-variant hover:bg-on-surface/[0.07] hover:text-on-surface'
@@ -224,17 +257,17 @@
 		</div>
 	</header>
 
-	<!-- Sanctuary Two-Column Stage -->
-	<div class="mx-auto grid min-h-0 w-full max-w-[1180px] flex-1 grid-cols-1 items-center gap-8 py-2 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)] lg:grid-cols-[minmax(360px,420px)_minmax(0,1fr)] lg:gap-16">
-		<!-- Left Column: Monumental Artwork + Metadata/Actions + PixelWave + Transport + Full-Width Volume -->
-		<div id="expanded-player-stage" class="mx-auto flex w-full max-w-[420px] flex-col gap-3.5">
+	<!-- Sanctuary Two-Column Stage (`px-6 md:px-12` isolated below `<header>`) -->
+	<div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-1 items-center gap-8 px-6 py-2 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)] md:px-12 lg:grid-cols-[minmax(360px,424px)_minmax(0,1fr)] lg:gap-16">
+		<!-- Left Column: Uncropped 1:1 HD Focal Artwork + Metadata/Actions + PixelWave + Transport + Volume -->
+		<div id="expanded-player-stage" class="mx-auto flex w-full max-w-[424px] flex-col gap-3.5">
 			<div class="flex w-full items-center justify-center">
 				{#if docked}
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
 						data-no-swipe
-						class="group relative aspect-video w-full overflow-hidden rounded-[22px] border border-white/12 bg-black shadow-2xl"
+						class="group relative aspect-video w-full overflow-hidden rounded-[22px] bg-black shadow-2xl"
 						role="region"
 						aria-label={t('player.video')}
 						onmouseenter={onresetdockedactive}
@@ -278,12 +311,58 @@
 						/>
 					</div>
 				{:else}
-					<Cover
-						hue={cur.hue}
-						src={curCover}
-						px={720}
-						class="aspect-square w-[clamp(210px,calc(100dvh-390px),416px)] max-w-full rounded-[24px] shadow-2xl ring-1 ring-on-surface/10"
-					/>
+					<div
+						data-desktop-focal-artwork
+						class="relative aspect-square w-[clamp(210px,calc(100dvh-386px),420px)] max-w-full shrink-0"
+					>
+						<!-- Soft borderless ambient aura melting focal cover into the living wallpaper -->
+						{#if activeCoverSrc && !coverBroken}
+							<img
+								src={activeCoverSrc}
+								alt=""
+								aria-hidden="true"
+								decoding="async"
+								draggable="false"
+								class="pointer-events-none absolute -inset-3 size-[calc(100%+24px)] max-w-none rounded-[32px] object-cover opacity-38 blur-2xl saturate-150 dark:opacity-52"
+							/>
+						{/if}
+
+						<div
+							class="relative size-full overflow-hidden rounded-[24px] shadow-[0_26px_64px_-14px_rgba(0,0,0,0.48)]"
+							style:background={`radial-gradient(circle at 28% 22%, hsl(${cur.hue} 54% 54% / 0.72), transparent 60%), radial-gradient(circle at 82% 88%, hsl(${(cur.hue + 38) % 360} 48% 40% / 0.58), transparent 64%), var(--surface-2)`}
+						>
+							{#if activeCoverSrc && !coverBroken}
+								{#if nonSquareCover}
+									<img
+										src={activeCoverSrc}
+										alt=""
+										aria-hidden="true"
+										decoding="async"
+										draggable="false"
+										class="pointer-events-none absolute inset-0 size-full scale-115 object-cover opacity-55 blur-2xl saturate-140"
+									/>
+								{/if}
+								<img
+									src={activeCoverSrc}
+									alt={cur.title}
+									loading="eager"
+									fetchpriority="high"
+									decoding="async"
+									draggable="false"
+									onload={handleCoverLoad}
+									onerror={handleCoverError}
+									class={[
+										'relative z-10 size-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+										nonSquareCover ? 'object-contain' : 'object-cover'
+									]}
+								/>
+							{:else}
+								<div class="grid size-full place-items-center text-on-surface-variant/45">
+									<Music2 size={44} />
+								</div>
+							{/if}
+						</div>
+					</div>
 				{/if}
 			</div>
 
@@ -411,7 +490,7 @@
 					aria-busy={waiting}
 					class="grid size-[52px] place-items-center rounded-full bg-[var(--seaow-play-cta-bg)] text-[var(--seaow-play-cta-ink)] shadow-xl transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
 				>
-					<span class={[waiting && 'animate-pulse']}>
+					<span class={['inline-flex items-center justify-center leading-none', waiting && 'animate-pulse']}>
 						{#if player.playing}
 							<Pause size={22} fill="currentColor" />
 						{:else}
@@ -549,13 +628,8 @@
 		</div>
 	</div>
 
-	<!-- Bottom Center: Symmetric 3-Tab Fused Focus Pill (`Paroles · Focus · File d'attente`) -->
-	<div class="flex shrink-0 justify-center pt-1">
-		<DesktopSanctuaryPill
-			{tab}
-			focusMode={false}
-			onselecttab={onselectdesktoptab}
-			ontogglefocus={() => ui.toggleFocusMode()}
-		/>
+	<!-- Bottom Center: Symmetric 2-Tab `50% / 50%` Capsule (`Paroles · File d'attente`) -->
+	<div class="flex shrink-0 justify-center px-6 pt-1">
+		<DesktopSanctuaryPill {tab} onselecttab={onselectdesktoptab} />
 	</div>
 </div>

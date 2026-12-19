@@ -23,6 +23,7 @@ use super::parse;
 /// so signed OTA UI updates can ship new features without requiring a native APK rebuild.
 const ALLOWED_INNERTUBE_ENDPOINTS: &[&str] = &[
     "account/account_menu",
+    "account/accounts_list",
     "browse",
     "browse/edit_playlist",
     "feedback",

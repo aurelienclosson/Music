@@ -568,19 +568,26 @@ test('Review regressions: Together invite integrity, NowPlaying Back/reset/icons
 	assert.match(ytmPlaylistsSrc, /call_once\(\s*"browse\/edit_playlist"/);
 });
 
-test('Desktop v1.0.3 Penpot redesign invariants: zero AI/API-key fields, PixelWave, Focus Cinéma, 10-band EQ curve, Seaow Logs & Mobile untouched', () => {
+test('Desktop v3 & Mobile Penpot invariants: zero AI/API-key fields, PC-only checkUpdates, deleted PC Focus/SleepTimer, button-triggered Appareils pairing, and uncropped HD wallpapers', () => {
 	// Shared menus.ts remains intact
 	const menusSrc = readRepo('apps/desktop/web/src/lib/shared/menus.ts');
 	assert.match(menusSrc, /export function trackMenu/);
 	assert.match(menusSrc, /export function playlistMenu/);
 
-	// SettingsDialog: Split macOS sidebar, zero user API key fields, zero manual check/copy support buttons, version opens DesktopLogsDialog
+	// SettingsDialog: Split macOS sidebar, zero user API key fields, zero copyReport clutter, PC-only checkUpdates, version opens DesktopLogsDialog
 	const deskSettingsSrc = readRepo('apps/desktop/web/src/lib/components/shared/dialogs/SettingsDialog.svelte');
 	assert.ok(parse(deskSettingsSrc).html, 'SettingsDialog.svelte failed Svelte AST parse');
 	assert.equal(/lfmApiKey|lfmApiSecret|lfmSessionKey|geminiApiKey/i.test(deskSettingsSrc), false, 'SettingsDialog must NOT expose user API key fields');
-	assert.equal(/copyReport|checkUpdate|settings\.copyReport|settings\.checkUpdate/.test(deskSettingsSrc), false, 'SettingsDialog must NOT expose manual Check Update or Copy Support Info clutter');
+	assert.equal(/copyReport|settings\.copyReport/.test(deskSettingsSrc), false, 'SettingsDialog must NOT expose Copy Support Info clutter');
+	assert.match(deskSettingsSrc, /\{#if !ui\.mobile && !isAndroid\}[\s\S]*?data-desktop-update-check-row[\s\S]*?settings\.checkUpdates/);
 	assert.match(deskSettingsSrc, /data-desktop-version-row/);
 	assert.match(deskSettingsSrc, /ui\.desktopLogsOpen\s*=\s*true/);
+
+	// "À propos" / "About" rename verified in FR & EN dictionaries
+	const frSrc = readRepo('apps/desktop/web/src/lib/i18n/fr.ts');
+	const enSrc = readRepo('apps/desktop/web/src/lib/i18n/en.ts');
+	assert.match(frSrc, /'desktop\.settings\.aboutLogsTab':\s*'À propos'/);
+	assert.match(enSrc, /'desktop\.settings\.aboutLogsTab':\s*'About'/);
 
 	// DesktopLogsDialog uses parseSeaowLogs (100% Seaow-branded English runtime logs)
 	const deskLogsSrc = readRepo('apps/desktop/web/src/lib/components/desktop/dialogs/DesktopLogsDialog.svelte');
@@ -588,21 +595,54 @@ test('Desktop v1.0.3 Penpot redesign invariants: zero AI/API-key fields, PixelWa
 	assert.match(deskLogsSrc, /parseSeaowLogs/);
 	assert.match(deskLogsSrc, /title="System Logs"/);
 
-	// Desktop PlayerProgress uses PixelWaveProgress and NowPlaying has Mode Focus Cinéma
+	// Desktop PlayerProgress uses PixelWaveProgress; PC Focus & PC SleepTimer are removed while Mobile Focus & Mobile SleepTimer remain intact
 	const progSrc = readRepo('apps/desktop/web/src/lib/components/shared/player/PlayerProgress.svelte');
 	assert.match(progSrc, /PixelWaveProgress/);
-	const npDesktopFocusSrc = readRepo('apps/desktop/web/src/lib/components/shared/player/NowPlayingDesktopFocus.svelte');
-	assert.match(npDesktopFocusSrc, /data-desktop-focus-cinema/);
+	assert.equal(fs.existsSync(path.join(repo, 'apps/desktop/web/src/lib/components/shared/player/NowPlayingDesktopFocus.svelte')), false, 'NowPlayingDesktopFocus.svelte must remain deleted on PC');
+	assert.equal(fs.existsSync(path.join(repo, 'apps/desktop/web/src/lib/components/desktop/dialogs/DesktopSleepTimerPopover.svelte')), false, 'DesktopSleepTimerPopover.svelte must remain deleted on PC');
+	assert.equal(fs.existsSync(path.join(repo, 'apps/desktop/web/src/lib/components/mobile/dialogs/MobileSleepTimerSheet.svelte')), true, 'MobileSleepTimerSheet.svelte must remain intact on Mobile');
+	const sanctuaryPillSrc = readRepo('apps/desktop/web/src/lib/components/desktop/player/DesktopSanctuaryPill.svelte');
+	assert.ok(parse(sanctuaryPillSrc).html, 'DesktopSanctuaryPill.svelte failed Svelte AST parse');
+	assert.match(sanctuaryPillSrc, /grid-cols-2/);
 
 	// SoundDialog has live SVG curve for 10-band EQ
 	const soundSrc = readRepo('apps/desktop/web/src/lib/components/shared/dialogs/SoundDialog.svelte');
 	assert.ok(parse(soundSrc).html, 'SoundDialog.svelte failed Svelte AST parse');
 	assert.match(soundSrc, /seaowEqFill/);
 
-	// DesktopDevicesPopover & DesktopSleepTimerPopover parse cleanly
+	// DesktopDevicesPopover & MobileDevicesSheet use button-triggered "+ Associer un appareil" pairing (zero auto-QR, zero "Seaow" chrome text)
 	const devPopSrc = readRepo('apps/desktop/web/src/lib/components/desktop/dialogs/DesktopDevicesPopover.svelte');
 	assert.ok(parse(devPopSrc).html, 'DesktopDevicesPopover.svelte failed Svelte AST parse');
 	assert.match(devPopSrc, /qrSvgPath/);
-	const timerPopSrc = readRepo('apps/desktop/web/src/lib/components/desktop/dialogs/DesktopSleepTimerPopover.svelte');
-	assert.ok(parse(timerPopSrc).html, 'DesktopSleepTimerPopover.svelte failed Svelte AST parse');
+	assert.match(devPopSrc, /data-desktop-pair-open/);
+	const devPopTemplate = devPopSrc
+		.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/<script[\s\S]*?<\/script>/g, '')
+		.replace(/--seaow-[\w-]+/g, '');
+	assert.equal(/Seaow/i.test(devPopTemplate), false, 'DesktopDevicesPopover must render zero "Seaow" chrome text');
+
+	const mobDevSrc = readRepo('apps/desktop/web/src/lib/components/mobile/dialogs/MobileDevicesSheet.svelte');
+	assert.ok(parse(mobDevSrc).html, 'MobileDevicesSheet.svelte failed Svelte AST parse');
+	assert.match(mobDevSrc, /data-mobile-pair-toggle/);
+	const mobDevTemplate = mobDevSrc
+		.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/<script[\s\S]*?<\/script>/g, '')
+		.replace(/--seaow-[\w-]+/g, '');
+	assert.equal(/Seaow/i.test(mobDevTemplate), false, 'MobileDevicesSheet must render zero "Seaow" chrome text');
+
+	// Zero-cropping 1200x1200 HD cover upscaling (hiResCover) & living animated wallpapers across Desktop & Mobile views
+	for (const [rel, hook] of [
+		['apps/desktop/web/src/lib/components/shared/navigation/CollectionHeader.svelte', /data-collection-uncropped-cover/],
+		['apps/desktop/web/src/lib/components/mobile/views/MobileCollectionView.svelte', /data-mobile-uncropped-stage/],
+		['apps/desktop/web/src/lib/components/mobile/views/MobileArtistView.svelte', /data-mobile-uncropped-stage/],
+		['apps/desktop/web/src/lib/components/shared/navigation/Hero.svelte', /data-hero-uncropped-cover/],
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingBackdrop.svelte', /data-nowplaying-wallpaper/],
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobilePortrait.svelte', /data-mobile-np-uncropped-stage/],
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobileLandscape.svelte', /data-mobile-np-landscape-cover/]
+	]) {
+		const viewSrc = readRepo(rel);
+		assert.ok(parse(viewSrc).html, `${rel} failed Svelte AST parse`);
+		assert.match(viewSrc, /hiResCover/, `${rel} must upscale artwork with hiResCover`);
+		assert.match(viewSrc, hook, `${rel} must expose uncropped stage/wallpaper hook`);
+	}
 });

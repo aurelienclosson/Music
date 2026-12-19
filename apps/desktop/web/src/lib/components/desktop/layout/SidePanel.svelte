@@ -4,11 +4,11 @@
 -->
 <script lang="ts">
 	import { ChevronLeft, Heart, Maximize, Trash2, X } from '#lib/icons/index.ts';
-	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
 	import IconButton from '#lib/components/shared/ui/IconButton.svelte';
 	import QueueList from '#lib/components/shared/tracks/QueueList.svelte';
 	import LyricsView from '#lib/components/shared/player/LyricsView.svelte';
+	import { appWindow } from '#lib/desktop/window.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { offline } from '#lib/shared/offline.svelte.ts';
 	import { player } from '#lib/shared/player.svelte.ts';
@@ -38,7 +38,13 @@
 		class="flex min-h-0 w-full min-w-[310px] xl:min-w-[334px] flex-1 flex-col"
 		aria-label={shownPanel === 'queue' ? t('player.queue') : t('player.lyrics')}
 	>
-		<header class="flex h-[52px] shrink-0 items-center justify-between gap-2 px-3.5 whitespace-nowrap">
+		<header
+			data-tauri-drag-region
+			class={[
+				'flex h-[52px] shrink-0 items-center justify-between gap-2 pl-3.5 whitespace-nowrap',
+				appWindow.available && !drawer ? 'pr-[132px]' : 'pr-3.5'
+			]}
+		>
 			<div class="flex min-w-0 items-center gap-1.5">
 				{#if drawer && shownPanel === 'queue'}
 					<IconButton
@@ -104,6 +110,9 @@
 				>
 					<X size={15} />
 				</IconButton>
+				{#if appWindow.available && !drawer}
+					<span aria-hidden="true" class="ml-1 h-3.5 w-px shrink-0 bg-on-surface/12"></span>
+				{/if}
 			</div>
 		</header>
 
@@ -149,21 +158,12 @@
 			</div>
 		{/if}
 
-		<footer class="grid shrink-0 grid-cols-2 gap-2 border-t border-on-surface/[0.06] p-3">
-			<button
-				type="button"
-				disabled={!cur}
-				onclick={() => ui.openDesktopFocus()}
-				class="state flex h-8.5 items-center justify-center gap-1.5 rounded-full border border-outline-variant/65 bg-surface-container-high/85 px-3 text-[11.5px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest disabled:opacity-35 cursor-pointer"
-			>
-				<PhosphorIcon name="crosshair-fill" size={13} class="text-primary" />
-				<span class="truncate">{t('desktop.rail.focus')}</span>
-			</button>
+		<footer class="flex shrink-0 border-t border-on-surface/[0.06] p-3">
 			<button
 				type="button"
 				disabled={!cur}
 				onclick={() => ui.setExpanded(true)}
-				class="state flex h-8.5 items-center justify-center gap-1.5 rounded-full border border-outline-variant/65 bg-surface-container-high/85 px-3 text-[11.5px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest disabled:opacity-35 cursor-pointer"
+				class="state flex h-8.5 w-full items-center justify-center gap-1.5 rounded-full border border-outline-variant/65 bg-surface-container-high/85 px-3 text-[11.5px] font-semibold text-on-surface transition-colors hover:bg-surface-container-highest disabled:opacity-35 cursor-pointer"
 			>
 				<Maximize size={13} />
 				<span class="truncate">{t('desktop.rail.fullscreen')}</span>

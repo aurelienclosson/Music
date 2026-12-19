@@ -37,13 +37,32 @@ async function load(name, exports, overrides = {}, globals = {}) {
   };
   const context = vm.createContext({ console, setTimeout, clearTimeout, DOMException, ...globals });
   const mod = new vm.SourceTextModule(code, { context });
-  await mod.link(async (name) => {
-    const values = mocks[name] ?? (name === 'svelte' ? { onDestroy: (callback) => cleanup.push(callback), untrack } : name.startsWith('svelte/') ? await import(name) : name.endsWith('.svelte') ? { default: () => {} } : null);
-    assert.ok(values, `Mock missing: ${name}`);
-    return new vm.SyntheticModule(Object.keys(values), function () {
+  const linkCache = new Map();
+  const linkDep = async (depName) => {
+    if (linkCache.has(depName)) return linkCache.get(depName);
+    if (
+      !mocks[depName] &&
+      (depName === '#lib/shared/catalog.ts' || depName === '#lib/components/desktop/views/immersiveArtwork.ts')
+    ) {
+      const depUrl = new URL(`../src/lib/${depName.slice(5)}`, import.meta.url);
+      const depSrc = await readFile(depUrl, 'utf8');
+      const depCode = ts.transpileModule(depSrc, {
+        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }
+      }).outputText;
+      const depMod = new vm.SourceTextModule(depCode, { context, identifier: depUrl.href });
+      linkCache.set(depName, depMod);
+      await depMod.link(linkDep);
+      return depMod;
+    }
+    const values = mocks[depName] ?? (depName === 'svelte' ? { onDestroy: (callback) => cleanup.push(callback), untrack } : depName.startsWith('svelte/') ? await import(depName) : depName.endsWith('.svelte') ? { default: () => {} } : null);
+    assert.ok(values, `Mock missing: ${depName}`);
+    const synMod = new vm.SyntheticModule(Object.keys(values), function () {
       for (const [key, value] of Object.entries(values)) this.setExport(key, value);
     }, { context });
-  });
+    linkCache.set(depName, synMod);
+    return synMod;
+  };
+  await mod.link(linkDep);
   let evaluation;
   const stop = effect_root(() => { evaluation = mod.evaluate(); });
   await evaluation;

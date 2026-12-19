@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Cross-platform (Linux / macOS / Windows) publisher for signed Seaow Music desktop updates.
-// Publishes Windows (windows-x86_64) and/or Linux (linux-x86_64) artifacts via atomic SSH/SCP
-// to GCP VM `seaow` (/opt/seaow/updates, served on cdn.seaow.com + alias music.seaow.com)
-// and updates updates/<channel>/latest.json last, merging same-version platforms unless --replace-platforms is set.
+/**
+ * Cross-platform (Linux / macOS / Windows) publisher for signed Seaow Music desktop updates.
+ * Publishes Windows (`windows-x86_64`) and/or Linux (`linux-x86_64`) artifacts via atomic SSH/SCP
+ * to the configured update origin (`music.seaow.com` / `cdn.seaow.com`) and updates
+ * `updates/<channel>/latest.json` last, merging same-version platforms unless `--replace-platforms` is set.
+ */
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

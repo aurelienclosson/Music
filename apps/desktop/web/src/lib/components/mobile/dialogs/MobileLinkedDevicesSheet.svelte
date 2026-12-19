@@ -1,3 +1,7 @@
+<!--
+  Mobile Linked Devices Sheet: provides QR scanner CTA, manual 6-char pairing input,
+  compact share QR card with 4-module quiet zone, and linked device management list.
+-->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
@@ -145,7 +149,7 @@
 				<span>{t('mobile.linked.scanQrCta')}</span>
 			</button>
 
-			<!-- Manual 6-char pairing input (CSP-safe div container, accepts 6-char codes & seaow:// URIs) -->
+			<!-- Manual 6-char pairing input (CSP-safe div container) -->
 			<div class="mt-3 flex min-h-12 items-center gap-2 rounded-full border border-[var(--mob-border-hairline)] bg-[var(--mob-bg-surface)] py-1.5 pr-1.5 pl-4 focus-within:border-[var(--mob-accent-crimson)]">
 				<input
 					bind:this={inputEl}
@@ -185,7 +189,7 @@
 							class="size-full"
 							viewBox={`-4 -4 ${qr.size + 8} ${qr.size + 8}`}
 							shape-rendering="crispEdges"
-							aria-label="QR Code Seaow Connect"
+							aria-label="QR Code"
 						>
 							<rect x="-4" y="-4" width={qr.size + 8} height={qr.size + 8} fill="#ffffff" />
 							<path d={qr.path} fill="#0b0b0f" />

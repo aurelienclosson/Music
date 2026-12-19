@@ -1,14 +1,13 @@
 <!--
   Expanded Now Playing overlay orchestrator across Mobile Portrait, Mobile Landscape,
-  Desktop Focus Cinéma, Desktop Split Stage, and Fullscreen Video.
+  Desktop Split Sanctuary Stage, and Fullscreen Video.
   Owns swipe-down/cover-skip touch gestures, Android WebVideo/clip-mode bridge effects,
-  keyboard shortcuts, and atmospheric backdrop while delegating each viewport surface to
-  cohesive sibling components (`NowPlaying*.svelte`).
+  keyboard shortcuts, and living animated cover backdrop while delegating each viewport
+  surface to cohesive sibling components (`NowPlaying*.svelte`).
 -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import NowPlayingBackdrop from './NowPlayingBackdrop.svelte';
-	import NowPlayingDesktopFocus from './NowPlayingDesktopFocus.svelte';
 	import NowPlayingDesktopSplit from './NowPlayingDesktopSplit.svelte';
 	import NowPlayingFullscreenVideo from './NowPlayingFullscreenVideo.svelte';
 	import NowPlayingMobileLandscape from './NowPlayingMobileLandscape.svelte';
@@ -24,7 +23,7 @@
 	} from './nowPlayingLayout.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
-	import { coverSrc } from '#lib/shared/catalog.ts';
+	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { duplicatePrompt } from '#lib/shared/duplicate.svelte.ts';
 	import { offline } from '#lib/shared/offline.svelte.ts';
@@ -77,7 +76,7 @@
 
 	const cur = $derived(player.current);
 	const curCover = $derived(cur ? (offline.getTrack(cur.id)?.cover ?? cur.cover) : undefined);
-	const heroCoverUrl = $derived(coverSrc(curCover, 720) || curCover || '');
+	const heroCoverUrl = $derived(hiResCover(curCover, 1200) || curCover || '');
 	let heroFailed = $state(false);
 	$effect(() => {
 		void heroCoverUrl;
@@ -116,6 +115,9 @@
 	});
 
 	$effect(() => {
+		if (!isMobileDevice && ui.focusMode) {
+			ui.setFocusMode(false);
+		}
 		if (!ui.expanded || !cur) {
 			ui.clearFocusOnIdle();
 		}
@@ -402,7 +404,7 @@
 	const modalOrMenuOpen = $derived(
 		!!menu.items || ui.settingsOpen || ui.newPlaylistOpen || ui.coverDialog.open || ui.deleteDialog.open ||
 		ui.discordOpen || ui.soundOpen || ui.togetherOpen || ui.cssOpen || ui.desktopDevicesOpen ||
-		ui.desktopTimerOpen || ui.desktopLogsOpen || ui.hasOpenMobileSheet || Boolean(duplicatePrompt.pending) ||
+		ui.desktopLogsOpen || ui.hasOpenMobileSheet || Boolean(duplicatePrompt.pending) ||
 		updater.dialogOpen || auth.gate !== null || dockedQualityOpen || fullscreenQualityOpen
 	);
 
@@ -519,11 +521,10 @@
 	function handleDesktopKey(e: KeyboardEvent) {
 		const action = resolveDesktopNowPlayingKey(e, {
 			modalOrMenuOpen, videoFullscreen: player.videoFullscreen, videoFloating: player.videoFloating,
-			videoShown: player.videoShown, expanded: ui.expanded, focusMode: ui.focusMode, carMode: ui.carMode, hasCurrent: Boolean(cur)
+			videoShown: player.videoShown, expanded: ui.expanded, carMode: ui.carMode, hasCurrent: Boolean(cur)
 		});
 		if (!action) return;
 		if (action === 'exit-fullscreen') { autoFullscreenByRotation = false; void player.fullscreenVideo(false); }
-		else if (action === 'exit-focus') ui.toggleFocusMode();
 		else if (action === 'collapse') ui.expanded = false;
 		else if (action === 'toggle') { player.toggle(); resetIdle(); }
 		else if (action === 'toggle-fullscreen') { autoFullscreenByRotation = false; void player.fullscreenVideo(!player.videoFullscreen); resetIdle(); }
@@ -656,17 +657,6 @@
 				oncovertouchmove={onCoverTouchMove}
 				oncovertouchend={onCoverTouchEnd}
 				oncovertouchcancel={cancelCoverTouch}
-			/>
-		{:else if ui.focusMode}
-			<NowPlayingDesktopFocus
-				{cur}
-				{curCover}
-				{liked}
-				{curInPlaylist}
-				{waiting}
-				{tab}
-				ontriggerlike={triggerLikeCurrent}
-				onselectdesktoptab={selectDesktopTab}
 			/>
 		{:else}
 			<NowPlayingDesktopSplit

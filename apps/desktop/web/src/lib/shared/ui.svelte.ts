@@ -1,3 +1,8 @@
+/**
+ * Shared reactive UI shell state (dialogs, panels, mobile sheets, display density,
+ * sidebar width, screen WakeLock for Mobile Focus & Car Mode, and optimistic like toggles).
+ */
+
 import { api } from '#lib/shared/api.ts';
 import { t } from '#lib/shared/i18n.svelte.ts';
 import { membership } from '#lib/shared/membership.svelte.ts';
@@ -72,7 +77,6 @@ class UI {
 	openDesktopFocus() {
 		this.closeDesktopPopovers();
 		this.expanded = true;
-		this.setFocusMode(true);
 	}
 
 	closeTopDesktopOverlay(): boolean {
@@ -289,6 +293,9 @@ class UI {
 
 	setMobile(on: boolean) {
 		this.mobile = isAndroid || on;
+		if (!this.mobile && this.focusMode) {
+			this.setFocusMode(false);
+		}
 	}
 
 	setExpanded(on: boolean) {

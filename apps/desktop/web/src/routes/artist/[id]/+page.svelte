@@ -1,3 +1,7 @@
+<!--
+  Artist catalog route (`/artist/[id]`): delegates mobile (< 768px or height < 500px) to MobileArtistView
+  and renders the Desktop v3 uncropped HD wallpaper header + popular tracks & discography shelves.
+-->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -117,6 +121,7 @@
 			kind={t('kind.artist')}
 			title={v.title}
 			byline={t('kind.artist')}
+			stats={v.stats}
 			hue={v.hue}
 			cover={v.cover}
 			tracks={allTracks}
@@ -134,7 +139,7 @@
 			}}
 		/>
 
-		<div class="space-y-10 pb-6">
+		<div class="space-y-10 pb-24">
 			{#if latest}
 				<LatestRelease tile={latest} />
 			{/if}

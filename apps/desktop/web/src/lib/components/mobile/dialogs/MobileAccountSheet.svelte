@@ -1,4 +1,8 @@
 <script lang="ts">
+	/**
+	 * Mobile Account & Sign-In modal (`MobileAccountSheet.svelte`).
+	 * Displays the signed-in Google Account `Prénom Nom` (`auth.name`) with account switch & sign-out actions.
+	 */
 	import { fade, scale } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
@@ -6,8 +10,8 @@
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
 
-	const displayName = $derived(auth.signedIn ? (auth.name || t('account.label')) : t('mobile.settings.notConnected'));
-	const initials = $derived((displayName || 'S').trim().charAt(0).toUpperCase());
+	const displayName = $derived(auth.signedIn ? (auth.name.trim() || t('account.label')) : t('mobile.settings.notConnected'));
+	const initials = $derived(displayName.trim().charAt(0).toUpperCase() || '•');
 
 	function close() {
 		ui.mobileAccountSheetOpen = false;

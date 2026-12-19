@@ -199,7 +199,7 @@
 	<SidebarNav {compact} {drawer} {activePlaylistId} bind:viewMode />
 
 	{#if !compact}
-		<div class="flex shrink-0 items-center justify-between gap-2 px-4 pt-2 pb-1.5">
+		<div class="flex shrink-0 items-center justify-between gap-2 pl-5 pr-3.5 pt-3 pb-1.5">
 			<button
 				type="button"
 				onclick={() => (viewMode = 'playlists')}

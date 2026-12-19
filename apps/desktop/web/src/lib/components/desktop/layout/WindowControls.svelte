@@ -1,6 +1,6 @@
 <!--
-  Borderless Desktop window controls (`- □ ×`) and 7-edge resize hit zones.
-  Vertically aligned to the 52px v3 TopBar, Expanded Sanctuary Player header, and Focus Mode header.
+  Borderless Desktop window controls (`- □ ×`) and 7-edge resize hit zones (`fixed top-0 right-3`, `124px` right reserve).
+  Vertically aligned to the 52px Desktop TopBar, SidePanel header, and Expanded Sanctuary Player header.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';

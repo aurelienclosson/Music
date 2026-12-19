@@ -1,49 +1,38 @@
 <!--
-  Desktop v3 Sanctuary & Focus symmetric 3-tab bottom pill (Penpot N06 v3 & N07 v3).
-  Renders equal 1/3 tabs (`Paroles · Focus · File d'attente`) so `Focus` stays optically centered
-  beneath `Pause`, with a smooth sliding capsule indicator (`cubic-bezier(0.32, 0.72, 0, 1)`).
+  Desktop Expanded Sanctuary Player symmetric 2-tab bottom pill (`Paroles · File d'attente`).
+  Renders equal-width `50% / 50%` (`grid-cols-2`) optically centered tabs with a smooth
+  `cubic-bezier(0.32, 0.72, 0, 1)` sliding capsule indicator.
 -->
 <script lang="ts">
 	import { ListMusic, MicVocal } from '#lib/icons/index.ts';
-	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import { computeDesktopPillCapsule } from '#lib/components/shared/player/nowPlayingLayout.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
-	import { ui } from '#lib/shared/ui.svelte.ts';
 
 	let {
 		tab,
-		focusMode = false,
-		onselecttab,
-		ontogglefocus
+		onselecttab
 	}: {
 		tab: 'lyrics' | 'next';
-		focusMode?: boolean;
 		onselecttab: (next: 'lyrics' | 'next') => void;
-		ontogglefocus: () => void;
 	} = $props();
 
-	const capsule = $derived(computeDesktopPillCapsule(tab, focusMode));
-	const lyricsActive = $derived(!focusMode && tab === 'lyrics');
-	const queueActive = $derived(!focusMode && tab === 'next');
+	const capsule = $derived(computeDesktopPillCapsule(tab));
+	const lyricsActive = $derived(tab === 'lyrics');
+	const queueActive = $derived(tab === 'next');
 </script>
 
 <div
 	role="tablist"
 	aria-label={t('player.nowPlaying')}
 	data-desktop-sanctuary-pill
-	class="relative grid h-[54px] w-full max-w-[384px] grid-cols-3 items-center rounded-full border border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)] p-1 shadow-elevation-3 backdrop-blur-2xl select-none"
+	class="relative grid h-[44px] w-full max-w-[324px] grid-cols-2 items-center gap-1 rounded-full border border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)] p-1 shadow-elevation-3 backdrop-blur-2xl select-none"
 >
-	<!-- Sliding 1/3 active capsule -->
+	<!-- Sliding 50% active capsule -->
 	<span
 		aria-hidden="true"
 		style:left={capsule.left}
 		style:width={capsule.width}
-		class={[
-			'pointer-events-none absolute inset-y-1 rounded-full border transition-[left,width,background-color,border-color] duration-320 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
-			capsule.focusActive
-				? 'border-[var(--seaow-v3-pill-focus-border)] bg-[var(--seaow-v3-pill-focus-bg)]'
-				: 'border-on-surface/[0.07] bg-[var(--seaow-v3-pill-thumb)] shadow-xs'
-		]}
+		class="pointer-events-none absolute inset-y-1 rounded-full border border-on-surface/[0.08] bg-[var(--seaow-v3-pill-thumb)] shadow-xs transition-[left,width] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
 	></span>
 
 	<!-- Tab 1: Paroles -->
@@ -52,53 +41,33 @@
 		role="tab"
 		data-desktop-tab="lyrics"
 		aria-selected={lyricsActive}
-		onclick={() => {
-			if (focusMode) ui.setFocusMode(false);
-			onselecttab('lyrics');
-		}}
+		onclick={() => onselecttab('lyrics')}
 		class={[
-			'relative z-10 flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[11px] leading-tight transition-colors duration-200 cursor-pointer',
-			lyricsActive ? 'font-bold text-on-surface' : 'font-medium text-on-surface-variant hover:text-on-surface'
-		]}
-	>
-		<MicVocal size={15} />
-		<span class="max-w-full truncate">{t('player.lyrics')}</span>
-	</button>
-
-	<!-- Tab 2: Focus (strictly centered 1/3 column) -->
-	<button
-		type="button"
-		role="tab"
-		data-desktop-tab="focus"
-		aria-selected={focusMode}
-		onclick={ontogglefocus}
-		class={[
-			'relative z-10 flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[11px] leading-tight transition-colors duration-200 cursor-pointer',
-			focusMode
+			'relative z-10 inline-flex h-full min-w-0 items-center justify-center gap-2 rounded-full px-3.5 text-[12.5px] leading-none tracking-[-0.01em] transition-colors duration-200 cursor-pointer',
+			lyricsActive
 				? 'font-bold text-on-surface'
-				: 'font-semibold text-primary/90 hover:text-primary'
+				: 'font-medium text-on-surface-variant hover:text-on-surface'
 		]}
 	>
-		<PhosphorIcon name="crosshair-fill" size={15} class="text-primary" />
-		<span class="max-w-full truncate">{t('mobile.focus')}</span>
+		<MicVocal size={15} class="shrink-0" />
+		<span class="truncate">{t('player.lyrics')}</span>
 	</button>
 
-	<!-- Tab 3: File d'attente -->
+	<!-- Tab 2: File d'attente -->
 	<button
 		type="button"
 		role="tab"
 		data-desktop-tab="next"
 		aria-selected={queueActive}
-		onclick={() => {
-			if (focusMode) ui.setFocusMode(false);
-			onselecttab('next');
-		}}
+		onclick={() => onselecttab('next')}
 		class={[
-			'relative z-10 flex h-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[11px] leading-tight transition-colors duration-200 cursor-pointer',
-			queueActive ? 'font-bold text-on-surface' : 'font-medium text-on-surface-variant hover:text-on-surface'
+			'relative z-10 inline-flex h-full min-w-0 items-center justify-center gap-2 rounded-full px-3.5 text-[12.5px] leading-none tracking-[-0.01em] transition-colors duration-200 cursor-pointer',
+			queueActive
+				? 'font-bold text-on-surface'
+				: 'font-medium text-on-surface-variant hover:text-on-surface'
 		]}
 	>
-		<ListMusic size={15} />
-		<span class="max-w-full truncate">{t('mobile.queueTab')}</span>
+		<ListMusic size={15} class="shrink-0" />
+		<span class="truncate">{t('mobile.queueTab')}</span>
 	</button>
 </div>

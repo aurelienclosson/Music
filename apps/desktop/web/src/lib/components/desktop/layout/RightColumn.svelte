@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import LibraryPanel from './LibraryPanel.svelte';
+	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
 
 	let { compact = false }: { compact?: boolean } = $props();
@@ -19,7 +20,7 @@
 />
 
 <aside
-	aria-label="Seaow"
+	aria-label={t('sidebar.label')}
 	class={[
 		'flex h-full min-h-0 min-w-0 flex-col overflow-hidden',
 		compact

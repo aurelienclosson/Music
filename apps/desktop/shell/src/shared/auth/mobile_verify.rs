@@ -1,16 +1,19 @@
-//! Session refresh and Android mobile cookie staging/verification against
-//! YouTube Music `account_menu`, guarded by monotonic session epochs.
+//! Session refresh, Google Account full-name (`Prénom Nom`) resolution via `accounts_list`,
+//! and Android mobile cookie staging/verification against YouTube Music `account_menu`,
+//! guarded by monotonic session epochs.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 #[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
-#[cfg(any(target_os = "android", test))]
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use super::account::{account_identity, apply_channel_metadata, classify_plan};
+use super::account::{
+    account_channel_id, account_identity, apply_channel_metadata, classify_plan,
+    google_account_full_name,
+};
 #[cfg(not(target_os = "android"))]
 use super::cookies::{google_cookies, is_for_music, netscape, Cookie};
 #[cfg(any(target_os = "android", test))]
@@ -33,8 +36,30 @@ pub(super) enum MobileCookieOutcome {
     },
 }
 
+fn resolve_verified_display_name(
+    menu_name: &str,
+    menu: &Value,
+    accounts_result: Result<&Value, &String>,
+    preserve_prior_on_accounts_err: Option<&str>,
+) -> String {
+    if let Ok(accounts) = accounts_result {
+        if let Some(full_name) = google_account_full_name(accounts) {
+            return full_name;
+        }
+    }
+    if let Some(full_name) = google_account_full_name(menu) {
+        return full_name;
+    }
+    if accounts_result.is_err() {
+        if let Some(prior) = preserve_prior_on_accounts_err.filter(|n| !n.trim().is_empty()) {
+            return prior.to_owned();
+        }
+    }
+    menu_name.to_owned()
+}
+
 impl Auth {
-    #[cfg(any(target_os = "android", test))]
+    #[cfg(test)]
     pub(super) async fn verify_and_apply_mobile_cookies<F, Fut>(
         &self,
         cookie_header: String,
@@ -47,6 +72,36 @@ impl Auth {
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<Value, String>>,
+    {
+        self.verify_and_apply_mobile_cookies_with_accounts(
+            cookie_header,
+            authuser,
+            page_id,
+            cookie_scope_version,
+            refresh_only,
+            fetch_menu,
+            || async { Err("accounts_list_unmocked".to_owned()) },
+        )
+        .await
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn verify_and_apply_mobile_cookies_with_accounts<F, Fut, G, GFut>(
+        &self,
+        cookie_header: String,
+        authuser: Option<String>,
+        page_id: Option<String>,
+        cookie_scope_version: Option<u32>,
+        refresh_only: bool,
+        fetch_menu: F,
+        fetch_accounts: G,
+    ) -> Result<(AuthInfo, MobileCookieOutcome), String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Value, String>>,
+        G: FnOnce() -> GFut,
+        GFut: std::future::Future<Output = Result<Value, String>>,
     {
         if cookie_scope_version != Some(MOBILE_COOKIE_SCOPE_VERSION) {
             return Err("unscoped mobile cookies".into());
@@ -87,15 +142,15 @@ impl Auth {
             return Ok((self.info(), MobileCookieOutcome::StaleEpoch));
         }
 
-        let menu_result = fetch_menu().await;
+        let (menu_result, accounts_result) = tokio::join!(fetch_menu(), fetch_accounts());
         if self.session_epoch.load(Ordering::SeqCst) != start_epoch {
             return Ok((self.info(), MobileCookieOutcome::StaleEpoch));
         }
 
         match menu_result {
             Ok(menu) => {
-                let (name, avatar) = account_identity(&menu);
-                if name.trim().is_empty() {
+                let (menu_name, avatar) = account_identity(&menu);
+                if menu_name.trim().is_empty() {
                     if refresh_only {
                         self.sign_out_locally_if_epoch(start_epoch);
                     } else {
@@ -109,7 +164,7 @@ impl Auth {
                 let mut verified_session = Session {
                     signed_in: true,
                     plan,
-                    name: name.clone(),
+                    name: String::new(),
                     avatar,
                     channel_id: None,
                     cookie_header: cookie_header.clone(),
@@ -121,11 +176,31 @@ impl Auth {
                 };
                 apply_channel_metadata(&mut verified_session, &menu, &profile_identity);
 
+                let preserve_prior = (refresh_only
+                    && before.signed_in
+                    && !before.identity_switched_pending
+                    && before.authuser == user_idx
+                    && before.page_id == pid
+                    && before.sapisid == sapisid
+                    && (before.channel_id.is_none()
+                        || before.channel_id == verified_session.channel_id))
+                    .then_some(before.name.as_str());
+                let name = resolve_verified_display_name(
+                    &menu_name,
+                    &menu,
+                    accounts_result.as_ref(),
+                    preserve_prior,
+                );
+                verified_session.name = name.clone();
+
+                let name_switched = !before.name.is_empty()
+                    && before.name != verified_session.name
+                    && before.name != menu_name;
                 let identity_switched = before.signed_in
                     && (before.identity_switched_pending
                         || before.authuser != user_idx
                         || before.page_id != pid
-                        || (!before.name.is_empty() && before.name != verified_session.name)
+                        || name_switched
                         || (before.channel_id.is_some()
                             && verified_session.channel_id.is_some()
                             && before.channel_id != verified_session.channel_id));
@@ -378,19 +453,39 @@ impl Auth {
             ytm.clear_page_cache();
         }
 
-        match ytm.account_menu().await {
+        let (menu_result, accounts_result) = tokio::join!(ytm.account_menu(), ytm.accounts_list());
+        match menu_result {
             Ok(menu) => {
-                let (name, avatar) = account_identity(&menu);
+                let (menu_name, avatar) = account_identity(&menu);
+                let next_channel_id = account_channel_id(&menu);
+                let preserve_prior = (!account_switched
+                    && before.signed_in
+                    && (before.channel_id.is_none() || before.channel_id == next_channel_id))
+                    .then_some(before.name.as_str());
+                let name = resolve_verified_display_name(
+                    &menu_name,
+                    &menu,
+                    accounts_result.as_ref(),
+                    preserve_prior,
+                );
                 let (plan, links) = classify_plan(&menu);
                 log::info!(
                     "signed in; plan {plan:?}; authuser: {current_authuser}; premium-related links: {links:?}"
                 );
+                let name_switched = !before.name.is_empty()
+                    && !name.is_empty()
+                    && before.name != name
+                    && before.name != menu_name;
+                let channel_switched = before.channel_id.is_some()
+                    && next_channel_id.is_some()
+                    && before.channel_id != next_channel_id;
                 let other_person = before.identity_switched_pending
-                    || (!before.name.is_empty() && !name.is_empty() && before.name != name)
+                    || name_switched
+                    || channel_switched
                     || (before.signed_in
                         && (before.authuser != current_authuser
                             || before.page_id != current_page_id));
-                if !self.update_session_if_epoch(start_epoch, |s| {
+                if !self.update_and_save_session_if_epoch(start_epoch, |s| {
                     s.name = name;
                     s.avatar = avatar;
                     s.plan = plan;

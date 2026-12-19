@@ -411,13 +411,14 @@ pub async fn auth_mobile_cookies(
     #[cfg(target_os = "android")]
     {
         let (info, outcome) = auth
-            .verify_and_apply_mobile_cookies(
+            .verify_and_apply_mobile_cookies_with_accounts(
                 cookie_header,
                 authuser,
                 page_id,
                 cookie_scope_version,
                 refresh_only == Some(true),
                 || ytm.account_menu(),
+                || ytm.accounts_list(),
             )
             .await?;
         match outcome {

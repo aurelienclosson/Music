@@ -259,13 +259,13 @@ test('void command replies refresh native state instead of inventing readiness',
   const f = await fixture({ state: state('available'), handlers: { ui_update_download: (_, current) => { current.setNative(current.next('ready')); return undefined; } } });
   await f.updater.download(); assert.equal(f.updater.phase, 'ready'); assert.equal(f.count('ui_update_state'), 2);
 });
-test('automatic checks respect four-hour cadence, visibility, network and APK work', async () => {
+test('automatic checks respect five-minute cadence, visibility, network and APK work', async () => {
   const f = await fixture(); f.apk.status = 'installing'; await f.time.advance(6000); assert.equal(f.count('ui_update_check'), 0);
   f.apk.status = 'idle'; f.document.visibilityState = 'hidden'; f.window.emit('focus'); await flush(); assert.equal(f.count('ui_update_check'), 0);
   f.document.visibilityState = 'visible'; f.navigator.onLine = false; f.window.emit('online'); await flush(); assert.equal(f.count('ui_update_check'), 0);
   f.navigator.onLine = true; f.window.emit('online'); await flush(); assert.equal(f.count('ui_update_check'), 1);
   f.window.emit('focus'); await flush(); assert.equal(f.count('ui_update_check'), 1);
-  await f.time.advance(4 * 3600000); assert.equal(f.count('ui_update_check'), 2);
+  await f.time.advance(5 * 60000); assert.equal(f.count('ui_update_check'), 2);
 });
 test('APK work also blocks explicit UI downloads and activation without touching playback', async () => {
   const f = await fixture({ state: state('available'), playing: true }); f.apk.status = 'installing';

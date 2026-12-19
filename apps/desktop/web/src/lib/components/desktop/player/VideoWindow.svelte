@@ -340,7 +340,7 @@
 			]}
 		>
 			<p data-tauri-drag-region class="min-w-0 flex-1 truncate pr-3 text-label-md font-medium text-white/90">
-				{title || 'Seaow Music'}
+				{title || t('player.video')}
 			</p>
 			<div class="flex shrink-0 items-center">
 				<button type="button" class={winBtn} aria-label={t('window.minimize')} onclick={() => void appWindow.minimize()}>

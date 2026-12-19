@@ -1,9 +1,9 @@
 <!--
-  Desktop v3 Floating Levitating Dock Player (Penpot N01 v3, D01 v3, N03 v3).
-  Centered capsule dock (`max-width: 980px`, `height: ~72px`, `border-radius: 22px`):
+  Desktop Floating Levitating Dock Player.
+  Centered capsule dock (`max-width: 1140px`, `border-radius: 22px`):
   - Left: 46px rounded cover, bold track title, inline green `download-done` badge + artist, `[ ♥ ] [ ≣✓ / ≣+ ]`
-  - Center: transport row (`🔀 ⏮ ▶/⏸ ⏭ 🔁`) stacked cleanly above the living PixelWave scrubber
-  - Right: microphone (`Paroles`), queue (`File d'attente`), `• <Device>` Connect indicator, volume slider, expand (`⤢`)
+  - Center: mathematically centered transport row (`🔀 ⏮ ▶/⏸ ⏭ 🔁`) stacked above the living PixelWave scrubber
+  - Right: spacious cluster (`Paroles`, `File d'attente`, `• <Hostname>`, inline `88px` volume slider with zero overlap, `⤢`)
 -->
 <script lang="ts">
 	import {
@@ -46,26 +46,25 @@
 	);
 
 	function toggleDevicesPopover() {
-		ui.desktopTimerOpen = false;
 		ui.desktopDevicesOpen = !ui.desktopDevicesOpen;
 	}
 
 	const skipBtn =
-		'state grid size-7.5 shrink-0 place-items-center rounded-full text-on-surface transition-transform duration-150 hover:scale-[1.08] active:scale-[0.92] disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
+		'state grid size-8 shrink-0 place-items-center rounded-full text-on-surface transition-transform duration-150 hover:scale-[1.08] active:scale-[0.92] disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
 	const utilBtn =
-		'state relative grid size-7.5 shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
+		'state relative grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:pointer-events-none disabled:opacity-35 cursor-pointer';
 </script>
 
 <footer
 	data-desktop-playerbar
-	class="@container/player seaow-desktop-flex relative z-30 mx-auto w-full max-w-[980px] min-w-0 shrink-0 items-center rounded-[22px] border border-[var(--seaow-v3-dock-border)] bg-[var(--seaow-v3-dock-bg)] px-3.5 py-2 backdrop-blur-2xl [box-shadow:var(--seaow-v3-dock-shadow),var(--seaow-glass-inset)]"
+	class="@container/player seaow-desktop-flex relative z-30 mx-auto w-full max-w-[1140px] min-w-0 shrink-0 items-center rounded-[22px] border border-[var(--seaow-v3-dock-border)] bg-[var(--seaow-v3-dock-bg)] px-4 py-2.5 backdrop-blur-2xl [box-shadow:var(--seaow-v3-dock-shadow),var(--seaow-glass-inset)]"
 	aria-label={t('player.label')}
 >
-	<div class="dock-grid grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(240px,380px)_minmax(0,1fr)] items-center gap-3">
+	<div class="dock-grid grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,460px)_minmax(0,1fr)] items-center gap-4">
 		<!-- Left: 46px Cover + Track Title + inline ↓✓ Artist + [ ♥ ] [ ≣✓ / ≣+ ] -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
-			class="dock-track flex min-w-0 items-center gap-2.5"
+			class="dock-track flex min-w-0 items-center gap-3"
 			oncontextmenu={(e) => {
 				if (cur) menu.openAt(trackMenu(cur), e);
 			}}
@@ -88,7 +87,7 @@
 					/>
 				</button>
 
-				<div class="min-w-0 max-w-[190px]">
+				<div class="min-w-0 max-w-[216px] @[980px]/player:max-w-[256px]">
 					<p class="truncate text-[13.5px] font-bold leading-snug tracking-[-0.01em] text-on-surface" title={cur.title}>
 						{cur.title}
 					</p>
@@ -115,7 +114,7 @@
 						aria-pressed={liked}
 						onclick={() => ui.toggleLike(cur)}
 						class={[
-							'state grid size-7.5 shrink-0 place-items-center rounded-full transition-colors cursor-pointer',
+							'state grid size-8 shrink-0 place-items-center rounded-full transition-colors cursor-pointer',
 							liked ? 'text-primary' : 'text-on-surface-variant hover:text-on-surface'
 						]}
 					>
@@ -127,7 +126,7 @@
 						title={t('menu.addToPlaylist')}
 						aria-haspopup="menu"
 						onclick={(e) => menu.openFrom(playlistMenu(cur), e.currentTarget as HTMLElement)}
-						class="state grid size-7.5 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
+						class="state grid size-8 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:text-on-surface cursor-pointer"
 					>
 						<MobileStatusIcon kind={inPlaylist ? 'playlist-done' : 'list-plus'} size={16} />
 					</button>
@@ -144,7 +143,7 @@
 
 		<!-- Center: Stacked Transport Row + Living PixelWave Scrubber -->
 		<div class="dock-center flex min-w-0 flex-col items-center justify-center gap-0.5">
-			<div class="flex items-center justify-center gap-2.5">
+			<div class="flex items-center justify-center gap-3">
 				<button
 					type="button"
 					onclick={() => player.cycleShuffle()}
@@ -226,8 +225,8 @@
 			</div>
 		</div>
 
-		<!-- Right: Paroles · File d'attente · • <Device Name> · Volume Slider · Expand (⤢) -->
-		<div class="dock-extras flex min-w-0 items-center justify-end gap-1">
+		<!-- Right: Paroles · File d'attente · • <Hostname> · Volume Slider · Expand (⤢) -->
+		<div class="dock-extras flex min-w-0 items-center justify-end gap-2">
 			<!-- Microphone (Paroles) -->
 			<button
 				type="button"
@@ -259,7 +258,7 @@
 				<ListMusic size={15} />
 			</button>
 
-			<!-- Seaow Connect Indicator (`• <Device Name>` with green status dot) -->
+			<!-- Output Indicator (`• <Hostname>` with status dot) -->
 			<button
 				type="button"
 				data-desktop-output-pill
@@ -269,7 +268,7 @@
 				title={t('desktop.rail.devices')}
 				aria-expanded={ui.desktopDevicesOpen}
 				class={[
-					'state hidden @[720px]/player:inline-flex h-7 max-w-[144px] shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium transition-colors cursor-pointer',
+					'state hidden @[720px]/player:inline-flex h-7.5 max-w-[156px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] leading-none font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
 						? 'bg-primary/12 text-primary'
 						: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
@@ -282,8 +281,8 @@
 				<span class="truncate">{connect.activeOutputLabel}</span>
 			</button>
 
-			<!-- Volume Speaker + Compact Inline Slider -->
-			<div class="group/volume relative flex items-center gap-1">
+			<!-- Volume Speaker + Inline Slider (Tailwind v4 `translate: none` reset above 820px) -->
+			<div class="group/volume relative flex shrink-0 items-center gap-1.5">
 				<button
 					type="button"
 					aria-label={player.muted ? t('player.unmute') : t('player.mute')}
@@ -345,7 +344,7 @@
 </footer>
 
 <style>
-	@container player (max-width: 680px) {
+	@container player (max-width: 700px) {
 		.dock-grid {
 			grid-template-columns: minmax(0, 1fr) auto;
 			row-gap: 6px;
@@ -367,9 +366,11 @@
 	@container player (min-width: 820px) {
 		.dock-volume-panel {
 			position: static;
+			left: auto;
+			bottom: auto;
 			visibility: visible;
 			pointer-events: auto;
-			width: 72px;
+			width: 88px;
 			margin-right: 2px;
 			padding: 0;
 			border: 0;
@@ -377,7 +378,11 @@
 			background: transparent;
 			box-shadow: none;
 			opacity: 1;
+			translate: none;
 			transform: none;
+		}
+		.dock-volume-panel::before {
+			display: none;
 		}
 	}
 </style>

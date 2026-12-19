@@ -1,17 +1,68 @@
+/**
+ * Reactive user playlist library store (`lib/shared/library.svelte.ts`).
+ * Manages custom playlist ordering, custom cover overrides, optimistic playlist creation/renaming,
+ * and filters out automatic YouTube Music system collections (`Titres aimés`, `Téléchargements`,
+ * `Épisodes pour plus tard`) that belong exclusively to their dedicated Seaow navigation entries.
+ */
+
 import { untrack } from 'svelte';
 import { api, isAbort, type NewPlaylist } from '#lib/shared/api.ts';
 import { auth } from '#lib/shared/auth.svelte.ts';
 import { hueOf, preloadCovers } from '#lib/shared/catalog.ts';
-import { t } from '#lib/shared/i18n.svelte.ts';
 import { membership } from '#lib/shared/membership.svelte.ts';
 import { clearPickerCache } from '#lib/shared/picker.svelte.ts';
 import { inTauri, settings, type Settings } from '#lib/shared/settings.ts';
 import { addToCollection, newPlaylist, playlists as seed, removeFromCollection, type Collection, type Track } from '#lib/shared/mock.ts';
 
+const AUTOMATIC_SYSTEM_PLAYLIST_IDS = new Set([
+	'LM',
+	'VLLM',
+	'SE',
+	'VLSE',
+	'RDPN',
+	'VLRDPN',
+	'FEmusic_liked_videos',
+	'FEmusic_offline',
+	'Downloads',
+	'liked'
+]);
+
+function normalizeSystemPlaylistId(id: string): string {
+	return id.startsWith('VL') ? id.slice(2) : id;
+}
+
+/**
+ * Returns `true` for automatic YouTube Music system playlists (`Titres aimés` / `LM`,
+ * `Téléchargements` / `FEmusic_offline`, `Épisodes pour plus tard` / `SE`, `RDPN`) so they never
+ * duplicate inside user playlist lists or inflate `library.hidden`.
+ */
+export function isAutomaticSystemPlaylist(pl: { id: string; title?: string; subtitle?: string }): boolean {
+	const rawId = (pl.id ?? '').trim();
+	if (!rawId) return false;
+	const normId = normalizeSystemPlaylistId(rawId);
+	if (
+		AUTOMATIC_SYSTEM_PLAYLIST_IDS.has(rawId) ||
+		AUTOMATIC_SYSTEM_PLAYLIST_IDS.has(normId) ||
+		/^FEmusic_(?:offline|liked)/i.test(rawId) ||
+		/^FEmusic_(?:offline|liked)/i.test(normId)
+	) {
+		return true;
+	}
+	const title = (pl.title ?? '').trim();
+	const subtitle = (pl.subtitle ?? '').trim();
+	if (
+		/^(?:Titres aim[ée]s|J['’]aime|Liked Music|Liked Songs|Titres t[ée]l[ée]charg[ée]s|T[ée]l[ée]chargements|Downloads|Downloaded songs)$/i.test(title) &&
+		(/automatique|auto/i.test(subtitle) || !rawId.startsWith('PL'))
+	) {
+		return true;
+	}
+	return false;
+}
+
 /** The user's playlists as shown in the sidebar and the library, in the order they arranged them. */
 class Library {
 	/** New playlists go first; the user can then drag them wherever they like. */
-	playlists = $state.raw<Collection[]>(inTauri ? [] : [...seed]);
+	playlists = $state.raw<Collection[]>(inTauri ? [] : seed.filter((p) => !isAutomaticSystemPlaylist(p)));
 
 	/** Playlists the user hid from the library (kept by id, so they survive a reload). */
 	hidden = $state.raw<Set<string>>(new Set());
@@ -40,14 +91,18 @@ class Library {
 	private serverCovers = new Map<string, string>();
 
 	init(saved: Settings) {
-		this.order = Array.isArray(saved.playlistOrder) ? [...saved.playlistOrder] : [];
-		const initialHidden = Array.isArray(saved.hiddenPlaylists)
-			? saved.hiddenPlaylists
-			: ['SE'];
+		this.playlists = this.playlists.filter((p) => !isAutomaticSystemPlaylist(p));
+		this.order = Array.isArray(saved.playlistOrder)
+			? saved.playlistOrder.filter((id) => !isAutomaticSystemPlaylist({ id }))
+			: [];
+		const initialHidden = Array.isArray(saved.hiddenPlaylists) ? saved.hiddenPlaylists : [];
 		const nextHidden = new Set<string>();
 		for (const h of initialHidden) {
-			nextHidden.add(h);
-			nextHidden.add(this.normId(h));
+			if (typeof h !== 'string' || !h.trim()) continue;
+			if (isAutomaticSystemPlaylist({ id: h })) continue;
+			const clean = h.trim();
+			nextHidden.add(clean);
+			nextHidden.add(this.normId(clean));
 		}
 		this.hidden = nextHidden;
 		if (saved.playlistCovers) {
@@ -238,43 +293,44 @@ class Library {
 			}
 			const tiles = await api.library(ctl.signal);
 			if (ctl.signal.aborted || this.loading !== ctl) return;
-			const own = tiles.filter((x) => x.kind === 'playlist' || x.id.startsWith('PL') || x.id.startsWith('RD') || x.id === 'LM');
-			for (const x of own) {
-				if (x.cover) this.serverCovers.set(this.normId(x.id), x.cover);
+			for (const x of tiles) {
+				if (x.cover && (x.kind === 'playlist' || x.id.startsWith('PL') || x.id === 'LM' || x.id === 'VLLM')) {
+					this.serverCovers.set(this.normId(x.id), x.cover);
+				}
 			}
-			const serverLiked = own.find((x) => this.normId(x.id) === 'LM');
-			const likedCustom = this.covers['LM'] ?? this.covers[this.normId('LM')] ?? serverLiked?.cover;
-			const liked: Collection = { id: 'LM', kind: 'playlist', title: t('library.liked'), artist: '', hue: hueOf('LM'), tracks: [], count: 0, cover: likedCustom, subtitle: serverLiked?.subtitle || t('library.likedHint') };
-			const listed: Collection[] = own
-				.filter((x) => this.normId(x.id) !== 'LM')
-				.map((x) => {
-					const norm = this.normId(x.id);
-					const custom = this.covers[norm] ?? this.covers[x.id];
-					const pending = this.pendingCovers.get(norm);
-					let cover: string | undefined;
-					if (pending !== undefined) {
-						cover = pending.cover ?? undefined;
-					} else if (custom !== undefined) {
-						cover = custom;
-					} else {
-						cover = x.cover;
-					}
-					const pendingTitle = this.pendingTitles.get(norm);
-					return {
-						id: x.id,
-						kind: 'playlist' as const,
-						title: pendingTitle ? pendingTitle.title : x.title,
-						artist: '',
-						hue: x.hue,
-						mosaic: x.mosaic,
-						tracks: [],
-						count: 0,
-						cover,
-						subtitle: x.subtitle
-					};
-				});
-			this.created = this.created.filter((c) => !listed.some((l) => l.id === c.id));
-			this.playlists = [liked, ...this.created, ...listed];
+			const own = tiles.filter(
+				(x) =>
+					(x.kind === 'playlist' || x.id.startsWith('PL') || x.id.startsWith('RD')) &&
+					!isAutomaticSystemPlaylist(x)
+			);
+			const listed: Collection[] = own.map((x) => {
+				const norm = this.normId(x.id);
+				const custom = this.covers[norm] ?? this.covers[x.id];
+				const pending = this.pendingCovers.get(norm);
+				let cover: string | undefined;
+				if (pending !== undefined) {
+					cover = pending.cover ?? undefined;
+				} else if (custom !== undefined) {
+					cover = custom;
+				} else {
+					cover = x.cover;
+				}
+				const pendingTitle = this.pendingTitles.get(norm);
+				return {
+					id: x.id,
+					kind: 'playlist' as const,
+					title: pendingTitle ? pendingTitle.title : x.title,
+					artist: '',
+					hue: x.hue,
+					mosaic: x.mosaic,
+					tracks: [],
+					count: 0,
+					cover,
+					subtitle: x.subtitle
+				};
+			});
+			this.created = this.created.filter((c) => !listed.some((l) => l.id === c.id) && !isAutomaticSystemPlaylist(c));
+			this.playlists = [...this.created, ...listed];
 			if (this.order.length) this.applyOrder(this.order);
 			preloadCovers(this.playlists, 56, 30);
 			preloadCovers(this.playlists, 220, 12);
@@ -333,15 +389,14 @@ class Library {
 		});
 		const getRank = (id: string) => rank.get(id) ?? rank.get(this.normId(id));
 
-		const liked = this.playlists.find((p) => p.id === 'LM');
-		const others = this.playlists.filter((p) => p.id !== 'LM');
+		const others = this.playlists.filter((p) => !isAutomaticSystemPlaylist(p));
 
 		const known = others
 			.filter((p) => getRank(p.id) !== undefined)
 			.sort((a, b) => getRank(a.id)! - getRank(b.id)!);
 		const fresh = others.filter((p) => getRank(p.id) === undefined);
 
-		this.playlists = liked ? [liked, ...fresh, ...known] : [...fresh, ...known];
+		this.playlists = [...fresh, ...known];
 	}
 
 	/** Put the playlist `id` at position `to` (live while dragging; call `save` when the drop ends). */
@@ -368,6 +423,7 @@ class Library {
 	}
 
 	setHidden(id: string, hide: boolean) {
+		if (isAutomaticSystemPlaylist({ id })) return;
 		const norm = this.normId(id);
 		const next = new Set(this.hidden);
 		if (hide) {
@@ -425,7 +481,7 @@ class Library {
 		if (accountEpoch !== auth.epoch) return pl;
 		beforeApply?.();
 		this.created = [pl, ...this.created];
-		this.playlists = [...this.playlists.slice(0, 1), pl, ...this.playlists.slice(1)];
+		this.playlists = [pl, ...this.playlists];
 		if (track) {
 			membership.set(id, track.id, true);
 			membership.announce(id, track, true);

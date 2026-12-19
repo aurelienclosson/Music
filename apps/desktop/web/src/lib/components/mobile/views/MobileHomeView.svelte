@@ -1,3 +1,8 @@
+<!--
+  Mobile Home Discovery View (< 768px or height < 500px).
+  Renders the uncropped 1:1 1200x1200 HD Hero card over a living blurred cover-aura backdrop,
+  156px rounded-18px recently played carousel, and liked/random quick-pick track list.
+-->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -9,7 +14,7 @@
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import { api, type MoreView, type PageView, type ShelfView } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
-	import { coverSrc } from '#lib/shared/catalog.ts';
+	import { coverSrc, hiResCover } from '#lib/shared/catalog.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { tileHref } from '#lib/shared/links.ts';
 	import { openMobileTileActions } from '#lib/mobile/tileActions.ts';
@@ -420,9 +425,9 @@
 		</EmptyState>
 	{:else}
 		<div class="space-y-7 pt-2">
-			<!-- Validated Penpot N01 Editorial Hero Card ("POUR VOUS CE SOIR") -->
+			<!-- Validated Penpot N01 Editorial Hero Card ("POUR VOUS CE SOIR") with Uncropped 1:1 HD Focal Cover -->
 			{#if currentHero}
-				{@const heroUrl = currentHero.cover ? coverSrc(currentHero.cover, 720) : undefined}
+				{@const heroUrl = currentHero.cover ? (hiResCover(currentHero.cover, 1200) ?? coverSrc(currentHero.cover, 720)) : undefined}
 				<section class="px-4" aria-label={t('mobile.home.forYouTonight')} data-mobile-hero>
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
@@ -432,7 +437,7 @@
 						oncontextmenu={(e) => {
 							if (currentHero.tile) openMobileTileActions(currentHero.tile, e);
 						}}
-						class="relative h-[296px] w-full overflow-hidden rounded-[24px] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.45)]"
+						class="relative min-h-[264px] w-full overflow-hidden rounded-[24px] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.45)]"
 						style:background="linear-gradient(145deg, hsl({currentHero.hue} 60% 34%), hsl({(currentHero.hue + 38) % 360} 52% 16%))"
 					>
 						{#key currentHero.id}
@@ -444,41 +449,59 @@
 									onerror={() => {
 										heroImgFailed = { ...heroImgFailed, [currentHero.id]: true };
 									}}
-									class="mob-cover-in absolute inset-0 size-full object-cover object-center"
+									class="mob-cover-in pointer-events-none absolute inset-0 size-full scale-[1.3] object-cover object-center blur-[38px] saturate-[1.55] opacity-85"
 								/>
 							{/if}
 						{/key}
 
-						<!-- Deep editorial bottom scrim -->
+						<!-- Editorial atmospheric scrim -->
 						<div
 							aria-hidden="true"
 							class="pointer-events-none absolute inset-0"
-							style="background: linear-gradient(180deg, rgba(11,11,15,0.06) 0%, rgba(11,11,15,0.28) 45%, rgba(11,11,15,0.88) 100%);"
+							style="background: linear-gradient(180deg, rgba(11,11,15,0.12) 0%, rgba(11,11,15,0.34) 48%, rgba(11,11,15,0.84) 100%);"
 						></div>
 
-						<div class="relative z-10 flex h-full flex-col justify-end p-5">
-							<p class="text-[11px] font-bold tracking-[0.11em] text-white/75 uppercase">
-								{t('mobile.home.forYouTonight')}
-							</p>
-							{#if currentHero.href}
-								<a
-									href={currentHero.href}
-									class="mt-1 line-clamp-2 text-[26px] leading-[1.12] font-bold tracking-[-0.025em] text-white outline-none after:absolute after:inset-0 after:z-0 after:content-[''] active:opacity-85"
-								>
-									{currentHero.title}
-								</a>
-							{:else}
-								<h2 class="mt-1 line-clamp-2 text-[26px] leading-[1.12] font-bold tracking-[-0.025em] text-white">
-									{currentHero.title}
-								</h2>
-							{/if}
-							{#if currentHero.subtitle}
-								<p class="mt-1 truncate text-[13px] font-medium text-white/78">
-									{currentHero.subtitle}
-								</p>
-							{/if}
+						<div class="relative z-10 flex min-h-[264px] flex-col justify-between gap-4 p-5">
+							<div class="flex items-start justify-between gap-3.5">
+								<div class="min-w-0 flex-1 pt-1">
+									<p class="text-[11px] font-bold tracking-[0.11em] text-white/78 uppercase">
+										{t('mobile.home.forYouTonight')}
+									</p>
+									{#if currentHero.href}
+										<a
+											href={currentHero.href}
+											class="mt-1.5 line-clamp-3 block text-[24px] leading-[1.12] font-bold tracking-[-0.025em] text-white outline-none after:absolute after:inset-0 after:z-0 after:content-[''] active:opacity-85"
+										>
+											{currentHero.title}
+										</a>
+									{:else}
+										<h2 class="mt-1.5 line-clamp-3 text-[24px] leading-[1.12] font-bold tracking-[-0.025em] text-white">
+											{currentHero.title}
+										</h2>
+									{/if}
+									{#if currentHero.subtitle}
+										<p class="mt-1.5 line-clamp-2 text-[13px] font-medium text-white/80">
+											{currentHero.subtitle}
+										</p>
+									{/if}
+								</div>
 
-							<div class="relative z-10 mt-4 flex items-center justify-between gap-3">
+								{#if heroUrl && !heroImgFailed[currentHero.id]}
+									<div
+										data-mobile-hero-uncropped
+										class="pointer-events-none size-[108px] shrink-0 overflow-hidden rounded-[18px] shadow-[0_14px_30px_-8px_rgba(0,0,0,0.55)] ring-1 ring-white/16"
+									>
+										<img
+											src={heroUrl}
+											alt=""
+											draggable="false"
+											class="size-full object-cover object-center"
+										/>
+									</div>
+								{/if}
+							</div>
+
+							<div class="relative z-10 flex items-center justify-between gap-3">
 								<button
 									type="button"
 									onclick={(e) => playHero(currentHero, e)}

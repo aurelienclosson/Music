@@ -1,5 +1,8 @@
-// Shared atomic SSH/SCP publisher for Seaow Music updates (configure SEAOW_DEPLOY_USER & SEAOW_DEPLOY_HOST).
-// Performs safe, atomic remote writes to the configured update root.
+/**
+ * Shared atomic SSH/SCP publisher for Seaow Music updates (configured via
+ * `SEAOW_DEPLOY_USER` and `SEAOW_DEPLOY_HOST`), defaulting `SEAOW_PUBLIC_ORIGIN`
+ * to `https://music.seaow.com/` while allowlisting both `cdn.seaow.com` and `music.seaow.com`.
+ */
 
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -11,7 +14,7 @@ export const DEFAULT_DEPLOY_DIR = (process.env.SEAOW_DEPLOY_DIR || '/opt/seaow/u
 export const ALLOWED_PUBLIC_HOSTS = new Set(['cdn.seaow.com', 'music.seaow.com']);
 
 export function resolvePublicOrigin() {
-	const raw = (process.env.SEAOW_PUBLIC_ORIGIN || 'https://cdn.seaow.com/').trim();
+	const raw = (process.env.SEAOW_PUBLIC_ORIGIN || 'https://music.seaow.com/').trim();
 	const parsed = new URL(raw);
 	if (parsed.protocol !== 'https:' || !ALLOWED_PUBLIC_HOSTS.has(parsed.hostname)) {
 		throw new Error(`Unsafe SEAOW_PUBLIC_ORIGIN: ${raw}`);

@@ -1,4 +1,8 @@
 <script lang="ts">
+	/**
+	 * Touch-first range slider (`MobileSlider.svelte`) with active-finger pointer capture,
+	 * continuous sub-pixel scrubbing across playback durations, and distinct `keyboardStep` arrow navigation.
+	 */
 	import { onDestroy } from 'svelte';
 	let {
 		value, min = 0, max, label, step = 1, keyboardStep, disabled = false,
@@ -30,7 +34,11 @@
 		const rect = track.getBoundingClientRect();
 		if (rect.width <= 0) return clamp(value);
 		const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-		return clamp(Number((lower + Math.round(ratio * (upper - lower) / increment) * increment).toFixed(4)));
+		const span = upper - lower;
+		if ((increment === 1 && span > 20) || (increment < 1 && span > 24)) {
+			return clamp(Number((lower + ratio * span).toFixed(3)));
+		}
+		return clamp(Number((lower + Math.round((ratio * span) / increment) * increment).toFixed(4)));
 	}
 
 	function cancel() {

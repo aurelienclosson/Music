@@ -1,25 +1,29 @@
+//! Tauri application shell entry point for Seaow Music (`seaow_music_lib`).
+//!
+//! Coordinates Desktop and Android plugin initialization, main-window capability guards,
+//! window bounds persistence, OS device hostname discovery (`device_hostname`), and Tauri IPC
+//! command registration while delegating Desktop shadow-binary updates to `desktop::shadow`.
+
 pub mod desktop;
 pub mod mobile;
 pub mod shared;
 
-pub(crate) use desktop::{mini, presence, preview, startup, tray, update, video};
+pub use desktop::shadow::{
+    install_shadow_update, saved_package_dir, verify_shadow_binary_signature,
+};
+pub(crate) use desktop::{mini, presence, preview, shadow, startup, tray, update, video};
 pub(crate) use mobile::stream_proxy;
 pub(crate) use shared::{
     audio, auth, diagnostics, fs_secure, lastfm, media, native, offline, paths, player, resolve,
     settings, ytm,
 };
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use base64::{engine::general_purpose::STANDARD, Engine};
-use minisign_verify::{PublicKey, Signature};
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 
-/// Desktop updater Minisign public key (matches `plugins.updater.pubkey` in `tauri.conf.json`).
-const DESKTOP_UPDATER_PUBKEY_B64: &str =
-    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4MURGQkU5NkFERURBM0YKUldRLzJ0NXE2ZnNkU1BOYWFEVU8raGRMdDlHcXpBSjBvK0lCcURPUEozck95ZkVJbWtLY1p5NGQK";
+const MAX_DEVICE_HOSTNAME_CHARS: usize = 64;
+const FALLBACK_DEVICE_HOSTNAME: &str = "Desktop";
 
 /// Canonical WebView2 browser arguments shared identically by `main` (in `tauri.conf.json`)
 /// and every secondary WebView2 window on Windows so `CreateCoreWebView2EnvironmentWithOptions`
@@ -68,104 +72,113 @@ pub fn config_app_dir() -> Option<PathBuf> {
     paths::config_app_dir()
 }
 
-pub fn saved_package_dir() -> Option<PathBuf> {
-    let txt = fs::read_to_string(local_app_dir()?.join("bin").join("package_dir.txt")).ok()?;
-    let trimmed = txt.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(trimmed))
+mod hostname {
+    use std::fs;
+    use std::path::Path;
+
+    use super::{FALLBACK_DEVICE_HOSTNAME, MAX_DEVICE_HOSTNAME_CHARS};
+
+    pub(super) fn sanitize_device_hostname(raw: &str) -> Option<String> {
+        let stripped: String = raw.chars().filter(|c| !c.is_control()).collect();
+        let capped: String = stripped
+            .trim()
+            .chars()
+            .take(MAX_DEVICE_HOSTNAME_CHARS)
+            .collect();
+        let trimmed = capped.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
-}
 
-fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
-    let clean = v.trim().trim_start_matches('v');
-    let mut parts = clean.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.split(['-', '+']).next()?.parse().ok()?;
-    Some((major, minor, patch))
-}
+    fn read_etc_hostname(path: &Path) -> Option<String> {
+        let contents = fs::read_to_string(path).ok()?;
+        contents
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .find_map(sanitize_device_hostname)
+    }
 
-fn file_sha256(path: &Path) -> Option<[u8; 32]> {
-    let bytes = fs::read(path).ok()?;
-    Some(Sha256::digest(&bytes).into())
-}
-
-fn decode_desktop_pubkey(pubkey_b64: &str) -> Result<PublicKey, String> {
-    let decoded = STANDARD
-        .decode(pubkey_b64.trim())
-        .map_err(|_| "invalid_updater_pubkey".to_owned())?;
-    let ascii = std::str::from_utf8(&decoded).map_err(|_| "invalid_updater_pubkey".to_owned())?;
-    PublicKey::decode(ascii.trim()).map_err(|_| "invalid_updater_pubkey".to_owned())
-}
-
-/// Cryptographically verifies a shadow binary against a Minisign `.sig` signature before execution.
-pub fn verify_shadow_binary_signature(bytes: &[u8], signature_text: &str) -> Result<(), String> {
-    let key = decode_desktop_pubkey(DESKTOP_UPDATER_PUBKEY_B64)?;
-    let trimmed = signature_text.trim();
-    let sig = if trimmed.starts_with("untrusted comment:") {
-        Signature::decode(trimmed).map_err(|_| "invalid_shadow_signature".to_owned())?
-    } else {
-        let decoded = STANDARD
-            .decode(trimmed)
-            .map_err(|_| "invalid_shadow_signature".to_owned())?;
-        let ascii = std::str::from_utf8(&decoded)
-            .map_err(|_| "invalid_shadow_signature".to_owned())?;
-        Signature::decode(ascii.trim()).map_err(|_| "invalid_shadow_signature".to_owned())?
-    };
-    key.verify(bytes, &sig, true)
-        .map_err(|_| "shadow_signature_mismatch".to_owned())
-}
-
-#[cfg(target_os = "windows")]
-const BIN_NAME: &str = "seaow-music.exe";
-#[cfg(not(target_os = "windows"))]
-const BIN_NAME: &str = "seaow-music";
-
-/// Copies runtime playback dependencies (`libmpv-2.dll`, `deno.exe`, `yt-dlp.exe`) into `bin_dir`
-/// verifying exact SHA-256 integrity instead of file length alone.
-fn sync_runtime_deps_to_bin(src_dir: &Path, bin_dir: &Path) {
-    let _ = fs_secure::ensure_private_dir(bin_dir);
-    for name in [
-        "libmpv-2.dll",
-        "libmpv.so.2",
-        "deno.exe",
-        "deno",
-        "yt-dlp.exe",
-        "yt-dlp",
-    ] {
-        let src = src_dir.join(name);
-        if !src.is_file() {
-            continue;
-        }
-        let dst = bin_dir.join(name);
-        let need_copy = match (file_sha256(&src), file_sha256(&dst)) {
-            (Some(src_hash), Some(dst_hash)) => src_hash != dst_hash,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        if need_copy {
-            let _ = fs::copy(&src, &dst);
-            #[cfg(unix)]
+    #[cfg(target_os = "windows")]
+    fn os_hostname_syscall() -> Option<String> {
+        unsafe {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetComputerNameExW(NameType: i32, lpBuffer: *mut u16, nSize: *mut u32) -> i32;
+            }
+            const COMPUTER_NAME_PHYSICAL_DNS_HOSTNAME: i32 = 5;
+            let mut buf = [0u16; 256];
+            let mut len = buf.len() as u32;
+            if GetComputerNameExW(
+                COMPUTER_NAME_PHYSICAL_DNS_HOSTNAME,
+                buf.as_mut_ptr(),
+                &mut len,
+            ) != 0
+                && len > 0
             {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&dst, fs::Permissions::from_mode(0o700));
+                let slice = &buf[..(len as usize).min(buf.len())];
+                return sanitize_device_hostname(&String::from_utf16_lossy(slice));
             }
         }
+        None
+    }
+
+    #[cfg(unix)]
+    fn os_hostname_syscall() -> Option<String> {
+        unsafe {
+            extern "C" {
+                fn gethostname(name: *mut std::ffi::c_char, len: usize) -> std::ffi::c_int;
+            }
+            let mut buf = [0u8; 256];
+            if gethostname(buf.as_mut_ptr().cast::<std::ffi::c_char>(), buf.len()) == 0 {
+                let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                return sanitize_device_hostname(&String::from_utf8_lossy(&buf[..end]));
+            }
+        }
+        None
+    }
+
+    #[cfg(not(any(target_os = "windows", unix)))]
+    fn os_hostname_syscall() -> Option<String> {
+        None
+    }
+
+    pub(super) fn resolve_device_hostname_with<E, S>(
+        mut env_lookup: E,
+        etc_hostname_path: Option<&Path>,
+        syscall_lookup: S,
+    ) -> String
+    where
+        E: FnMut(&str) -> Option<String>,
+        S: FnOnce() -> Option<String>,
+    {
+        if let Some(val) = env_lookup("COMPUTERNAME").and_then(|v| sanitize_device_hostname(&v)) {
+            return val;
+        }
+        if let Some(val) = env_lookup("HOSTNAME").and_then(|v| sanitize_device_hostname(&v)) {
+            return val;
+        }
+        if let Some(val) = etc_hostname_path.and_then(read_etc_hostname) {
+            return val;
+        }
+        if let Some(val) = syscall_lookup().and_then(|v| sanitize_device_hostname(&v)) {
+            return val;
+        }
+        FALLBACK_DEVICE_HOSTNAME.to_owned()
+    }
+
+    /// Resolves the local OS device hostname (`COMPUTERNAME` -> `HOSTNAME` -> `/etc/hostname` ->
+    /// OS hostname syscall -> `"Desktop"`), stripped of control characters and capped at 64 chars.
+    #[tauri::command]
+    pub fn device_hostname() -> String {
+        resolve_device_hostname_with(
+            |key| std::env::var(key).ok(),
+            Some(Path::new("/etc/hostname")),
+            os_hostname_syscall,
+        )
     }
 }
 
-#[cfg(target_os = "windows")]
-fn allow_any_foreground() {
-    unsafe {
-        #[link(name = "user32")]
-        extern "system" {
-            fn AllowSetForegroundWindow(dwProcessId: u32) -> i32;
-        }
-        let _ = AllowSetForegroundWindow(0xFFFF_FFFF);
-    }
-}
+pub use hostname::device_hostname;
 
 #[cfg(target_os = "windows")]
 fn force_foreground_window(window: &tauri::WebviewWindow) {
@@ -214,201 +227,6 @@ fn force_foreground_window(window: &tauri::WebviewWindow) {
     }
     let _ = window.set_always_on_top(false);
     let _ = window.set_focus();
-}
-
-/// If a newer cryptographically verified `seaow-music` binary was installed via the in-app updater into
-/// `Seaow/<channel>/bin`, verify its Minisign signature before delegating execution to it.
-fn maybe_delegate_to_shadow_bin() {
-    use std::process::Command;
-
-    let Some(local_dir) = local_app_dir() else {
-        return;
-    };
-    let bin_dir = local_dir.join("bin");
-    let _ = fs::remove_file(bin_dir.join(format!("{BIN_NAME}.old")));
-
-    let Ok(cur_exe) = std::env::current_exe() else {
-        return;
-    };
-    let shadow_exe = bin_dir.join(BIN_NAME);
-    let shadow_sig = bin_dir.join(format!("{BIN_NAME}.sig"));
-    let ver_file = bin_dir.join("version.txt");
-
-    let is_running_shadow = cur_exe
-        .to_str()
-        .zip(shadow_exe.to_str())
-        .map(|(a, b)| a.eq_ignore_ascii_case(b))
-        .unwrap_or(false);
-
-    if !is_running_shadow {
-        if let Some(cur_dir) = cur_exe.parent() {
-            if cur_dir.join("libmpv-2.dll").exists() || cur_dir.join("libmpv.so.2").exists() {
-                let _ = fs_secure::ensure_private_dir(&bin_dir);
-                let _ = fs_secure::write_private_atomic(
-                    &bin_dir.join("package_dir.txt"),
-                    cur_dir.to_string_lossy().as_bytes(),
-                );
-                sync_runtime_deps_to_bin(cur_dir, &bin_dir);
-            }
-        }
-    }
-
-    if is_running_shadow || std::env::var_os("SEAOW_NO_SHADOW").is_some() {
-        return;
-    }
-
-    let Some(cur_ver) = parse_semver(env!("CARGO_PKG_VERSION")) else {
-        return;
-    };
-    let shadow_ver = fs::read_to_string(&ver_file)
-        .ok()
-        .and_then(|s| parse_semver(&s));
-
-    if let Some(sv) = shadow_ver {
-        if sv > cur_ver && shadow_exe.is_file() && shadow_sig.is_file() {
-            let verified = (|| -> Result<(), String> {
-                let bytes = fs::read(&shadow_exe).map_err(|e| e.to_string())?;
-                let sig = fs::read_to_string(&shadow_sig).map_err(|e| e.to_string())?;
-                verify_shadow_binary_signature(&bytes, &sig)
-            })();
-            if verified.is_ok() {
-                let mut cmd = Command::new(&shadow_exe);
-                cmd.args(std::env::args_os().skip(1));
-                cmd.env("SEAOW_NO_SHADOW", "1");
-                if let Some(cur_dir) = cur_exe.parent() {
-                    cmd.env("SEAOW_PACKAGE_DIR", cur_dir);
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    allow_any_foreground();
-                    cmd.creation_flags(0x0800_0000);
-                }
-                if cmd.spawn().is_ok() {
-                    std::process::exit(0);
-                }
-            } else {
-                // Reject and purge any unsigned or tampered shadow binary.
-                let _ = fs::remove_file(&shadow_exe);
-                let _ = fs::remove_file(&shadow_sig);
-                let _ = fs::remove_file(&ver_file);
-            }
-        }
-    }
-}
-
-/// Installs a verified `seaow-music` update into `Seaow/<channel>/bin` together with its Minisign
-/// detached signature and restarts into it only if spawning succeeds.
-pub fn install_shadow_update(
-    version: &str,
-    bytes: &[u8],
-    signature_text: &str,
-) -> Result<(), String> {
-    verify_shadow_binary_signature(bytes, signature_text)?;
-
-    let local_dir = local_app_dir().ok_or_else(|| "local data directory unavailable".to_owned())?;
-    let bin_dir = local_dir.join("bin");
-    fs_secure::ensure_private_dir(&bin_dir).map_err(|e| e.to_string())?;
-
-    if let Ok(cur_exe) = std::env::current_exe() {
-        if let Some(cur_dir) = cur_exe.parent() {
-            if cur_dir.join("libmpv-2.dll").exists() || cur_dir.join("libmpv.so.2").exists() {
-                let _ = fs_secure::write_private_atomic(
-                    &bin_dir.join("package_dir.txt"),
-                    cur_dir.to_string_lossy().as_bytes(),
-                );
-                sync_runtime_deps_to_bin(cur_dir, &bin_dir);
-            }
-        }
-    }
-
-    let shadow_exe = bin_dir.join(BIN_NAME);
-    let shadow_sig = bin_dir.join(format!("{BIN_NAME}.sig"));
-    let new_exe = bin_dir.join(format!("{BIN_NAME}.new"));
-    let old_exe = bin_dir.join(format!("{BIN_NAME}.old"));
-    let ver_file = bin_dir.join("version.txt");
-
-    fs::write(&new_exe, bytes).map_err(|e| format!("failed to write update: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&new_exe, fs::Permissions::from_mode(0o700));
-    }
-    if shadow_exe.exists() {
-        let _ = fs::remove_file(&old_exe);
-        let _ = fs::rename(&shadow_exe, &old_exe);
-    }
-    fs::rename(&new_exe, &shadow_exe).map_err(|e| format!("failed to activate update: {e}"))?;
-    fs_secure::write_private_atomic(&shadow_sig, signature_text.trim().as_bytes())
-        .map_err(|e| format!("failed to write signature: {e}"))?;
-    fs_secure::write_private_atomic(&ver_file, version.trim().as_bytes())
-        .map_err(|e| format!("failed to write version: {e}"))?;
-
-    let pkg_dir = std::env::var_os("SEAOW_PACKAGE_DIR")
-        .map(PathBuf::from)
-        .or_else(saved_package_dir)
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(PathBuf::from))
-        });
-
-    if let Some(ref pkg) = pkg_dir {
-        sync_runtime_deps_to_bin(pkg, &bin_dir);
-    }
-
-    {
-        use std::process::Command;
-
-        let mut cmd = Command::new(&shadow_exe);
-        cmd.env("SEAOW_NO_SHADOW", "1");
-        cmd.env("SEAOW_UPDATE_RESTART", std::process::id().to_string());
-        if let Some(pkg) = pkg_dir {
-            cmd.env("SEAOW_PACKAGE_DIR", pkg);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            allow_any_foreground();
-            cmd.creation_flags(0x0800_0000);
-        }
-        cmd.spawn()
-            .map_err(|e| format!("failed to start updated binary: {e}"))?;
-    }
-
-    std::process::exit(0);
-}
-
-#[cfg(target_os = "windows")]
-fn wait_for_previous_instance() {
-    let Some(wait_val) = std::env::var_os("SEAOW_UPDATE_RESTART") else {
-        return;
-    };
-    std::env::remove_var("SEAOW_UPDATE_RESTART");
-    if let Some(pid) = wait_val.to_str().and_then(|s| s.parse::<u32>().ok()) {
-        unsafe {
-            #[link(name = "kernel32")]
-            extern "system" {
-                fn OpenProcess(
-                    dwDesiredAccess: u32,
-                    bInheritHandle: i32,
-                    dwProcessId: u32,
-                ) -> *mut std::ffi::c_void;
-                fn WaitForSingleObject(
-                    hHandle: *mut std::ffi::c_void,
-                    dwMilliseconds: u32,
-                ) -> u32;
-                fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
-            }
-            const SYNCHRONIZE: u32 = 0x0010_0000;
-            let handle = OpenProcess(SYNCHRONIZE, 0, pid);
-            if !handle.is_null() {
-                let _ = WaitForSingleObject(handle, 5000);
-                let _ = CloseHandle(handle);
-            }
-        }
-    }
-    std::thread::sleep(std::time::Duration::from_millis(250));
 }
 
 #[cfg(not(target_os = "android"))]
@@ -523,8 +341,8 @@ pub(crate) fn shutdown_cleanup(app: &AppHandle) {
 pub fn run() {
     #[cfg(target_os = "windows")]
     {
-        wait_for_previous_instance();
-        maybe_delegate_to_shadow_bin();
+        shadow::wait_for_previous_instance();
+        shadow::maybe_delegate_to_shadow_bin();
 
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
             if let Some(local_dir) = local_app_dir() {
@@ -541,7 +359,7 @@ pub fn run() {
 
     #[cfg(target_os = "linux")]
     {
-        maybe_delegate_to_shadow_bin();
+        shadow::maybe_delegate_to_shadow_bin();
         if std::env::var_os("PULSE_PROP_application.name").is_none() {
             std::env::set_var("PULSE_PROP_application.name", "Seaow Music");
             std::env::set_var("PULSE_PROP_application.icon_name", "seaow-music");
@@ -627,8 +445,10 @@ pub fn run() {
             fs_secure::ensure_private_dir(&local_data_dir)?;
             let auth = auth::Auth::new(local_data_dir.clone());
             app.manage(ytm::Ytm::new(auth.clone()));
-            let native =
-                std::sync::Arc::new(native::Native::new(auth.clone(), local_data_dir.join("native")));
+            let native = std::sync::Arc::new(native::Native::new(
+                auth.clone(),
+                local_data_dir.join("native"),
+            ));
             native.set_app(app.handle().clone());
             app.manage(native);
             app.manage(auth.clone());
@@ -705,6 +525,7 @@ pub fn run() {
             mobile::ui_update::runtime::ui_update_confirm_boot,
             #[cfg(any(target_os = "android", test))]
             mobile::ui_update::runtime::ui_update_bootstrap_ready,
+            hostname::device_hostname,
             settings::settings_get,
             settings::settings_update,
             presence::presence_update,
@@ -784,32 +605,80 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use super::hostname::resolve_device_hostname_with;
     use super::*;
 
     #[test]
-    fn runtime_deps_sync_checks_exact_sha256_not_only_file_size() {
-        let base = std::env::temp_dir().join(format!("seaow-music-sync-test-{}", std::process::id()));
+    fn device_hostname_follows_resolution_order_and_sanitizes_input() {
+        let base =
+            std::env::temp_dir().join(format!("seaow-hostname-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        let pkg_dir = base.join("pkg");
-        let bin_dir = base.join("Seaow").join("Music").join("bin");
-        fs::create_dir_all(&pkg_dir).unwrap();
-        fs::write(pkg_dir.join("libmpv-2.dll"), b"mpv-v1-a").unwrap();
-        fs::write(pkg_dir.join("deno.exe"), b"deno-bin").unwrap();
-        fs::write(pkg_dir.join("yt-dlp.exe"), b"ytdlp-bin").unwrap();
-        sync_runtime_deps_to_bin(&pkg_dir, &bin_dir);
-        assert_eq!(fs::read(bin_dir.join("libmpv-2.dll")).unwrap(), b"mpv-v1-a");
+        fs::create_dir_all(&base).unwrap();
+        let etc_file = base.join("hostname");
+        fs::write(&etc_file, "# comment\n  arch-workstation\r\n").unwrap();
 
-        // Same byte length, different content: SHA-256 comparison must refresh the copy.
-        fs::write(pkg_dir.join("libmpv-2.dll"), b"mpv-v1-b").unwrap();
-        sync_runtime_deps_to_bin(&pkg_dir, &bin_dir);
-        assert_eq!(fs::read(bin_dir.join("libmpv-2.dll")).unwrap(), b"mpv-v1-b");
+        // 1. COMPUTERNAME takes precedence over HOSTNAME, /etc/hostname, and syscall.
+        assert_eq!(
+            resolve_device_hostname_with(
+                |k| match k {
+                    "COMPUTERNAME" => Some("  \r\nAURELIEN-PC\0 ".into()),
+                    "HOSTNAME" => Some("linux-host".into()),
+                    _ => None,
+                },
+                Some(&etc_file),
+                || Some("syscall-host".into()),
+            ),
+            "AURELIEN-PC"
+        );
+
+        // 2. Empty/control-only COMPUTERNAME falls through to HOSTNAME.
+        assert_eq!(
+            resolve_device_hostname_with(
+                |k| match k {
+                    "COMPUTERNAME" => Some(" \r\n\t\0 ".into()),
+                    "HOSTNAME" => Some("  fedora-box\n".into()),
+                    _ => None,
+                },
+                Some(&etc_file),
+                || Some("syscall-host".into()),
+            ),
+            "fedora-box"
+        );
+
+        // 3. Missing env vars fall through to /etc/hostname file read.
+        assert_eq!(
+            resolve_device_hostname_with(
+                |_| None,
+                Some(&etc_file),
+                || Some("syscall-host".into()),
+            ),
+            "arch-workstation"
+        );
+
+        // 4. Missing /etc/hostname falls through to OS syscall and caps at 64 chars.
+        let long_name = format!("  {}\x07  ", "H".repeat(90));
+        let resolved_long =
+            resolve_device_hostname_with(|_| None, Some(&base.join("missing")), || {
+                Some(long_name)
+            });
+        assert_eq!(resolved_long.chars().count(), 64);
+        assert_eq!(resolved_long, "H".repeat(64));
+
+        // 5. Fallback "Desktop" only when every source is empty.
+        assert_eq!(
+            resolve_device_hostname_with(|_| None, Some(&base.join("missing")), || Some(
+                " \n\0 ".into()
+            )),
+            "Desktop"
+        );
+
+        let live = device_hostname();
+        assert!(!live.is_empty());
+        assert!(live.chars().count() <= 64);
+        assert!(!live.chars().any(char::is_control));
 
         let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn shadow_binary_verification_rejects_unsigned_or_forged_signatures() {
-        assert!(verify_shadow_binary_signature(b"fake-binary", "not-a-signature").is_err());
-        assert!(verify_shadow_binary_signature(b"fake-binary", "").is_err());
     }
 }

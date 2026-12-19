@@ -1,8 +1,8 @@
 <!--
-  Desktop v3 Left Sidebar Brand Header, Typographic Primary Navigation, and Quick Collections
-  (Penpot N01 v3, D01 v3, N03 v3).
-  Renders the crimson Seaow mark + collapse toggle, pure typographic primary nav (`Accueil`, `Explorer`,
-  `Bibliothèque`) with crimson active dot, and quick collections (`Titres aimés`, `Hors-ligne`, `Podcasts`).
+  Desktop Left Sidebar header and unified 6-item navigation list (`Accueil`, `Explorer`,
+  `Bibliothèque`, `Titres aimés`, `Hors-ligne`, `Podcasts`).
+  Enforces pictogram-only `<Logo />` header (zero `"Seaow"` chrome text), a single aligned `20px`
+  icon column across all 6 items, and zero horizontal divider lines.
 -->
 <script lang="ts" module>
 	let likedCountCache = $state<number | null>(null);
@@ -14,6 +14,7 @@
 	import { Compass, Heart, House, Library, X } from '#lib/icons/index.ts';
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
 	import IconButton from '#lib/components/shared/ui/IconButton.svelte';
+	import Logo from '#lib/components/shared/ui/Logo.svelte';
 	import { api } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
@@ -80,26 +81,31 @@
 	});
 
 	const offlineCount = $derived(offline.tracks.length);
+	const offlineActive = $derived(effectiveMode === 'offline');
 
 	const onPodcasts = $derived(
-		(path.startsWith('/browse/podcasts') ||
-			path.startsWith('/podcast/') ||
-			path.startsWith('/playlist/MPSP')) &&
+		!offlineActive &&
+			(path.startsWith('/browse/podcasts') ||
+				path.startsWith('/podcast/') ||
+				path.startsWith('/playlist/MPSP')) &&
 			!ui.expanded
 	);
+
+	const likedActive = $derived(!offlineActive && activePlaylistId === 'LM' && !ui.expanded);
 
 	const primaryNav = $derived([
 		{
 			href: '/',
 			label: t('nav.home'),
 			icon: House,
-			active: path === '/' && !ui.expanded
+			active: !offlineActive && path === '/' && !ui.expanded
 		},
 		{
 			href: '/explore',
 			label: t('nav.explore'),
 			icon: Compass,
 			active:
+				!offlineActive &&
 				(path.startsWith('/explore') ||
 					(path.startsWith('/browse') && !path.startsWith('/browse/podcasts')) ||
 					path.startsWith('/search')) &&
@@ -109,7 +115,7 @@
 			href: '/library',
 			label: t('nav.library'),
 			icon: Library,
-			active: path === '/library' && !ui.expanded
+			active: !offlineActive && path === '/library' && !ui.expanded
 		}
 	]);
 
@@ -124,9 +130,14 @@
 	function toggleSidebarCollapse() {
 		ui.setLibraryWidth(ui.libraryCompact ? LIBRARY_WIDE_MIN : LIBRARY_MIN);
 	}
+
+	const rowBase =
+		'group flex h-9 w-full items-center gap-3 rounded-[10px] px-3 text-[13px] tracking-[-0.01em] transition-colors duration-150';
+	const rowActive = 'bg-primary/10 font-semibold text-on-surface';
+	const rowIdle = 'font-medium text-on-surface-variant hover:bg-on-surface/[0.045] hover:text-on-surface';
 </script>
 
-<!-- Top Brand Header: Crimson Seaow mark + Seaow wordmark + Sidebar collapse toggle -->
+<!-- Top Header: Pictogram Emblem ONLY on Left Axis (`px-4`) + Collapse Toggle Right -->
 <div
 	data-tauri-drag-region
 	class={[
@@ -138,30 +149,20 @@
 		<button
 			type="button"
 			onclick={toggleSidebarCollapse}
-			aria-label={t('sidebar.label')}
-			title="Seaow"
-			class="group grid size-8 shrink-0 place-items-center rounded-[9px] bg-primary text-white shadow-xs transition-transform duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+			aria-label={t('sidebar.resize')}
+			title={t('sidebar.resize')}
+			class="grid size-9 shrink-0 place-items-center rounded-[10px] transition-transform duration-150 hover:bg-on-surface/[0.05] hover:scale-105 active:scale-95 cursor-pointer"
 		>
-			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-				<circle cx="12" cy="12" r="7.25" stroke="currentColor" stroke-width="2.1" />
-				<circle cx="12" cy="12" r="2.6" fill="currentColor" />
-			</svg>
+			<Logo class="size-6.5 shrink-0" />
 		</button>
 	{:else}
 		<a
 			href="/"
 			onclick={handleNavClick}
-			class="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 outline-none transition-opacity hover:opacity-90"
+			aria-label={t('nav.home')}
+			class="flex items-center rounded-lg py-1 outline-none transition-transform duration-150 hover:scale-105 active:scale-95"
 		>
-			<span class="grid size-[26px] shrink-0 place-items-center rounded-[7.5px] bg-primary text-white shadow-xs">
-				<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-					<circle cx="12" cy="12" r="7.25" stroke="currentColor" stroke-width="2.15" />
-					<circle cx="12" cy="12" r="2.6" fill="currentColor" />
-				</svg>
-			</span>
-			<span class="truncate text-[15.5px] font-bold tracking-[-0.025em] text-on-surface">
-				Seaow
-			</span>
+			<Logo class="size-7 shrink-0" />
 		</a>
 
 		<div class="flex shrink-0 items-center gap-1">
@@ -187,12 +188,12 @@
 	{/if}
 </div>
 
-<!-- Primary Navigation: Accueil · Explorer · Bibliothèque (pure typographic alignment + crimson dot) -->
+<!-- Unified 6-Item Navigation List (Zero Divider Line, Uniform 20px Icon Column) -->
 <nav
 	aria-label={t('nav.label')}
 	class={[
 		'w-full shrink-0',
-		compact ? 'flex flex-col items-center gap-1.5 px-2 pt-2 pb-2' : 'flex flex-col gap-0.5 px-4 pt-2 pb-2.5'
+		compact ? 'flex flex-col items-center gap-1.5 px-2 pt-1.5 pb-2.5' : 'flex flex-col gap-0.5 px-2 pt-1 pb-2.5'
 	]}
 >
 	{#each primaryNav as item (item.href)}
@@ -205,56 +206,80 @@
 			title={compact ? item.label : undefined}
 			aria-label={compact ? item.label : undefined}
 			aria-current={item.active ? 'page' : undefined}
-			class={[
-				'relative flex items-center rounded-lg transition-colors duration-150',
-				compact
-					? [
-							'size-10 justify-center',
-							item.active
-								? 'bg-primary/12 text-primary'
-								: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
-						]
-					: [
-							'h-[34px] pl-3.5 pr-2 text-[14px] tracking-[-0.01em]',
-							item.active
-								? 'font-bold text-on-surface'
-								: 'font-medium text-on-surface-variant hover:text-on-surface'
-						]
-			]}
+			class={compact
+				? [
+						'flex size-10 items-center justify-center rounded-[10px] transition-colors duration-150',
+						item.active
+							? 'bg-primary/12 text-primary'
+							: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
+					]
+				: [rowBase, item.active ? rowActive : rowIdle]}
 		>
 			{#if compact}
 				<Icon size={18} />
-				{#if item.active}
-					<span aria-hidden="true" class="absolute left-1 top-1/2 size-1.5 -translate-y-1/2 rounded-full bg-primary"></span>
-				{/if}
 			{:else}
-				{#if item.active}
-					<span aria-hidden="true" class="absolute left-0 top-1/2 size-[6px] -translate-y-1/2 rounded-full bg-primary"></span>
-				{/if}
-				<span class="truncate">{item.label}</span>
+				<span
+					class={[
+						'grid size-5 shrink-0 place-items-center transition-colors duration-150',
+						item.active ? 'text-primary' : 'text-on-surface-variant group-hover:text-on-surface'
+					]}
+				>
+					<Icon size={18} />
+				</span>
+				<span class="min-w-0 flex-1 truncate">{item.label}</span>
 			{/if}
 		</a>
 	{/each}
-</nav>
 
-<!-- Quick Collections: ♥ Titres aimés · ↓✓ Hors-ligne · Podcasts -->
-{#if !compact}
-	<div class="mx-4 my-1.5 h-px shrink-0 bg-on-surface/[0.055]" aria-hidden="true"></div>
-
-	<div class="flex w-full shrink-0 flex-col gap-0.5 px-3 py-1.5">
+	{#if compact}
 		<a
 			href="/playlist/LM"
 			data-sveltekit-preload-data="hover"
 			onclick={handleNavClick}
-			aria-current={activePlaylistId === 'LM' && !ui.expanded ? 'page' : undefined}
+			title={t('library.liked')}
+			aria-label={t('library.liked')}
+			aria-current={likedActive ? 'page' : undefined}
 			class={[
-				'flex h-[33px] items-center gap-2.5 rounded-lg px-2 text-[13px] transition-colors',
-				activePlaylistId === 'LM' && !ui.expanded
-					? 'bg-primary/[0.11] font-semibold text-on-surface'
-					: 'font-medium text-on-surface-variant hover:bg-on-surface/[0.045] hover:text-on-surface'
+				'flex size-10 items-center justify-center rounded-[10px] transition-colors duration-150',
+				likedActive
+					? 'bg-primary/12 text-primary'
+					: 'text-primary/85 hover:bg-on-surface/[0.06] hover:text-primary'
 			]}
 		>
-			<Heart size={15} fill="currentColor" class="shrink-0 text-primary" />
+			<Heart size={18} fill="currentColor" />
+		</a>
+		<a
+			href="/browse/podcasts"
+			data-sveltekit-preload-data="hover"
+			onclick={handleNavClick}
+			title={t('search.tab.podcasts')}
+			aria-label={t('search.tab.podcasts')}
+			aria-current={onPodcasts ? 'page' : undefined}
+			class={[
+				'flex size-10 items-center justify-center rounded-[10px] transition-colors duration-150',
+				onPodcasts
+					? 'bg-primary/12 text-primary'
+					: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
+			]}
+		>
+			<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+				<circle cx="12" cy="11" r="2.1" fill="currentColor" />
+				<path d="M8.4 14.6a5.1 5.1 0 1 1 7.2 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+				<path d="M5.6 17.4a9.05 9.05 0 1 1 12.8 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+				<path d="M12 15.5V21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+			</svg>
+		</a>
+	{:else}
+		<a
+			href="/playlist/LM"
+			data-sveltekit-preload-data="hover"
+			onclick={handleNavClick}
+			aria-current={likedActive ? 'page' : undefined}
+			class={[rowBase, likedActive ? rowActive : rowIdle]}
+		>
+			<span class="grid size-5 shrink-0 place-items-center text-primary">
+				<Heart size={18} fill="currentColor" />
+			</span>
 			<span class="min-w-0 flex-1 truncate">{t('library.liked')}</span>
 			{#if likedCount > 0}
 				<span class="shrink-0 text-[11.5px] font-medium tabular-nums text-on-surface-variant/80">
@@ -268,15 +293,12 @@
 			onclick={() => {
 				viewMode = viewMode === 'offline' ? 'playlists' : 'offline';
 			}}
-			aria-pressed={effectiveMode === 'offline'}
-			class={[
-				'flex h-[33px] w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] transition-colors cursor-pointer',
-				effectiveMode === 'offline'
-					? 'bg-on-surface/[0.07] font-semibold text-on-surface'
-					: 'font-medium text-on-surface-variant hover:bg-on-surface/[0.045] hover:text-on-surface'
-			]}
+			aria-pressed={offlineActive}
+			class={[rowBase, 'text-left cursor-pointer', offlineActive ? rowActive : rowIdle]}
 		>
-			<MobileStatusIcon kind="download-done" size={15} class="shrink-0" />
+			<span class="grid size-5 shrink-0 place-items-center">
+				<MobileStatusIcon kind="download-done" size={18} />
+			</span>
 			<span class="min-w-0 flex-1 truncate">{t('desktop.sidebar.offline')}</span>
 			{#if offlineCount > 0}
 				<span class="shrink-0 text-[11.5px] font-medium tabular-nums text-on-surface-variant/80">
@@ -290,24 +312,22 @@
 			data-sveltekit-preload-data="hover"
 			onclick={handleNavClick}
 			aria-current={onPodcasts ? 'page' : undefined}
-			class={[
-				'flex h-[33px] items-center gap-2.5 rounded-lg px-2 text-[13px] transition-colors',
-				onPodcasts
-					? 'bg-primary/[0.11] font-semibold text-on-surface'
-					: 'font-medium text-on-surface-variant hover:bg-on-surface/[0.045] hover:text-on-surface'
-			]}
+			class={[rowBase, onPodcasts ? rowActive : rowIdle]}
 		>
-			<svg width="15" height="15" viewBox="0 0 24 24" fill="none" class="shrink-0 text-on-surface-variant" aria-hidden="true">
-				<circle cx="12" cy="11" r="2.1" fill="currentColor" />
-				<path d="M8.4 14.6a5.1 5.1 0 1 1 7.2 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-				<path d="M5.6 17.4a9.05 9.05 0 1 1 12.8 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-				<path d="M12 15.5V21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-			</svg>
+			<span
+				class={[
+					'grid size-5 shrink-0 place-items-center transition-colors duration-150',
+					onPodcasts ? 'text-primary' : 'text-on-surface-variant group-hover:text-on-surface'
+				]}
+			>
+				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+					<circle cx="12" cy="11" r="2.1" fill="currentColor" />
+					<path d="M8.4 14.6a5.1 5.1 0 1 1 7.2 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+					<path d="M5.6 17.4a9.05 9.05 0 1 1 12.8 0" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+					<path d="M12 15.5V21" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+				</svg>
+			</span>
 			<span class="min-w-0 flex-1 truncate">{t('search.tab.podcasts')}</span>
 		</a>
-	</div>
-
-	<div class="mx-4 my-1.5 h-px shrink-0 bg-on-surface/[0.055]" aria-hidden="true"></div>
-{:else}
-	<div class="my-1.5 h-px w-7 shrink-0 bg-on-surface/[0.08]" aria-hidden="true"></div>
-{/if}
+	{/if}
+</nav>

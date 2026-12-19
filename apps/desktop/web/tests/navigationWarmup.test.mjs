@@ -188,7 +188,7 @@ test('library startup and refresh never schedule full membership scans, even for
   await module.evaluate();
   const { library } = module.namespace;
   await library.load();
-  assert.equal(library.playlists.length, 41, 'displayed library data is still complete');
+  assert.equal(library.playlists.length, 40, 'displayed library data excludes automatic system LM entry');
   assert.equal(warmed.length, 0);
   library.clear();
   ids = ['PLone']; await library.load();

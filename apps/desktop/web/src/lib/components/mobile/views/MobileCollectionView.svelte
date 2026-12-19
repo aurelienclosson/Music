@@ -1,3 +1,8 @@
+<!--
+  Mobile Playlist & Album Collection View (< 768px or height < 500px).
+  Renders 100% uncropped 1200x1200 HD top artwork (edge-to-edge 1:1 square or natural wide aspect)
+  dissolving seamlessly into a living 22s GPU-animated cover wallpaper aura across title, actions, and tracks.
+-->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -8,13 +13,14 @@
 	import MobileTrackRow from '#lib/components/mobile/ui/MobileTrackRow.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
+	import { classifyArtworkRatio, type ArtworkShape } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import { buildAlbumMetaSuffix, buildPlaylistMeta, cleanAuthor } from '#lib/mobile/collectionMeta.ts';
 	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { edgeBackSwipe } from '#lib/mobile/gestures.ts';
-	import { immersiveColors } from '#lib/mobile/immersive.ts';
+	import { immersiveColors, mosaicField } from '#lib/mobile/immersive.ts';
 	import { api, type MoreView, type PageView, type ShelfView } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
-	import { coverSrc } from '#lib/shared/catalog.ts';
+	import { coverSrc, hiResCover } from '#lib/shared/catalog.ts';
 	import { i18n, t, tn } from '#lib/shared/i18n.svelte.ts';
 	import { library } from '#lib/shared/library.svelte.ts';
 	import { artistHref, tileHref } from '#lib/shared/links.ts';
@@ -28,57 +34,17 @@
 	import { ui } from '#lib/shared/ui.svelte.ts';
 
 	let {
-		kind,
-		id,
-		title,
-		byline = '',
-		bylineHref = undefined,
-		subtitle = '',
-		stats = '',
-		description = '',
-		hue,
-		mosaic = undefined,
-		cover = null,
-		audioPlaylistId = null,
-		inLibrary = null,
-		tracks,
-		allTracks = undefined,
-		count = undefined,
-		needle = '',
-		shelves = [],
-		hasMore = false,
-		loadingMore = false,
-		moreError = false,
-		onplay,
-		onshuffle,
-		onloadmore,
-		onalltracksloaded
+		kind, id, title, byline = '', bylineHref = undefined, subtitle = '', stats = '', description = '',
+		hue, mosaic = undefined, cover = null, audioPlaylistId = null, inLibrary = null, tracks,
+		allTracks = undefined, count = undefined, needle = '', shelves = [], hasMore = false,
+		loadingMore = false, moreError = false, onplay, onshuffle, onloadmore, onalltracksloaded
 	}: {
-		kind: 'playlist' | 'album';
-		id: string;
-		title: string;
-		byline?: string;
-		bylineHref?: string;
-		subtitle?: string;
-		stats?: string;
-		description?: string;
-		hue: number;
-		mosaic?: number[];
-		cover?: string | null;
-		audioPlaylistId?: string | null;
-		inLibrary?: boolean | null;
-		tracks: Track[];
-		allTracks?: Track[];
-		count?: number;
-		needle?: string;
-		shelves?: ShelfView[];
-		hasMore?: boolean;
-		loadingMore?: boolean;
-		moreError?: boolean;
-		onplay: () => void;
-		onshuffle: () => void;
-		onloadmore?: () => void;
-		onalltracksloaded?: (all: Track[]) => void;
+		kind: 'playlist' | 'album'; id: string; title: string; byline?: string; bylineHref?: string;
+		subtitle?: string; stats?: string; description?: string; hue: number; mosaic?: number[];
+		cover?: string | null; audioPlaylistId?: string | null; inLibrary?: boolean | null;
+		tracks: Track[]; allTracks?: Track[]; count?: number; needle?: string; shelves?: ShelfView[];
+		hasMore?: boolean; loadingMore?: boolean; moreError?: boolean; onplay: () => void;
+		onshuffle: () => void; onloadmore?: () => void; onalltracksloaded?: (all: Track[]) => void;
 	} = $props();
 
 	let blurbExpanded = $state(false);
@@ -153,12 +119,30 @@
 				: (cover ?? library.getCover(id))
 			: cover
 	);
-	const heroUrl = $derived(coverSrc(effectiveCover, 720) || effectiveCover || '');
+	const heroUrl = $derived(hiResCover(effectiveCover, 1200) || coverSrc(effectiveCover, 1024) || effectiveCover || '');
 	let heroFailed = $state(false);
+	let heroRatio = $state(1);
+	let heroShape = $state<ArtworkShape>('square');
+
 	$effect(() => {
 		void heroUrl;
 		heroFailed = false;
+		heroRatio = 1;
+		heroShape = 'square';
 	});
+
+	function syncHeroAspect(img: HTMLImageElement) {
+		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+			const res = classifyArtworkRatio(img.naturalWidth, img.naturalHeight);
+			heroRatio = res.ratio;
+			heroShape = res.shape;
+		}
+	}
+
+	function observeHeroImg(node: HTMLImageElement) {
+		if (node.complete && node.naturalWidth > 0) syncHeroAspect(node);
+	}
+
 	const imm = $derived(immersiveColors(hue, mobileDark.dark));
 
 	const dlProgress = $derived(offline.getCollectionProgress(id, sourceTracks));
@@ -201,15 +185,8 @@
 
 	const playlistBylineText = $derived(
 		buildPlaylistMeta({
-			byline,
-			fallbackAuthor: fallbackOwnerName,
-			isLiked: isLikedPlaylist,
-			stats,
-			count,
-			loadedTrackCount: sourceTracks.length,
-			totalSeconds,
-			hasMore,
-			locale: i18n.locale,
+			byline, fallbackAuthor: fallbackOwnerName, isLiked: isLikedPlaylist, stats, count,
+			loadedTrackCount: sourceTracks.length, totalSeconds, hasMore, locale: i18n.locale,
 			formatTrackCount: (n) => tn('collection.tracks', n)
 		})
 	);
@@ -220,13 +197,8 @@
 
 	const albumMetaSuffix = $derived(
 		buildAlbumMetaSuffix({
-			subtitle,
-			stats,
-			count,
-			loadedTrackCount: sourceTracks.length,
-			totalSeconds,
-			locale: i18n.locale,
-			formatTrackCount: (n) => tn('collection.tracks', n)
+			subtitle, stats, count, loadedTrackCount: sourceTracks.length, totalSeconds,
+			locale: i18n.locale, formatTrackCount: (n) => tn('collection.tracks', n)
 		})
 	);
 
@@ -235,11 +207,8 @@
 	);
 
 	function goBack() {
-		if (typeof history !== 'undefined' && history.length > 1) {
-			history.back();
-		} else {
-			void goto('/');
-		}
+		if (typeof history !== 'undefined' && history.length > 1) history.back();
+		else void goto('/');
 	}
 
 	async function toggleDownload() {
@@ -265,9 +234,7 @@
 					(tid) => !pinnedElsewhere.has(tid)
 				);
 				if (standaloneIds.length > 0) {
-					for (const tid of standaloneIds) {
-						await offline.removeTrack(tid);
-					}
+					for (const tid of standaloneIds) await offline.removeTrack(tid);
 					return;
 				}
 			}
@@ -321,12 +288,8 @@
 			await api.saveToLibrary(targetPlId ?? id, next);
 			const cacheKey = kind === 'album' ? `page:album:${id}` : `page:playlist:${normId}`;
 			const cachedPage = api.getCached<PageView>(cacheKey);
-			if (cachedPage) {
-				api.setCached(cacheKey, { ...cachedPage, inLibrary: next });
-			}
-			if (kind === 'playlist') {
-				void library.load();
-			}
+			if (cachedPage) api.setCached(cacheKey, { ...cachedPage, inLibrary: next });
+			if (kind === 'playlist') void library.load();
 			toast.show(
 				t(
 					kind === 'album'
@@ -348,74 +311,143 @@
 
 	function openCollectionMenu() {
 		ui.openMobileCollectionActions({
-			kind: collectionKind,
-			id,
-			title,
-			subtitle: byline,
-			description,
-			hue,
-			mosaic,
-			cover: effectiveCover,
-			tracks: sourceTracks,
-			bylineHref: resolvedArtistHref,
-			isOwnPlaylist,
-			audioPlaylistId,
-			inLibrary: savedInLibrary,
-			onToggleLibrary: isAddSongsMode ? undefined : toggleLibrarySave,
+			kind: collectionKind, id, title, subtitle: byline, description, hue, mosaic, cover: effectiveCover,
+			tracks: sourceTracks, bylineHref: resolvedArtistHref, isOwnPlaylist, audioPlaylistId,
+			inLibrary: savedInLibrary, onToggleLibrary: isAddSongsMode ? undefined : toggleLibrarySave,
 			onToggleDownload: toggleDownload
 		});
 	}
 
 	function handlePlusAction() {
-		if (isAddSongsMode) {
-			ui.openMobileAddSongsToPlaylist(id, title);
-			return;
-		}
+		if (isAddSongsMode) return ui.openMobileAddSongsToPlaylist(id, title);
 		void toggleLibrarySave();
 	}
 
 	function openTileSheet(tile: Tile, e: MouseEvent) {
 		e.preventDefault();
-		if (tile.track) {
-			ui.openMobileTrackActions(tile.track);
-			return;
-		}
+		if (tile.track) return ui.openMobileTrackActions(tile.track);
 		if (tile.kind === 'album' || tile.kind === 'playlist' || tile.kind === 'artist') {
 			ui.openMobileCollectionActions({
 				kind: tile.kind === 'playlist' && tile.id.startsWith('MPSP') ? 'podcast' : tile.kind,
-				id: tile.id,
-				title: tile.title,
-				subtitle: tile.subtitle,
-				hue: tile.hue,
-				mosaic: tile.mosaic,
+				id: tile.id, title: tile.title, subtitle: tile.subtitle, hue: tile.hue, mosaic: tile.mosaic,
 				cover: tile.cover ?? null
 			});
 		}
-	}
-
-	function mosaicField(h: number): string {
-		const safeH = Number.isFinite(h) ? Math.round(h) : 220;
-		return `radial-gradient(circle at 28% 22%, hsl(${safeH} 58% 54% / 0.8), transparent 62%), linear-gradient(155deg, hsl(${safeH} 48% 36%), hsl(${(safeH + 42) % 360} 42% 24%))`;
 	}
 </script>
 
 <div
 	use:edgeBackSwipe={{ onBack: goBack }}
-	class="mob-page-in relative min-h-full w-full bg-[var(--mob-bg-canvas)] pb-8 text-[var(--mob-ink-primary)]"
+	class="mob-page-in relative isolate min-h-full w-full overflow-x-hidden bg-[var(--mob-bg-canvas)] pb-8 text-[var(--mob-ink-primary)]"
 	data-mobile-immersive={kind}
 >
-	<!-- Full-Bleed Edge-to-Edge Top Hero Artwork (0..410px) + Dynamic Scrim melting into --mob-bg-canvas -->
+	<!-- Layer 1: Full-Page Living Ambient Cover Wallpaper dissolving seamlessly behind metadata & tracklist -->
 	<div
-		class="pointer-events-none absolute inset-x-0 top-0 h-[410px] overflow-hidden"
-		style:background={imm.fallbackArtBg}
+		aria-hidden="true"
+		data-mobile-living-wallpaper
+		class="mob-wallpaper-mask pointer-events-none absolute inset-x-0 top-0 -z-10 h-[min(100%,960px)] overflow-hidden"
 	>
 		{#if heroUrl && !heroFailed}
 			<img
 				src={heroUrl}
 				alt=""
 				draggable="false"
+				class="mob-ambient-drift size-full scale-[1.32] object-cover blur-[64px] saturate-[1.55] opacity-48 dark:opacity-78"
+			/>
+		{:else}
+			<div class="mob-ambient-drift size-full opacity-55 dark:opacity-80" style:background={imm.fallbackArtBg}></div>
+		{/if}
+		<div
+			class="absolute inset-0"
+			style:background={mobileDark.dark
+				? `linear-gradient(180deg, hsl(${hue} 28% 8% / 0.12) 0%, hsl(${hue} 26% 8% / 0.48) 54%, var(--mob-bg-canvas) 100%)`
+				: `linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(248,248,250,0.58) 56%, var(--mob-bg-canvas) 100%)`}
+		></div>
+	</div>
+
+	<!-- Floating Translucent Overlay Topbar (< and [↓✓] [•••]) right over top edge of uncropped cover -->
+	<header class="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))]">
+		<div class="flex h-[44px] items-center justify-between">
+			<button
+				type="button"
+				onclick={goBack}
+				aria-label={t('nav.back')}
+				class="mob-glass-pill pointer-events-auto grid size-11 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
+			>
+				<PhosphorIcon name="caret-left-bold" size={20} />
+			</button>
+
+			<div class="pointer-events-auto flex items-center gap-2">
+				{#if inTauri && (sourceTracks.length > 0 || dlProgress.registered)}
+					<button
+						type="button"
+						disabled={dlBusy}
+						onclick={() => void toggleDownload()}
+						aria-label={isCollectionDownloaded ? t('offline.remove') : t('mobile.collection.downloadAll')}
+						aria-pressed={dlProgress.registered || isCollectionDownloaded}
+						data-collection-download-btn
+						data-downloaded={isCollectionDownloaded ? 'true' : 'false'}
+						class={[
+							'mob-glass-pill grid size-11 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]',
+							isCollectionDownloaded ? 'text-[var(--mob-accent-success)]' : 'text-[var(--mob-ink-primary)]'
+						]}
+					>
+						{#if isCollectionDownloaded}
+							<MobileStatusIcon kind="download-done" size={20} />
+						{:else if isDownloading || dlBusy}
+							<ProgressRing
+								size={20}
+								percent={dlProgress.percent}
+								indeterminate={dlBusy || dlProgress.syncing || dlProgress.transferTotalCount <= 0}
+								class="text-[var(--mob-accent-success)]"
+							/>
+						{:else}
+							<MobileStatusIcon kind="download-idle" size={20} />
+						{/if}
+					</button>
+				{/if}
+
+				<button
+					type="button"
+					onclick={openCollectionMenu}
+					aria-label={t('common.moreOptions')}
+					aria-haspopup="menu"
+					data-mobile-collection-more
+					class="mob-glass-pill grid size-11 place-items-center rounded-full text-[var(--mob-ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
+				>
+					<PhosphorIcon name="dots-three-bold" size={20} />
+				</button>
+			</div>
+		</div>
+	</header>
+
+	<!-- Layer 2: Zero-Cropping HD Hero Stage (1:1 edge-to-edge square or natural wide aspect) with 22% bottom dissolve -->
+	<div
+		data-mobile-uncropped-stage={heroShape}
+		class={[
+			'mob-hero-bottom-melt relative z-10 w-full overflow-hidden',
+			heroShape === 'wide'
+				? 'min-h-[212px] max-h-[60dvh]'
+				: 'aspect-square max-h-[62dvh]'
+		]}
+		style:aspect-ratio={heroShape === 'wide' ? `${Math.min(2.3, Math.max(1.24, heroRatio))}` : undefined}
+	>
+		{#if heroUrl && !heroFailed}
+			<img
+				src={heroUrl}
+				alt=""
+				draggable="false"
+				use:observeHeroImg
+				onload={(e) => syncHeroAspect(e.currentTarget as HTMLImageElement)}
 				onerror={() => (heroFailed = true)}
-				class="size-full object-cover object-center"
+				class={[
+					'size-full',
+					heroShape === 'wide'
+						? 'object-contain object-[center_25%]'
+						: heroShape === 'portrait'
+							? 'object-contain object-center'
+							: 'object-cover object-center [@media(max-height:500px)]:object-contain'
+				]}
 			/>
 		{:else if mosaic && mosaic.length > 0}
 			{@const hues =
@@ -427,72 +459,20 @@
 					<div class="size-full" style:background={mosaicField(h)}></div>
 				{/each}
 			</div>
+		{:else}
+			<div class="size-full" style:background={imm.fallbackArtBg}></div>
 		{/if}
-		<div class="absolute inset-0" style:background={imm.collectionScrim}></div>
+		<div
+			aria-hidden="true"
+			class="pointer-events-none absolute inset-x-0 top-0 h-20"
+			style:background={mobileDark.dark
+				? 'linear-gradient(180deg, rgba(8,8,12,0.38) 0%, transparent 100%)'
+				: 'linear-gradient(180deg, rgba(255,255,255,0.36) 0%, transparent 100%)'}
+		></div>
 	</div>
 
-	<!-- Foreground Content -->
-	<div class="relative z-10">
-		<!-- Transparent Overlay Topbar -->
-		<header class="px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))]">
-			<div class="flex h-[44px] items-center justify-between">
-				<button
-					type="button"
-					onclick={goBack}
-					aria-label={t('nav.back')}
-					class="mob-glass-pill grid size-11 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
-				>
-					<PhosphorIcon name="caret-left-bold" size={20} />
-				</button>
-
-				<div class="flex items-center gap-2">
-					{#if inTauri && (sourceTracks.length > 0 || dlProgress.registered)}
-						<button
-							type="button"
-							disabled={dlBusy}
-							onclick={() => void toggleDownload()}
-							aria-label={isCollectionDownloaded ? t('offline.remove') : t('mobile.collection.downloadAll')}
-							aria-pressed={dlProgress.registered || isCollectionDownloaded}
-							data-collection-download-btn
-							data-downloaded={isCollectionDownloaded ? 'true' : 'false'}
-							class={[
-								'mob-glass-pill grid size-11 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]',
-								isCollectionDownloaded ? 'text-[var(--mob-accent-success)]' : 'text-[var(--mob-ink-primary)]'
-							]}
-						>
-							{#if isCollectionDownloaded}
-								<MobileStatusIcon kind="download-done" size={20} />
-							{:else if isDownloading || dlBusy}
-								<ProgressRing
-									size={20}
-									percent={dlProgress.percent}
-									indeterminate={dlBusy || dlProgress.syncing || dlProgress.transferTotalCount <= 0}
-									class="text-[var(--mob-accent-success)]"
-								/>
-							{:else}
-								<MobileStatusIcon kind="download-idle" size={20} />
-							{/if}
-						</button>
-					{/if}
-
-					<button
-						type="button"
-						onclick={openCollectionMenu}
-						aria-label={t('common.moreOptions')}
-						aria-haspopup="menu"
-						data-mobile-collection-more
-						class="mob-glass-pill grid size-11 place-items-center rounded-full text-[var(--mob-ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
-					>
-						<PhosphorIcon name="dots-three-bold" size={20} />
-					</button>
-				</div>
-			</div>
-		</header>
-
-		<!-- Artwork Reveal Spacer -->
-		<div class="h-[136px]" aria-hidden="true"></div>
-
-		<!-- Centered Title & Byline -->
+	<!-- Foreground Metadata, Triptych & Tracklist floating seamlessly over the dissolved cover aura -->
+	<div class="relative z-20 -mt-3">
 		<div class="px-5 text-center">
 			<h1 class="text-[30px] font-bold leading-[1.12] tracking-[-0.025em] text-[var(--mob-ink-primary)] break-words">
 				{title}
@@ -517,7 +497,7 @@
 			{/if}
 		</div>
 
-		<!-- Centered Action Cluster: [Shuffle 46px] [Lire 148x48] [+ 46px] -->
+		<!-- Centered Optical Action Triptych: [Shuffle 46px] [Écouter 148x48] [+ 46px] -->
 		<div class="mt-5 flex items-center justify-center gap-3.5 px-5">
 			<button
 				type="button"
@@ -563,7 +543,6 @@
 			</button>
 		</div>
 
-		<!-- Optional Editorial Blurb -->
 		{#if effectiveDescription}
 			<button
 				type="button"
@@ -598,9 +577,7 @@
 			{:else if !hasMore}
 				<div class="flex flex-col items-center gap-2 px-6 py-12 text-center">
 					{#if needle}
-						<p class="text-[15px] font-semibold text-[var(--mob-ink-primary)]">
-							{t('page.noMatch', { q: needle })}
-						</p>
+						<p class="text-[15px] font-semibold text-[var(--mob-ink-primary)]">{t('page.noMatch', { q: needle })}</p>
 					{:else if kind === 'playlist' && playlistKey(id) === 'LM'}
 						<PhosphorIcon name="heart-fill" size={30} class="text-[var(--mob-ink-muted)]" />
 						<p class="text-[16px] font-bold text-[var(--mob-ink-primary)]">{t('empty.likedTitle')}</p>
@@ -621,32 +598,18 @@
 				</div>
 			{/if}
 
-			<!-- Related Shelves -->
 			{#each shelves as shelf, sIdx (shelf.title + ':' + sIdx)}
 				{#if shelf.tiles.length > 0}
 					<section class="space-y-3">
-						<h2 class="px-4 text-[19px] font-bold tracking-[-0.02em] text-[var(--mob-ink-primary)]">
-							{shelf.title}
-						</h2>
+						<h2 class="px-4 text-[19px] font-bold tracking-[-0.02em] text-[var(--mob-ink-primary)]">{shelf.title}</h2>
 						<div class="flex gap-3 overflow-x-auto px-4 no-scrollbar">
 							{#each shelf.tiles as tile, tIdx (tile.kind + ':' + tile.id + ':' + tIdx)}
 								{@const href = tileHref(tile)}
 								{@const round = tile.kind === 'artist'}
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
-								<div
-									data-mob-card
-									oncontextmenu={(e) => openTileSheet(tile, e)}
-									class="relative flex w-[122px] shrink-0 flex-col gap-2"
-								>
+								<div data-mob-card oncontextmenu={(e) => openTileSheet(tile, e)} class="relative flex w-[122px] shrink-0 flex-col gap-2">
 									{#if round}
-										<Cover
-											hue={tile.hue}
-											mosaic={tile.mosaic}
-											src={tile.cover}
-											px={260}
-											round
-											class="size-[122px] rounded-full"
-										/>
+										<Cover hue={tile.hue} mosaic={tile.mosaic} src={tile.cover} px={260} round class="size-[122px] rounded-full" />
 									{:else}
 										<MobileQuickPlayCover
 											hue={tile.hue}
@@ -685,3 +648,31 @@
 		</div>
 	</div>
 </div>
+
+<style>
+	.mob-hero-bottom-melt {
+		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 78%, rgba(0, 0, 0, 0.5) 90%, transparent 100%);
+		mask-image: linear-gradient(180deg, #000 0%, #000 78%, rgba(0, 0, 0, 0.5) 90%, transparent 100%);
+	}
+	.mob-wallpaper-mask {
+		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
+		mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
+	}
+	@keyframes mobAmbientDrift {
+		0% {
+			transform: translate3d(-2%, -1.5%, 0) scale(1.32);
+		}
+		100% {
+			transform: translate3d(2.5%, 2%, 0) scale(1.4);
+		}
+	}
+	.mob-ambient-drift {
+		animation: mobAmbientDrift 22s ease-in-out infinite alternate;
+		will-change: transform;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.mob-ambient-drift {
+			animation: none;
+		}
+	}
+</style>

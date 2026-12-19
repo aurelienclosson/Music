@@ -11,6 +11,7 @@ pub mod account_service;
 pub mod mini;
 pub mod presence;
 pub mod preview;
+pub mod shadow;
 pub mod startup;
 pub mod tray;
 pub mod update;

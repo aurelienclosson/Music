@@ -1,4 +1,10 @@
 <script lang="ts">
+	/**
+	 * Desktop Settings dialog (`SettingsDialog.svelte`).
+	 * Split macOS-inspired settings view with Google Account `Prénom Nom` card,
+	 * Nocturne/Daylight appearance, 10-band audio/crossfade, Discord & Last.fm (zero API key fields),
+	 * encrypted `.seao` offline management, and PC-only `À propos` update check & System Logs.
+	 */
 	import { untrack, type Snippet } from 'svelte';
 	import {
 		ArrowDown,
@@ -28,7 +34,7 @@
 	import { lastfm } from '#lib/shared/lastfm.svelte.ts';
 	import { offline } from '#lib/shared/offline.svelte.ts';
 	import { openExternal } from '#lib/shared/open.ts';
-	import { inTauri } from '#lib/shared/settings.ts';
+	import { isAndroid } from '#lib/shared/settings.ts';
 	import { theme, type Mode } from '#lib/shared/theme.svelte.ts';
 	import { toast } from '#lib/shared/toast.svelte.ts';
 	import { ui } from '#lib/shared/ui.svelte.ts';
@@ -66,8 +72,10 @@
 	let confirmOfflineClear = $state(false);
 	let clearingOffline = $state(false);
 
-	const displayName = $derived(ui.displayName.trim() || auth.name || 'Seaow');
-	const initial = $derived(displayName[0]?.toUpperCase() || 'S');
+	const accountName = $derived(
+		auth.name.trim() || ui.displayName.trim() || (auth.signedIn ? t('account.label') : t('account.guest'))
+	);
+	const initial = $derived(accountName[0]?.toUpperCase() || '•');
 
 	$effect(() => {
 		const u = lastfm.username;
@@ -165,7 +173,7 @@
 					</span>
 				{/if}
 				<div class="min-w-0 flex-1">
-					<p class="truncate text-[13px] font-bold text-on-surface">{displayName}</p>
+					<p class="truncate text-[13px] font-bold text-on-surface">{accountName}</p>
 					<p class="truncate text-[11px] text-on-surface-variant">{t('mobile.settings.yourAccount')}</p>
 				</div>
 			</div>
@@ -197,7 +205,7 @@
 			</div>
 		</div>
 
-		<!-- Bottom Version Pill -> Opens English Seaow System Logs -->
+		<!-- Bottom Version Pill -> Opens English System Logs (zero brand text outside About tab) -->
 		<button
 			type="button"
 			data-desktop-version-row
@@ -205,8 +213,8 @@
 			class="hidden md:flex w-full items-center justify-between gap-2 rounded-[14px] border border-outline-variant/55 bg-surface-container/75 px-3 py-2.5 text-left transition-colors hover:border-primary/35 hover:bg-surface-container-high cursor-pointer"
 		>
 			<div class="min-w-0">
-				<p class="truncate text-[12px] font-bold text-on-surface">
-					Seaow Music · v{channel.version}
+				<p class="truncate text-[12px] font-bold text-on-surface tabular-nums">
+					{t('settings.version', { v: channel.version })}
 				</p>
 				<p class="truncate text-[11px] text-primary font-medium">{t('desktop.settings.viewLogs')}</p>
 			</div>
@@ -460,34 +468,44 @@
 						</div>
 					</button>
 
-					<!-- Silent Background Updates Status (zero manual Check Now / Copy support info clutter) -->
-					{#if inTauri}
-						<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+					<!-- Desktop-Only Updates Status & Explicit Check Action (never rendered on Mobile) -->
+					{#if !ui.mobile && !isAndroid}
+						<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5" data-desktop-update-check-row>
 							<div class="min-w-0 flex-1">
 								<p class="text-[14px] font-semibold text-on-surface">{t('desktop.settings.bgUpdatesTitle')}</p>
 								<p class="mt-0.5 text-[12.5px] text-on-surface-variant">
-									{#if updater.status === 'available'}
+									{#if updater.status === 'checking'}
+										{t('settings.updateChecking')}
+									{:else if updater.status === 'available'}
 										{t('settings.updateAvailable', { v: updater.newVersion })}
 									{:else if updater.status === 'installing'}
 										{t('settings.updateInstalling')}{#if updater.downloadPercent > 0} ({updater.downloadPercent}%){/if}
+									{:else if updater.status === 'failed'}
+										{t('settings.updateFailed')}
 									{:else}
 										{t('desktop.settings.bgUpdatesHint', { channel: channel.name })}
 									{/if}
 								</p>
 							</div>
-							{#if updater.status === 'available'}
-								<button
-									type="button"
-									onclick={installAvailableUpdate}
-									class="inline-flex h-8 items-center justify-center rounded-full bg-[var(--seaow-play-cta-bg)] px-4 text-[12px] font-bold text-[var(--seaow-play-cta-ink)] shadow-xs cursor-pointer"
+							<div class="flex flex-wrap items-center gap-2">
+								{#if updater.status === 'available'}
+									<button
+										type="button"
+										onclick={installAvailableUpdate}
+										class="inline-flex h-8 items-center justify-center rounded-full bg-[var(--seaow-play-cta-bg)] px-4 text-[12px] font-bold text-[var(--seaow-play-cta-ink)] shadow-xs cursor-pointer"
+									>
+										{t('settings.updateInstall')}
+									</button>
+								{/if}
+								<Button
+									variant="outlined"
+									class="h-8 !px-3.5 !text-[12px]"
+									disabled={updater.status === 'checking' || updater.status === 'installing'}
+									onclick={() => void updater.check(true)}
 								>
-									{t('settings.updateInstall')}
-								</button>
-							{:else}
-								<span class="inline-flex h-7 items-center rounded-full bg-[var(--seaow-color-success-soft)] px-2.5 text-[11.5px] font-semibold text-[var(--seaow-color-success)]">
-									{t('mobile.settings.upToDate')}
-								</span>
-							{/if}
+									{updater.status === 'checking' ? t('settings.updateChecking') : t('settings.checkUpdates')}
+								</Button>
+							</div>
 						</div>
 					{/if}
 

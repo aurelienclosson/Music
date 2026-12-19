@@ -67,6 +67,11 @@ export function sanitizeLabel(value, fallback, maxLen = 64) {
   return trimmed || fallback;
 }
 
+export function sanitizeDeviceName(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim().slice(0, 64).trim();
+}
+
 export function sanitizeCompactTrack(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = typeof raw.id === 'string' ? raw.id.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 64) : '';
@@ -178,6 +183,7 @@ export function createConnectStore(sqlitePath) {
 
     countGroupDevices: db.prepare('SELECT COUNT(*) AS cnt FROM devices WHERE group_id = ?'),
     findDevice: db.prepare('SELECT device_id FROM devices WHERE group_id = ? AND device_id = ?'),
+    getDeviceName: db.prepare('SELECT device_name FROM devices WHERE group_id = ? AND device_id = ?'),
     getDeviceTokenHash: db.prepare('SELECT token_hash FROM devices WHERE group_id = ? AND device_id = ?'),
     getDevicePlayback: db.prepare('SELECT playback_json FROM devices WHERE group_id = ? AND device_id = ?'),
     upsertDevice: db.prepare(`
@@ -191,6 +197,9 @@ export function createConnectStore(sqlitePath) {
     `),
     updateDeviceMeta: db.prepare(
       'UPDATE devices SET device_name = ?, platform = ?, last_seen_at = ? WHERE group_id = ? AND device_id = ?'
+    ),
+    updateDeviceName: db.prepare(
+      'UPDATE devices SET device_name = ? WHERE group_id = ? AND device_id = ?'
     ),
     updateDeviceSeen: db.prepare('UPDATE devices SET last_seen_at = ? WHERE group_id = ? AND device_id = ?'),
     updateDevicePlayback: db.prepare(
@@ -292,6 +301,16 @@ export function createConnectStore(sqlitePath) {
     }
   }
 
+  function updateDeviceName(groupId, deviceId, deviceName) {
+    if (!validId(groupId) || !validId(deviceId)) return false;
+    const clean = sanitizeDeviceName(deviceName);
+    if (!clean) return false;
+    const row = stmts.getDeviceName.get(groupId, deviceId);
+    if (!row || typeof row.device_name !== 'string' || row.device_name === clean) return false;
+    const res = stmts.updateDeviceName.run(clean, groupId, deviceId);
+    return Number(res?.changes ?? 0) > 0;
+  }
+
   return {
     db,
     close: () => db.close(),
@@ -299,6 +318,7 @@ export function createConnectStore(sqlitePath) {
     countGroupDevices: (groupId) => Number(stmts.countGroupDevices.get(groupId)?.cnt ?? 0),
     verifyDeviceToken,
     registerDevice,
+    updateDeviceName,
     updateDeviceMeta: (deviceName, platform, ts, groupId, deviceId) =>
       stmts.updateDeviceMeta.run(deviceName, platform, ts, groupId, deviceId),
     updateDeviceSeen: (ts, groupId, deviceId) => stmts.updateDeviceSeen.run(ts, groupId, deviceId),

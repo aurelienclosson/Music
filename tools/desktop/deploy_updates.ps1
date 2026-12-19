@@ -1,4 +1,4 @@
-﻿# Déploiement automatisé des mises à jour et installeurs Seaow Music (.exe, Linux) vers la VM GCP seaow (/opt/seaow/updates)
+﻿# Automated publisher for signed Seaow Music Desktop updates and installers (.exe, Linux) to the remote update host (/opt/seaow/updates).
 param(
     [ValidateSet('release', 'ptb', 'canary')][string]$Channel = 'ptb',
     [string]$Notes = "Mise $([char]0x00E0) jour de maintenance et am$([char]0x00E9)liorations de performance.",
@@ -20,7 +20,7 @@ if ([string]::IsNullOrWhiteSpace($deployUser) -or [string]::IsNullOrWhiteSpace($
     throw 'SEAOW_DEPLOY_USER et SEAOW_DEPLOY_HOST doivent être définis avant publication.'
 }
 $deployDir = if ($env:SEAOW_DEPLOY_DIR) { $env:SEAOW_DEPLOY_DIR.TrimEnd('/') } else { '/opt/seaow/updates' }
-$publicOrigin = if ($env:SEAOW_PUBLIC_ORIGIN) { $env:SEAOW_PUBLIC_ORIGIN.TrimEnd('/') } else { 'https://cdn.seaow.com' }
+$publicOrigin = if ($env:SEAOW_PUBLIC_ORIGIN) { $env:SEAOW_PUBLIC_ORIGIN.TrimEnd('/') } else { 'https://music.seaow.com' }
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "  Déploiement des Mises à Jour Seaow Music ($Channel) v$version (GCP seaow)" -ForegroundColor Cyan

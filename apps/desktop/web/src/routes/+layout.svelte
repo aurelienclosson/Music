@@ -20,7 +20,6 @@
 	import CssDialog from '#lib/components/desktop/dialogs/CssDialog.svelte';
 	import DesktopDevicesPopover from '#lib/components/desktop/dialogs/DesktopDevicesPopover.svelte';
 	import DesktopLogsDialog from '#lib/components/desktop/dialogs/DesktopLogsDialog.svelte';
-	import DesktopSleepTimerPopover from '#lib/components/desktop/dialogs/DesktopSleepTimerPopover.svelte';
 	import SoundDialog from '#lib/components/shared/dialogs/SoundDialog.svelte';
 	import NewPlaylistDialog from '#lib/components/shared/dialogs/NewPlaylistDialog.svelte';
 	import PlaylistCoverDialog from '#lib/components/shared/dialogs/PlaylistCoverDialog.svelte';
@@ -359,7 +358,7 @@
 		if (ui.carMode && !player.current) {
 			ui.setCarMode(false);
 		}
-		if (ui.focusMode && (!ui.expanded || !player.current)) {
+		if (ui.focusMode && (!ui.mobile || !ui.expanded || !player.current)) {
 			ui.setFocusMode(false);
 		}
 	});
@@ -615,7 +614,6 @@
 		<CssDialog />
 		<DiscordDialog />
 		<DesktopDevicesPopover />
-		<DesktopSleepTimerPopover />
 		<DesktopLogsDialog />
 	{/if}
 	<UpdateDialog />
