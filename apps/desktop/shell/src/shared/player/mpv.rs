@@ -200,6 +200,8 @@ pub(crate) fn scrub(text: &str) -> String {
 
 pub(super) fn mpv_base_options() -> Vec<(&'static str, String)> {
     vec![
+        ("config", "no".into()),
+        ("load-scripts", "no".into()),
         ("audio-display", "no".into()),
         ("force-window", "no".into()),
         ("idle", "yes".into()),
@@ -207,8 +209,7 @@ pub(super) fn mpv_base_options() -> Vec<(&'static str, String)> {
         ("input-default-bindings", "no".into()),
         ("input-vo-keyboard", "no".into()),
         ("osc", "no".into()),
-        ("ytdl", "yes".into()),
-        ("ytdl-format", "bestaudio/best".into()),
+        ("ytdl", "no".into()),
         ("audio-client-name", "Seaow Music".into()),
         // The Windows volume mixer lists the audio session under this title.
         ("title", "Seaow Music${?media-title: - ${media-title}}".into()),
@@ -308,17 +309,8 @@ impl Engine {
         }
         let engine = Engine { api, handle };
 
-        // Audio only, no window, no config files, no on-screen controls: Seaow Music is the interface.
+        // Audio only, no window, no config files, no external ytdl hook, no on-screen controls: Seaow Music is the interface.
         let mut options = mpv_base_options();
-        if let Some(path) = candidates(YTDLP, "SEAOW_YTDLP")
-            .into_iter()
-            .find(|p| p.is_file() && std::fs::File::open(p).is_ok())
-        {
-            options.push((
-                "script-opts",
-                format!("ytdl_hook-ytdl_path={}", path.display()),
-            ));
-        }
         // Testing hook: SEAOW_MPV_AO=null plays into the void, so tests make no sound.
         if cfg!(any(debug_assertions, test)) {
             if let Some(ao) = ao_override {
@@ -484,4 +476,20 @@ pub(super) fn video_options(
         options.push_str(&format!(",audio-file=%{}%{}", url.len(), url));
     }
     with_start(options, start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mpv_base_options;
+
+    #[test]
+    fn mpv_base_options_disable_user_config_scripts_and_external_ytdl_hook() {
+        let base = mpv_base_options();
+        let find_opt = |key: &str| base.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(find_opt("config"), Some("no"));
+        assert_eq!(find_opt("load-scripts"), Some("no"));
+        assert_eq!(find_opt("ytdl"), Some("no"));
+        assert_eq!(find_opt("ytdl-format"), None);
+        assert_eq!(find_opt("script-opts"), None);
+    }
 }

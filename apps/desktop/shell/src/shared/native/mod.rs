@@ -2,7 +2,9 @@
 //!
 //! Resolves audio and video streams directly against InnerTube (`WEB_REMIX` and `ANDROID_VR`)
 //! in a fraction of a second while keeping `resolve.rs` able to fall back to `yt-dlp`:
-//! - [`solver`]: Zero-permission Deno worker process and sandboxed WebView solver bundle.
+//! - [`solver`]: Primary pure-Rust in-process `seaowcore::resolver::JsChallengeSolver` (`boa_engine`,
+//!   zero child processes, zero disk cache), sandboxed WebView WebWorker fallback bundle, and
+//!   confined last-resort Deno worker.
 //! - [`formats`]: Client selection policy, playability error sanitization, HTML/iframe config
 //!   extraction, URL helpers, and audio/video format selection.
 //! - [`innertube`]: `Native` session lifecycle, InnerTube HTTP calls, challenge solving, stream
@@ -27,6 +29,7 @@ use std::{
 };
 
 use reqwest::Client;
+use seaowcore::resolver::JsChallengeSolver;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 use tokio::sync::Mutex as AsyncMutex;
@@ -58,7 +61,7 @@ struct Session {
     visitor_data: String,
     player_id: String,
     sts: u64,
-    /// Player script retained to re-load if the Deno process or WebWorker restarts.
+    /// Player script retained to re-load if the solver cache evicts or resets.
     code: Arc<String>,
     at: Instant,
     epoch: u64,
@@ -68,6 +71,7 @@ pub struct Native {
     http: Client,
     tracking_http: Option<Client>,
     auth: Arc<Auth>,
+    inprocess_solver: Arc<JsChallengeSolver>,
     solver: Arc<Solver>,
     session: AsyncMutex<Option<Session>>,
     epoch: AtomicU64,
@@ -117,6 +121,7 @@ impl Native {
             http,
             tracking_http,
             auth,
+            inprocess_solver: Arc::new(JsChallengeSolver::new()),
             solver: Arc::new(Solver::new(dir.join("solver.js"))),
             session: AsyncMutex::new(None),
             epoch: AtomicU64::new(0),
@@ -180,6 +185,7 @@ impl Native {
     /// built, bumping `epoch` ensures the stale session is never reused.
     pub fn reset(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.inprocess_solver.clear();
         if let Ok(mut slot) = self.session.try_lock() {
             *slot = None;
         }

@@ -22,30 +22,16 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 
+#[path = "desktop/webview_config.rs"]
+mod webview_config;
+
+#[cfg(not(target_os = "android"))]
+pub(crate) use webview_config::configure_secondary_webview;
+#[cfg(target_os = "windows")]
+pub(crate) use webview_config::WINDOWS_WEBVIEW_ARGS;
+
 const MAX_DEVICE_HOSTNAME_CHARS: usize = 64;
 const FALLBACK_DEVICE_HOSTNAME: &str = "Desktop";
-
-/// Canonical WebView2 browser arguments shared identically by `main` (in `tauri.conf.json`)
-/// and every secondary WebView2 window on Windows so `CreateCoreWebView2EnvironmentWithOptions`
-/// never fails with `ERROR_INVALID_STATE` (`0x8007139F`).
-#[cfg(target_os = "windows")]
-pub(crate) const WINDOWS_WEBVIEW_ARGS: &str =
-    "--enable-gpu-rasterization --enable-zero-copy --disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
-
-/// Applies platform-consistent WebView environment options to secondary windows.
-#[cfg(not(target_os = "android"))]
-pub(crate) fn configure_secondary_webview<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
-    builder: tauri::WebviewWindowBuilder<'a, R, M>,
-) -> tauri::WebviewWindowBuilder<'a, R, M> {
-    #[cfg(target_os = "windows")]
-    {
-        builder.additional_browser_args(WINDOWS_WEBVIEW_ARGS)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        builder
-    }
-}
 
 /// Verifies that a privileged Tauri command was invoked by the primary `main` window.
 pub(crate) fn require_main_window(caller: &WebviewWindow) -> Result<(), String> {
@@ -345,8 +331,7 @@ pub fn run() {
         shadow::maybe_delegate_to_shadow_bin();
 
         if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
-            if let Some(local_dir) = local_app_dir() {
-                let wv_dir = local_dir.join("EBWebView");
+            if let Some(wv_dir) = webview_config::secondary_webview_data_dir() {
                 let _ = fs_secure::ensure_private_dir(&wv_dir);
                 std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", wv_dir);
             }
@@ -377,10 +362,9 @@ pub fn run() {
         video::sys::init_threads();
     }
 
-    #[cfg(target_os = "android")]
     let mut context = tauri::generate_context!();
     #[cfg(not(target_os = "android"))]
-    let context = tauri::generate_context!();
+    let desktop_windows = webview_config::take_startup_windows(&mut context);
     #[cfg(target_os = "android")]
     let prepared_ui = mobile::ui_update::prepare_context(&mut context);
 
@@ -397,6 +381,14 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            #[cfg(not(target_os = "android"))]
+            for window_config in &desktop_windows {
+                configure_secondary_webview(tauri::WebviewWindowBuilder::from_config(
+                    app.handle(),
+                    window_config,
+                )?)
+                .build()?;
+            }
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.set_background_color(Some(tauri::window::Color(12, 13, 18, 255)));
                 #[cfg(not(target_os = "android"))]

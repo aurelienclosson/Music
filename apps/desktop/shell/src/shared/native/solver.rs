@@ -1,9 +1,12 @@
 //! Sandboxed JavaScript challenge solver for YouTube player scripts (`sig` and `n` parameters).
 //!
-//! Supports two isolated execution modes:
-//! - Desktop persistent zero-permission Deno worker (`vendor/solver_worker.js` + `vendor/ytdlpejs`).
-//! - Mobile / no-Deno WebWorker bundle (`web_solver_bundle`) with a shadowed `location` sandbox
+//! Orchestrates three isolated execution tiers (zero external child processes in normal runtime):
+//! - Primary pure-Rust in-process `seaowcore::resolver::JsChallengeSolver` (`boa_engine`) executing
+//!   strictly in RAM with zero OS/FS/network capabilities — works headless and before WebView boot.
+//! - Secondary in-app WebWorker bundle (`web_solver_bundle`) with a shadowed `location` sandbox
 //!   preventing mutation of the WebView's real `globalThis.location`.
+//! - Last-resort zero-permission Deno worker (`vendor/solver_worker.js` + `vendor/ytdlpejs`) with
+//!   `DENO_DIR` strictly confined inside `Seaow/<channel>/native/deno_cache`.
 
 use std::{
     io::{BufRead, BufReader, Write},
@@ -13,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use seaowcore::resolver::{JsChallengeSolver, SolverError};
 use serde_json::{json, Value};
 
 use crate::fs_secure;
@@ -85,15 +89,32 @@ impl Drop for Worker {
     }
 }
 
-fn spawn_worker(deno: &Path, script: &Path) -> Result<Worker, String> {
-    let text = solver_script();
-    if std::fs::read_to_string(script).map_or(true, |old| old != text) {
-        fs_secure::write_private_atomic(script, text.as_bytes()).map_err(|e| format!("solver script: {e}"))?;
-    }
+pub(super) fn deno_cache_dir_for_script(script: &Path) -> PathBuf {
+    let script_parent = script
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    script_parent.join("deno_cache")
+}
+
+pub(super) fn build_deno_command(deno: &Path, script: &Path) -> Command {
+    let deno_dir = deno_cache_dir_for_script(script);
     let mut command = Command::new(deno);
-    // No permission is granted: the script can only talk through its standard streams.
+    // No permission is granted: the script can only talk through its standard streams,
+    // while DENO_DIR is strictly confined inside Seaow/<channel>/native/deno_cache.
     command
-        .args(["run", "--quiet", "--no-prompt", "--no-lock", "--no-config", "--no-remote", "--no-npm"])
+        .env("DENO_DIR", deno_dir)
+        .env("NO_UPDATE_CHECK", "1")
+        .env("DENO_NO_UPDATE_CHECK", "1")
+        .args([
+            "run",
+            "--quiet",
+            "--no-prompt",
+            "--no-lock",
+            "--no-config",
+            "--no-remote",
+            "--no-npm",
+        ])
         .arg(script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -103,6 +124,16 @@ fn spawn_worker(deno: &Path, script: &Path) -> Result<Worker, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
+    command
+}
+
+fn spawn_worker(deno: &Path, script: &Path) -> Result<Worker, String> {
+    let text = solver_script();
+    if std::fs::read_to_string(script).map_or(true, |old| old != text) {
+        fs_secure::write_private_atomic(script, text.as_bytes()).map_err(|e| format!("solver script: {e}"))?;
+    }
+    let _ = fs_secure::ensure_private_dir(&deno_cache_dir_for_script(script));
+    let mut command = build_deno_command(deno, script);
     let mut child = command.spawn().map_err(|e| format!("deno could not start: {e}"))?;
     let stdin = child.stdin.take().ok_or("deno has no input")?;
     let stdout = child.stdout.take().ok_or("deno has no output")?;
@@ -169,4 +200,156 @@ impl Solver {
             Err(answer["error"].as_str().unwrap_or("solver failed").to_owned())
         }
     }
+}
+
+/// Preprocesses and caches `code` inside the pure-Rust in-process `boa_engine` solver.
+pub(super) fn inprocess_load(
+    inprocess: &JsChallengeSolver,
+    player: &str,
+    code: &str,
+) -> Result<(), String> {
+    inprocess.load_player(player, code).map_err(|e| e.to_string())
+}
+
+/// Solves `(signature, n)` in-process via `boa_engine`, transparently reloading `code` if the
+/// player cache was cleared or evicted.
+pub(super) fn inprocess_solve_pair(
+    inprocess: &JsChallengeSolver,
+    player: &str,
+    code: &str,
+    signature: Option<&str>,
+    n: Option<&str>,
+) -> Result<(Option<String>, Option<String>), String> {
+    match inprocess.solve_pair(player, signature, n) {
+        Ok(pair) => Ok(pair),
+        Err(SolverError::UnknownPlayer(_)) => {
+            inprocess.load_player(player, code).map_err(|e| e.to_string())?;
+            inprocess
+                .solve_pair(player, signature, n)
+                .map_err(|e| e.to_string())
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn extract_solved_pair(
+    answer: &Value,
+    signature: &Option<String>,
+    n: &Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let pick = |kind: &str, input: &Option<String>| {
+        input
+            .as_ref()
+            .and_then(|i| answer.get(kind)?.get(i.as_str())?.as_str().map(str::to_owned))
+    };
+    let (sig, n_out) = (pick("sig", signature), pick("n", n));
+    if signature.is_some() && sig.is_none() || n.is_some() && n_out.is_none() {
+        return Err("challenge not solved".into());
+    }
+    Ok((sig, n_out))
+}
+
+/// Loads a player script preferring the in-app WebWorker solver when `has_app` is true
+/// (spawning zero external `deno.exe` processes), falling back to confined `deno_load` only in
+/// headless contexts or if the in-app WebWorker fails.
+pub(super) async fn load_with_priority<WL, WF, DL, DF>(
+    has_app: bool,
+    has_deno: bool,
+    web_load: WL,
+    deno_load: DL,
+) -> Result<(), String>
+where
+    WL: FnOnce() -> WF,
+    WF: std::future::Future<Output = Result<(), String>>,
+    DL: FnOnce() -> DF,
+    DF: std::future::Future<Output = Result<(), String>>,
+{
+    if has_app {
+        match web_load().await {
+            Ok(()) => return Ok(()),
+            Err(web_err) if !has_deno => return Err(web_err),
+            Err(web_err) => {
+                log::warn!("in-app web solver load failed ({web_err}); falling back to confined deno");
+            }
+        }
+    }
+    if has_deno {
+        deno_load().await
+    } else {
+        Err("no JavaScript runtime".to_owned())
+    }
+}
+
+/// Solves `sig` and `n` challenges preferring the in-app WebWorker solver when `has_app` is true
+/// (including one automatic player reload on `"unknown player"`), falling back to confined `deno`
+/// only in headless contexts or if the in-app WebWorker fails.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn solve_with_priority<WS, WSF, WL, WLF, DS, DSF, DL, DLF>(
+    has_app: bool,
+    has_deno: bool,
+    signature: &Option<String>,
+    n: &Option<String>,
+    mut web_solve: WS,
+    web_load: WL,
+    mut deno_solve: DS,
+    deno_load: DL,
+) -> Result<(Option<String>, Option<String>), String>
+where
+    WS: FnMut() -> WSF,
+    WSF: std::future::Future<Output = Result<Value, String>>,
+    WL: FnOnce() -> WLF,
+    WLF: std::future::Future<Output = Result<(), String>>,
+    DS: FnMut() -> DSF,
+    DSF: std::future::Future<Output = Result<Value, String>>,
+    DL: FnOnce() -> DLF,
+    DLF: std::future::Future<Output = Result<(), String>>,
+{
+    if has_app {
+        let mut web_load = Some(web_load);
+        let mut last_web_err = None;
+        for attempt in 0..2 {
+            match web_solve().await {
+                Ok(answer) => match extract_solved_pair(&answer, signature, n) {
+                    Ok(solved) => return Ok(solved),
+                    Err(err) => {
+                        last_web_err = Some(err);
+                        break;
+                    }
+                },
+                Err(err) if attempt == 0 && err == "unknown player" => {
+                    if let Some(loader) = web_load.take() {
+                        if let Err(load_err) = loader().await {
+                            last_web_err = Some(load_err);
+                            break;
+                        }
+                    }
+                }
+                Err(err) => {
+                    last_web_err = Some(err);
+                    break;
+                }
+            }
+        }
+        let err = last_web_err.unwrap_or_else(|| "challenge not solved".into());
+        if !has_deno {
+            return Err(err);
+        }
+        log::warn!("in-app web solver failed ({err}); falling back to confined deno");
+    }
+    if !has_deno {
+        return Err("no JavaScript runtime".to_owned());
+    }
+    let mut deno_load = Some(deno_load);
+    for attempt in 0..2 {
+        match deno_solve().await {
+            Ok(answer) => return extract_solved_pair(&answer, signature, n),
+            Err(err) if attempt == 0 && err == "unknown player" => {
+                if let Some(loader) = deno_load.take() {
+                    loader().await?;
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err("challenge not solved".into())
 }

@@ -16,7 +16,10 @@ use super::formats::{
     playback_ping_url, player_id, query_value, random_cpn, read_format, with_params, StreamClient,
     MOBILE_CLIENT_VERSION, MOBILE_PLAYER_API, MOBILE_USER_AGENT,
 };
-use super::solver::{solver_script, web_solver_bundle};
+use super::solver::{
+    build_deno_command, deno_cache_dir_for_script, load_with_priority, solve_with_priority,
+    solver_script, web_solver_bundle,
+};
 use super::Native;
 
 #[test]
@@ -248,9 +251,13 @@ fn web_solver_bundle_sandboxes_global_location_for_webview() {
             "#
         );
         let tmp = std::env::temp_dir().join("seaow-web-solver-test.js");
+        let tmp_deno_dir = std::env::temp_dir().join("seaow-web-solver-deno-cache");
         std::fs::write(&tmp, test_js).expect("write test js");
         let status = if has_real_deno {
             Command::new(&deno_path)
+                .env("DENO_DIR", &tmp_deno_dir)
+                .env("NO_UPDATE_CHECK", "1")
+                .env("DENO_NO_UPDATE_CHECK", "1")
                 .args(["run", "--quiet", "--no-prompt", "--no-lock", "--no-config", "--no-remote", "--no-npm"])
                 .arg(&tmp)
                 .status()
@@ -262,6 +269,7 @@ fn web_solver_bundle_sandboxes_global_location_for_webview() {
                 .expect("run node")
         };
         let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp_deno_dir);
         assert!(status.success(), "web_solver_bundle execution in JS runtime failed");
     }
 }
@@ -344,4 +352,217 @@ fn playability_issue_extracts_status_sanitized_reason_and_reload_signal() {
     assert_eq!(status, "UNPLAYABLE");
     assert_eq!(reason.as_deref(), Some("Video unavailable"));
     assert!(!needs_session_reload(status, reason.as_deref()));
+}
+
+#[test]
+fn deno_worker_confines_deno_dir_inside_seaow_native_and_disables_update_checks() {
+    use std::ffi::{OsStr, OsString};
+    use crate::paths::{
+        resolve_linux_data_dir, resolve_windows_local_dir, APP_DIR_CANARY, APP_DIR_PTB,
+        APP_DIR_RELEASE,
+    };
+
+    let win_base = OsString::from(r"C:\Users\Alex\AppData\Local");
+    let linux_home = OsString::from("/home/alex");
+
+    for channel in [APP_DIR_RELEASE, APP_DIR_PTB, APP_DIR_CANARY] {
+        let win_native = resolve_windows_local_dir(Some(&win_base), channel)
+            .unwrap()
+            .join("native");
+        let win_script = win_native.join("solver.js");
+        let win_cache = deno_cache_dir_for_script(&win_script);
+        assert_eq!(win_cache, win_native.join("deno_cache"));
+        assert!(win_cache.starts_with(&win_native));
+
+        let linux_native = resolve_linux_data_dir(None, Some(&linux_home), channel)
+            .unwrap()
+            .join("native");
+        let linux_script = linux_native.join("solver.js");
+        let linux_cache = deno_cache_dir_for_script(&linux_script);
+        assert_eq!(linux_cache, linux_native.join("deno_cache"));
+        assert!(linux_cache.starts_with(&linux_native));
+
+        let cmd = build_deno_command(Path::new("deno"), &linux_script);
+        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(
+            envs.get(OsStr::new("DENO_DIR")).copied().flatten(),
+            Some(linux_cache.as_os_str())
+        );
+        assert_eq!(
+            envs.get(OsStr::new("NO_UPDATE_CHECK")).copied().flatten(),
+            Some(OsStr::new("1"))
+        );
+        assert_eq!(
+            envs.get(OsStr::new("DENO_NO_UPDATE_CHECK")).copied().flatten(),
+            Some(OsStr::new("1"))
+        );
+    }
+}
+
+#[test]
+fn solver_priority_uses_in_app_web_solver_first_without_spawning_deno() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    tauri::async_runtime::block_on(async {
+        let sig = Some("raw_sig".to_owned());
+        let n = Some("raw_n".to_owned());
+
+        // 1. Desktop/Mobile runtime with AppHandle present: WebWorker runs first, Deno count == 0.
+        let (web_loads, deno_loads) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        load_with_priority(
+            true,
+            true,
+            || {
+                web_loads.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+            || {
+                deno_loads.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((web_loads.load(Ordering::SeqCst), deno_loads.load(Ordering::SeqCst)), (1, 0));
+
+        // 2. WebWorker returns "unknown player" once (e.g. worker restart): reloads in WebWorker with 0 Deno calls.
+        let (web_solves, web_reloads, deno_solves) = (
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        );
+        let solved = solve_with_priority(
+            true,
+            true,
+            &sig,
+            &n,
+            || {
+                let attempt = web_solves.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if attempt == 0 {
+                        Err("unknown player".into())
+                    } else {
+                        Ok(json!({"sig": {"raw_sig": "solved_sig"}, "n": {"raw_n": "solved_n"}}))
+                    }
+                }
+            },
+            || {
+                web_reloads.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+            || {
+                deno_solves.fetch_add(1, Ordering::SeqCst);
+                async { Err("deno should not run".into()) }
+            },
+            || async { Err("deno load should not run".into()) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(solved, (Some("solved_sig".into()), Some("solved_n".into())));
+        assert_eq!(web_solves.load(Ordering::SeqCst), 2);
+        assert_eq!(web_reloads.load(Ordering::SeqCst), 1);
+        assert_eq!(deno_solves.load(Ordering::SeqCst), 0);
+
+        // 3. WebWorker fails/times out while Deno exists: falls back to Deno (auto-loading on "unknown player").
+        let (fb_deno_solves, fb_deno_loads) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let fb_solved = solve_with_priority(
+            true,
+            true,
+            &sig,
+            &n,
+            || async { Err("web solver timed out".into()) },
+            || async { Ok(()) },
+            || {
+                let attempt = fb_deno_solves.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if attempt == 0 {
+                        Err("unknown player".into())
+                    } else {
+                        Ok(json!({"sig": {"raw_sig": "deno_sig"}, "n": {"raw_n": "deno_n"}}))
+                    }
+                }
+            },
+            || {
+                fb_deno_loads.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(fb_solved, (Some("deno_sig".into()), Some("deno_n".into())));
+        assert_eq!((fb_deno_loads.load(Ordering::SeqCst), fb_deno_solves.load(Ordering::SeqCst)), (1, 2));
+
+        // 4. Headless mode (no AppHandle): uses Deno directly; without Deno, returns "no JavaScript runtime".
+        let headless = load_with_priority(false, true, || async { Err("unused".into()) }, || async { Ok(()) }).await;
+        assert!(headless.is_ok());
+        let none = load_with_priority(false, false, || async { Ok(()) }, || async { Ok(()) }).await;
+        assert_eq!(none.unwrap_err(), "no JavaScript runtime");
+    });
+}
+
+#[test]
+fn native_solves_player_challenges_in_process_via_boa_without_webview_or_deno() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Instant;
+    use crate::resolve::Tools;
+    use super::Session;
+
+    let sample_player = Arc::new(
+        r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){if(window.location.hostname==="www.youtube.com"){this.m.s=this.m.s?this.m.s.split("").reverse().join(""):null;this.m.n=this.m.n?"ok_"+this.m.n:null}};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#
+            .to_owned(),
+    );
+
+    let isolated_dir = std::env::temp_dir().join(format!(
+        "seaow-inprocess-native-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&isolated_dir);
+    let native_dir = isolated_dir.join("native");
+    let native = Native::new(crate::auth::Auth::new(isolated_dir.clone()), native_dir.clone());
+
+    // Point `tools.deno` to a poisoned path and leave `app_handle()` as `None`:
+    // if `deno` were ever spawned, `load_player_script` / `solve` would fail immediately.
+    let tools = Tools {
+        ytdlp: None,
+        deno: Some(PathBuf::from("/nonexistent/deno-must-never-spawn")),
+        cookies: None,
+    };
+    let session = Session {
+        client_version: "1.20261201.01.00".into(),
+        visitor_data: String::new(),
+        player_id: "5203c085".into(),
+        sts: 20732,
+        code: sample_player.clone(),
+        at: Instant::now(),
+        epoch: 0,
+    };
+
+    tauri::async_runtime::block_on(async {
+        native
+            .load_player_script(&tools, "5203c085", &sample_player)
+            .await
+            .expect("in-process boa_engine load must succeed without WebView or Deno");
+        assert_eq!(native.inprocess_solver.cached_player_count(), 1);
+        assert!(!native_dir.join("solver.js").exists(), "Deno worker script must never be written");
+        assert!(!native_dir.join("deno_cache").exists(), "Deno cache dir must never be created");
+
+        let solved = native
+            .solve(&tools, &session, Some("abcd".into()), Some("123".into()))
+            .await
+            .expect("in-process boa_engine solve must succeed");
+        assert_eq!(solved, (Some("dcba".into()), Some("ok_123".into())));
+
+        // Reset clears the in-process player cache; next solve auto-reloads from `session.code` in RAM.
+        native.reset();
+        assert_eq!(native.inprocess_solver.cached_player_count(), 0);
+        let reloaded = native
+            .solve(&tools, &session, Some("rust".into()), Some("777".into()))
+            .await
+            .expect("in-process boa_engine must auto-reload evicted player script");
+        assert_eq!(reloaded, (Some("tsur".into()), Some("ok_777".into())));
+        assert!(!native_dir.join("solver.js").exists());
+    });
+
+    let _ = std::fs::remove_dir_all(&isolated_dir);
 }
