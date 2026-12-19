@@ -243,12 +243,85 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
 
 fn connections_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let local_active = matches!(
+        state.network.active_output(),
+        seaowcore::connect::ActiveOutputTarget::Local
+    );
+
+    let mut device_row = Row::new().spacing(8);
+    device_row = device_row.push(
+        button(
+            text(format!("Local ({})", state.network.local_device_name()))
+                .size(12)
+                .font(if local_active { INTER_BOLD } else { INTER_MEDIUM }),
+        )
+        .on_press(Message::SelectConnectOutput(None))
+        .padding([6, 12])
+        .style(move |_, status| ghost_button_style(tokens, local_active, 12.0, status)),
+    );
+    for peer in state.network.paired_peers() {
+        let pid = peer.device_id.clone();
+        let active = matches!(
+            state.network.active_output(),
+            seaowcore::connect::ActiveOutputTarget::Remote { device_id, .. } if device_id == &pid
+        );
+        device_row = device_row.push(
+            button(
+                text(peer.device_name.clone())
+                    .size(12)
+                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+            )
+            .on_press(Message::SelectConnectOutput(Some(pid)))
+            .padding([6, 12])
+            .style(move |_, status| ghost_button_style(tokens, active, 12.0, status)),
+        );
+    }
+
+    let account_summary = match state.network.active_account() {
+        Some(acct) => format!(
+            "Verified Account: {} (epoch #{})",
+            acct.display_name,
+            state.network.account_session_epoch()
+        ),
+        None => format!(
+            "Account Guard: Guest session (epoch #{})",
+            state.network.account_session_epoch()
+        ),
+    };
+
+    let room_summary = match state.network.active_together_room() {
+        Some(room) => format!(
+            "E2E Room {} active ({})",
+            room.canonical_code, room.relay_server
+        ),
+        None => "Listen Together E2E: Idle".to_owned(),
+    };
+
     column![
         section_heading(
             state,
             "Connections",
-            "Native desktop presence and scrobbling integrations (managed without user API keys)."
+            "Native desktop presence, multi-device output handoff, and scrobbling (zero user API keys)."
         ),
+        text(room_summary)
+            .size(11.5)
+            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        text("Active Playback Output")
+            .size(12.5)
+            .font(INTER_SEMIBOLD)
+            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+        device_row,
+        row![
+            text(account_summary)
+                .size(12)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            horizontal_space(),
+            button(text("Sign Out").size(11.5).font(INTER_SEMIBOLD))
+                .on_press(Message::SignOutAccount)
+                .padding([5, 12])
+                .style(move |_, status| ghost_button_style(tokens, false, 10.0, status)),
+        ]
+        .align_y(Alignment::Center),
         toggler(state.settings.discord_presence)
             .label("Discord Rich Presence (Live track & elapsed time)")
             .on_toggle(Message::ToggleDiscordPresence)
@@ -269,12 +342,14 @@ fn connections_pane<'a>(state: &AppState) -> Element<'a, Message> {
             .padding([8, 12])
             .style(move |_, status| search_input_style(tokens, status)),
     ]
-    .spacing(14)
+    .spacing(12)
     .into()
 }
 
 fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let media_id = state.os_runtime.media_transport.identity();
+    let video_cfg = state.audio_engine.video_surface();
     column![
         section_heading(
             state,
@@ -287,19 +362,51 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
             .size(18)
             .text_size(13),
         toggler(state.settings.launch_at_startup)
-            .label("Launch minimized at OS login")
+            .label("Launch minimized at OS login (--minimized)")
             .on_toggle(Message::ToggleLaunchAtStartup)
             .size(18)
             .text_size(13),
+        row![
+            button(
+                text("Switch to Compact Mini-Player (372\u{00d7}128)")
+                    .size(12.5)
+                    .font(INTER_SEMIBOLD)
+            )
+            .on_press(Message::ToggleMiniPlayer)
+            .padding([7, 14])
+            .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
+            button(text("Quit Application").size(12.5).font(INTER_SEMIBOLD))
+                .on_press(Message::QuitApplication)
+                .padding([7, 14])
+                .style(move |_, status| ghost_button_style(tokens, true, 12.0, status)),
+        ]
+        .spacing(8),
         container(
             column![
-                text(format!("Connect Device Hostname: {}", state.os_hostname))
+                text(format!(
+                    "Connect Device Hostname: {} ({})",
+                    state.os_hostname,
+                    state.network.local_device_id()
+                ))
                     .size(12.5)
                     .font(INTER_SEMIBOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 text(format!(
-                    "Audio Pipeline: {}",
-                    state.audio_engine.backend_kind().label()
+                    "OS Media Session: {} ({} \u{2022} DesktopEntry: {})",
+                    media_id.mpris_bus_name,
+                    state.os_runtime.media_transport.backend_kind().label(),
+                    media_id.desktop_entry
+                ))
+                .size(12)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                text(format!(
+                    "Audio & Video Pipeline: {} \u{2022} vo={} (wid={})",
+                    state.audio_engine.backend_kind().label(),
+                    video_cfg.vo,
+                    video_cfg
+                        .wid
+                        .map(|w| format!("0x{w:x}"))
+                        .unwrap_or_else(|| "detached".into())
                 ))
                 .size(12)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
@@ -381,11 +488,34 @@ fn about_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
 
     let status_text = match &state.update_status {
-        UpdateStatus::Idle => "Signed Minisign update channel ready.".to_owned(),
-        UpdateStatus::Checking => "Checking signed update manifest\u{2026}".to_owned(),
+        UpdateStatus::Idle => "Minisign Ed25519 shadow update channel ready.".to_owned(),
+        UpdateStatus::Checking => "Verifying signed update manifest\u{2026}".to_owned(),
         UpdateStatus::UpToDate { version } => {
-            format!("Up to date (v{version} \u{2022} {} channel).", state.banner.channel.label())
+            format!(
+                "Up to date (v{version} \u{2022} {} channel).",
+                state.banner.channel.label()
+            )
         }
+        UpdateStatus::Available { version, .. } => {
+            format!(
+                "Signed update v{version} verified on {} channel.",
+                state.banner.channel.label()
+            )
+        }
+        UpdateStatus::OfflineVerified { version } => {
+            format!(
+                "Offline \u{2022} Running verified native build v{version} ({}).",
+                state.banner.channel.label()
+            )
+        }
+    };
+
+    let shadow_note = match &state.os_runtime.verified_shadow_binary {
+        Some(path) => format!("Staged Shadow Binary: {} (Minisign verified)", path.display()),
+        None => format!(
+            "Shadow Staging Root: {} (Zero deno / Zero yt-dlp)",
+            state.banner.bin_dir().display()
+        ),
     };
 
     column![
@@ -425,6 +555,12 @@ fn about_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 text(format!("Data Banner: {}", state.banner.local_dir.display()))
                     .size(11.5)
                     .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                text(shadow_note)
+                    .size(11.5)
+                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                text("Updater Trust Anchor: Minisign Key 481DFBE96ADEDA3F (cdn.seaow.com)")
+                    .size(11.5)
+                    .color(rgb_to_iced(tokens.success, 0.95)),
                 text("Copyright \u{00a9} 2026 Seaow \u{2022} PolyForm Noncommercial License 1.0.0")
                     .size(11.5)
                     .color(rgb_to_iced(tokens.on_surface_variant, 0.88)),

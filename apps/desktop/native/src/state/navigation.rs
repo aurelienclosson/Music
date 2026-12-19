@@ -150,13 +150,20 @@ impl NavigationHistory {
     }
 }
 
-/// Status of the `Settings -> About -> Check for updates` flow.
+/// Status of the `Settings -> About -> Check for updates` Minisign verification flow.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum UpdateStatus {
     #[default]
     Idle,
     Checking,
     UpToDate {
+        version: String,
+    },
+    Available {
+        version: String,
+        url: String,
+    },
+    OfflineVerified {
         version: String,
     },
 }
@@ -167,6 +174,7 @@ pub struct ListenTogetherState {
     pub popover_open: bool,
     pub room_code: Option<String>,
     pub peers_connected: u8,
+    pub join_code_input: String,
 }
 
 #[cfg(unix)]

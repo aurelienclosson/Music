@@ -4,6 +4,7 @@
 
 pub mod library;
 pub mod navigation;
+pub mod os_runtime;
 pub mod player;
 
 use std::time::Instant;
@@ -13,15 +14,19 @@ use seaowcore::sync::lastfm;
 
 use crate::audio::NativeAudioEngine;
 use crate::catalog::NativeCatalogRuntime;
+use crate::network::NativeNetworkRuntime;
+use crate::platform::autostart::StartupArgs;
 use crate::storage::{DesktopSettings, StorageBanner};
 use crate::theme::{
     adaptive_stage_palette, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, ResolvedTheme,
     ThemePreference,
 };
+use crate::updater::RemoteUpdateOutcome;
 
 use library::LibraryState;
 use navigation::{LibraryFilterTab, NavigationHistory, SettingsSection, ViewRoute};
 pub use navigation::{discover_os_hostname, ListenTogetherState, UpdateStatus};
+use os_runtime::OsShellRuntime;
 use player::{DensityMode, DesktopPlayerTab, PlayerState, SanctuaryMediaMode};
 
 pub const SIDEBAR_COMPACT_WIDTH: u16 = 72;
@@ -47,7 +52,11 @@ pub enum Message {
     ClearSearch,
     ToggleListenTogetherPopover,
     StartListenTogetherRoom,
+    JoinListenTogetherInputChanged(String),
+    JoinListenTogetherRoom,
     LeaveListenTogetherRoom,
+    SelectConnectOutput(Option<String>),
+    SignOutAccount,
     OpenSettings(SettingsSection),
     SelectSettingsSection(SettingsSection),
     CloseSettings,
@@ -55,6 +64,12 @@ pub enum Message {
     WindowToggleMaximize,
     WindowClose,
     WindowDragStart,
+    ToggleMiniPlayer,
+    ToggleMiniAlwaysOnTop,
+    ToggleFloatingVideoStage,
+    BindNativeWindowHandle(u64),
+    RestoreFromTray,
+    QuitApplication,
     TogglePlayPause,
     NextTrack,
     PrevTrack,
@@ -91,7 +106,7 @@ pub enum Message {
     ToggleLaunchAtStartup(bool),
     PurgeOfflineCache,
     CheckForUpdates,
-    UpdateCheckCompleted(String),
+    UpdateOutcomeResolved(RemoteUpdateOutcome),
     EscapePressed,
     AnimationTick(Instant),
 }
@@ -121,12 +136,24 @@ pub struct AppState {
     pub player: PlayerState,
     pub audio_engine: NativeAudioEngine,
     pub catalog_runtime: NativeCatalogRuntime,
+    pub network: NativeNetworkRuntime,
+    pub os_runtime: OsShellRuntime,
     last_tick: Option<Instant>,
 }
 
 impl AppState {
-    /// Initializes `AppState` from a resolved `StorageBanner`, persisted settings, and `NativeAudioEngine`.
+    /// Initializes `AppState` with default startup flags (used by headless unit tests).
+    #[cfg(test)]
     pub fn new(banner: StorageBanner, headless_audio: bool) -> Self {
+        Self::new_with_startup(banner, headless_audio, StartupArgs::default())
+    }
+
+    /// Initializes `AppState` from a resolved `StorageBanner`, CLI `StartupArgs`, and `OsShellRuntime`.
+    pub fn new_with_startup(
+        banner: StorageBanner,
+        headless_audio: bool,
+        startup_args: StartupArgs,
+    ) -> Self {
         let mut settings = banner.load_settings();
         if settings.audio.bands.is_empty() {
             settings.audio.bands = vec![0.0; BANDS.len()];
@@ -151,8 +178,19 @@ impl AppState {
         } else {
             NativeAudioEngine::new(Some(&banner.bin_dir()), settings.audio.clone())
         };
+        let raw_hostname = discover_os_hostname();
+        let network = NativeNetworkRuntime::new(&banner, &raw_hostname);
+        let os_hostname = network.local_device_name().to_owned();
+        let account_initials = network.account_initials();
+        let verified_shadow = Self::detect_verified_shadow_binary(&banner);
+        let os_runtime = OsShellRuntime::new(
+            banner.channel,
+            startup_args,
+            verified_shadow,
+            headless_audio,
+        );
 
-        Self {
+        let mut state = Self {
             banner,
             settings,
             theme_pref,
@@ -168,16 +206,21 @@ impl AppState {
             listen_together: ListenTogetherState::default(),
             settings_modal: None,
             update_status: UpdateStatus::Idle,
-            os_hostname: discover_os_hostname(),
-            account_initials: "AC".into(),
+            os_hostname,
+            account_initials,
             window_maximized: false,
             last_scrobble_digest: None,
             library,
             player,
             audio_engine,
             catalog_runtime,
+            network,
+            os_runtime,
             last_tick: None,
-        }
+        };
+        state.hydrate_staged_account_bootstrap();
+        state.sync_os_presence_and_media();
+        state
     }
 
     pub fn resolved_theme(&self) -> ResolvedTheme {
@@ -207,10 +250,12 @@ impl AppState {
     }
 
     pub fn needs_high_rate_animation(&self) -> bool {
-        self.player.playing || self.player.expanded_sanctuary
+        self.player.playing
+            || self.player.expanded_sanctuary
+            || self.os_runtime.window_modes.mode.is_mini()
     }
 
-    fn persist_settings(&mut self) {
+    pub(crate) fn persist_settings(&mut self) {
         self.settings.theme_mode = self.theme_pref.as_str().into();
         self.settings.density = self.density.as_str().into();
         self.settings.sidebar_width = self.effective_sidebar_width();
@@ -219,7 +264,7 @@ impl AppState {
         let _ = self.banner.save_settings(&self.settings);
     }
 
-    fn sync_scrobble_signature(&mut self) {
+    pub(crate) fn sync_scrobble_signature(&mut self) {
         if !self.settings.lastfm_scrobbling {
             return;
         }
@@ -238,6 +283,9 @@ impl AppState {
 
     /// Pure deterministic state reducer testable completely without a windowing backend.
     pub fn apply(&mut self, message: Message) {
+        if self.apply_platform_or_settings_message(&message) {
+            return;
+        }
         match message {
             Message::Navigate(route) => {
                 self.player.expanded_sanctuary = false;
@@ -315,14 +363,6 @@ impl AppState {
             Message::ToggleListenTogetherPopover => {
                 self.listen_together.popover_open = !self.listen_together.popover_open;
             }
-            Message::StartListenTogetherRoom => {
-                self.listen_together.room_code = Some("LT-8492".into());
-                self.listen_together.peers_connected = 1;
-            }
-            Message::LeaveListenTogetherRoom => {
-                self.listen_together.room_code = None;
-                self.listen_together.peers_connected = 0;
-            }
             Message::OpenSettings(section) => {
                 self.listen_together.popover_open = false;
                 self.settings_modal = Some(section);
@@ -343,6 +383,7 @@ impl AppState {
                 if self.player.playing {
                     self.sync_scrobble_signature();
                 }
+                self.sync_os_presence_and_media();
             }
             Message::NextTrack => {
                 if self.player.advance_next(false) {
@@ -352,6 +393,8 @@ impl AppState {
                         self.audio_engine.set_playing(self.player.playing);
                     }
                     self.sync_scrobble_signature();
+                    self.sync_video_surface_binding();
+                    self.sync_os_presence_and_media();
                 }
             }
             Message::PrevTrack => {
@@ -361,6 +404,8 @@ impl AppState {
                             .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
                         self.audio_engine.set_playing(self.player.playing);
                     }
+                    self.sync_video_surface_binding();
+                    self.sync_os_presence_and_media();
                 }
             }
             Message::PlayTrackById(id) => {
@@ -371,6 +416,8 @@ impl AppState {
                     self.audio_engine.load_track(url.as_deref(), dur);
                     self.audio_engine.set_playing(true);
                     self.sync_scrobble_signature();
+                    self.sync_video_surface_binding();
+                    self.sync_os_presence_and_media();
                 }
             }
             Message::PlayCollectionById(id) => {
@@ -383,6 +430,8 @@ impl AppState {
                             self.audio_engine.set_playing(true);
                         }
                         self.sync_scrobble_signature();
+                        self.sync_video_surface_binding();
+                        self.sync_os_presence_and_media();
                     }
                 }
             }
@@ -395,6 +444,7 @@ impl AppState {
                 let clamped = secs.clamp(0.0, max);
                 self.player.position_secs = clamped;
                 self.audio_engine.seek(clamped);
+                self.sync_os_presence_and_media();
             }
             Message::VolumeChanged(vol) => {
                 self.player.volume = vol.min(100);
@@ -451,6 +501,7 @@ impl AppState {
             Message::ToggleExpandedSanctuary => {
                 self.player.expanded_sanctuary = !self.player.expanded_sanctuary;
                 self.listen_together.popover_open = false;
+                self.sync_video_surface_binding();
             }
             Message::SetExpandedSanctuary(open) => {
                 self.player.expanded_sanctuary = open;
@@ -458,6 +509,7 @@ impl AppState {
                     self.player.parallax_x = 0.0;
                     self.player.parallax_y = 0.0;
                 }
+                self.sync_video_surface_binding();
             }
             Message::SelectSanctuaryMediaMode(mode) => {
                 if mode == SanctuaryMediaMode::VideoClip {
@@ -471,6 +523,7 @@ impl AppState {
                     }
                 }
                 self.player.media_mode = mode;
+                self.sync_video_surface_binding();
             }
             Message::SanctuaryPointerMoved(nx, ny) => {
                 self.player.parallax_x = nx.clamp(-1.0, 1.0);
@@ -488,87 +541,21 @@ impl AppState {
                 self.density = density;
                 self.persist_settings();
             }
-            Message::SetAudioQuality(q) => {
-                self.settings.audio.quality = q;
-                self.settings.audio = self.settings.audio.clone().sanitized();
-                self.audio_engine
-                    .apply_audio_settings(self.settings.audio.clone());
-                self.persist_settings();
-            }
-            Message::ToggleLoudnessNormalize(on) => {
-                self.settings.audio.normalize = on;
-                self.audio_engine
-                    .apply_audio_settings(self.settings.audio.clone());
-                self.persist_settings();
-            }
-            Message::ToggleCrossfade(on) => {
-                self.settings.audio.crossfade = on;
-                self.persist_settings();
-            }
-            Message::SetCrossfadeSeconds(secs) => {
-                self.settings.audio.crossfade_seconds = secs.clamp(1, 12);
-                self.persist_settings();
-            }
-            Message::SetEqBandGain(band_idx, gain_db) => {
-                if self.settings.audio.bands.len() != BANDS.len() {
-                    self.settings.audio.bands = vec![0.0; BANDS.len()];
-                }
-                if let Some(slot) = self.settings.audio.bands.get_mut(band_idx) {
-                    *slot = gain_db.clamp(-12.0, 12.0);
-                }
-                self.audio_engine
-                    .apply_audio_settings(self.settings.audio.clone());
-                self.persist_settings();
-            }
-            Message::ResetEqualizer => {
-                self.settings.audio.bands = vec![0.0; BANDS.len()];
-                self.audio_engine
-                    .apply_audio_settings(self.settings.audio.clone());
-                self.persist_settings();
-            }
-            Message::ToggleDiscordPresence(on) => {
-                self.settings.discord_presence = on;
-                self.persist_settings();
-            }
-            Message::ToggleLastFmScrobbling(on) => {
-                self.settings.lastfm_scrobbling = on;
-                self.persist_settings();
-                if on {
-                    self.sync_scrobble_signature();
-                }
-            }
-            Message::LastFmUsernameChanged(name) => {
-                self.settings.lastfm_username = name.chars().take(64).collect();
-                self.persist_settings();
-            }
-            Message::ToggleCloseToTray(on) => {
-                self.settings.close_to_tray = on;
-                self.persist_settings();
-            }
-            Message::ToggleLaunchAtStartup(on) => {
-                self.settings.launch_at_startup = on;
-                self.persist_settings();
-            }
-            Message::PurgeOfflineCache => {
-                self.library.purge_offline();
-                self.catalog_runtime.purge_offline_vault();
-            }
-            Message::CheckForUpdates => {
-                self.update_status = UpdateStatus::Checking;
-            }
-            Message::UpdateCheckCompleted(ver) => {
-                self.update_status = UpdateStatus::UpToDate { version: ver };
-            }
             Message::EscapePressed => {
-                if self.settings_modal.is_some() {
+                if self.os_runtime.window_modes.mode.is_mini() {
+                    self.apply(Message::ToggleMiniPlayer);
+                } else if self.settings_modal.is_some() {
                     self.settings_modal = None;
                 } else if self.listen_together.popover_open {
                     self.listen_together.popover_open = false;
                 } else if self.player.expanded_sanctuary {
                     self.player.expanded_sanctuary = false;
+                    self.sync_video_surface_binding();
                 }
             }
             Message::AnimationTick(now) => {
+                self.drain_os_media_commands();
+                self.drain_network_frames();
                 let dt = self
                     .last_tick
                     .map(|prev| now.saturating_duration_since(prev).as_secs_f64())
@@ -587,12 +574,15 @@ impl AppState {
                                 .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
                             self.audio_engine.set_playing(true);
                         }
+                        self.sync_video_surface_binding();
+                        self.sync_os_presence_and_media();
                     }
                 } else if self.player.expanded_sanctuary {
                     self.player.wave_phase =
                         (self.player.wave_phase + (dt as f32) * 0.65) % std::f32::consts::TAU;
                 }
             }
+            _ => {}
         }
     }
 }

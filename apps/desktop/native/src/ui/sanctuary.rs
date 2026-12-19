@@ -231,7 +231,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             text("\u{25cf}")
                 .size(9)
                 .color(rgb_to_iced(tokens.success, 1.0)),
-            text(state.os_hostname.clone())
+            text(state.active_connect_output_label().to_owned())
                 .size(11.5)
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(stage.pill_active_ink, 1.0)),
@@ -250,6 +250,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         ..container::Style::default()
     });
 
+    let mini_btn = stage_icon_btn(
+        stage,
+        "\u{29c9}",
+        state.os_runtime.window_modes.mode.is_mini(),
+        Message::ToggleMiniPlayer,
+    );
+
     let top_header = container(
         row![
             container(collapse_btn).width(Length::FillPortion(1)),
@@ -258,6 +265,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 row![
                     horizontal_space(),
                     host_pill,
+                    mini_btn,
                     frameless_window_controls(
                         stage.body_ink,
                         stage.muted_ink,
@@ -284,6 +292,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let focal_visual: Element<'a, Message> = if song_active {
         artwork_swatch(samples, 240.0, 240.0, 16.0)
     } else {
+        let surface = state.audio_engine.video_surface();
+        let floating = state.os_runtime.video_binder.is_floating();
+        let surface_status = match surface.wid {
+            Some(wid) => format!("Embedded GPU Surface (vo={} \u{2022} wid=0x{wid:x})", surface.vo),
+            None => "HD Video Clip Stage (awaiting window surface)".to_owned(),
+        };
+        let float_label = if floating { "Dock Video" } else { "Float Video" };
         container(
             column![
                 text("\u{25b6} HD Video Clip Stage")
@@ -293,6 +308,11 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 text(format!("{title} \u{2022} {artist}"))
                     .size(12)
                     .color(rgb_to_iced(stage.pill_inactive_ink, 1.0)),
+                text(surface_status)
+                    .size(11)
+                    .font(INTER_MEDIUM)
+                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                stage_icon_btn(stage, float_label, floating, Message::ToggleFloatingVideoStage),
             ]
             .spacing(6)
             .align_x(Alignment::Center),

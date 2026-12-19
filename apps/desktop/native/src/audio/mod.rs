@@ -5,7 +5,7 @@ pub mod mpv_ffi;
 
 use std::path::Path;
 
-use mpv_ffi::MpvClient;
+use mpv_ffi::{MpvClient, MpvVideoSurfaceConfig};
 use seaowcore::audio::Audio;
 
 /// Active audio output runtime mode.
@@ -68,6 +68,7 @@ pub struct NativeAudioEngine {
     backend: BackendImpl,
     audio_settings: Audio,
     active_filter_chain: String,
+    video_surface: MpvVideoSurfaceConfig,
 }
 
 impl NativeAudioEngine {
@@ -91,6 +92,7 @@ impl NativeAudioEngine {
                     },
                     audio_settings: clean,
                     active_filter_chain: filter_chain,
+                    video_surface: MpvVideoSurfaceConfig::headless_audio(),
                 }
             }
             Err(reason) => {
@@ -111,6 +113,7 @@ impl NativeAudioEngine {
             backend: BackendImpl::Simulated(SimulatedDeck::default()),
             audio_settings: clean,
             active_filter_chain: filter_chain,
+            video_surface: MpvVideoSurfaceConfig::headless_audio(),
         }
     }
 
@@ -123,6 +126,21 @@ impl NativeAudioEngine {
 
     pub fn active_filter_chain(&self) -> &str {
         &self.active_filter_chain
+    }
+
+    pub const fn video_surface(&self) -> MpvVideoSurfaceConfig {
+        self.video_surface
+    }
+
+    /// Switches `libmpv` between `vo=null` (audio-only) and embedded `--wid` (`vo=gpu`) video rendering.
+    pub fn apply_video_surface(&mut self, next: MpvVideoSurfaceConfig) {
+        if self.video_surface == next {
+            return;
+        }
+        if let BackendImpl::LibMpv { client, .. } = &self.backend {
+            let _ = client.apply_video_surface(&next);
+        }
+        self.video_surface = next;
     }
 
     /// Applies updated 10-band EQ, EBU R128 loudness normalization, crossfade, and quality settings.

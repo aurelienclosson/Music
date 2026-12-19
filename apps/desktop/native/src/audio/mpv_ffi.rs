@@ -328,4 +328,82 @@ impl MpvClient {
     pub fn position_seconds(&self) -> Option<f64> {
         self.get_property("time-pos")?.parse::<f64>().ok()
     }
+
+    /// Switches the in-process `libmpv` video output between headless `vo=null` and an embedded
+    /// native OS window surface (`--wid` + `vo=gpu`) without spawning external processes or touching disk.
+    pub fn apply_video_surface(&self, surface: &MpvVideoSurfaceConfig) -> Result<(), String> {
+        let mut last_res = Ok(());
+        for (key, val) in surface.to_mpv_properties() {
+            if matches!(key, "wid" | "hwdec" | "keepaspect" | "vo" | "vid") {
+                let res = self.set_property(key, &val);
+                if matches!(key, "vo" | "vid") {
+                    last_res = res;
+                }
+            }
+        }
+        last_res
+    }
+}
+
+/// Zero-leak `libmpv` video output binding descriptor (`vo=null` vs embedded `--wid` + `vo=gpu`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MpvVideoSurfaceConfig {
+    pub wid: Option<u64>,
+    pub vo: &'static str,
+    pub vid: &'static str,
+}
+
+impl Default for MpvVideoSurfaceConfig {
+    fn default() -> Self {
+        Self::headless_audio()
+    }
+}
+
+impl MpvVideoSurfaceConfig {
+    /// Default audio-only configuration (`vo=null`, `vid=no`, zero window surface).
+    pub const fn headless_audio() -> Self {
+        Self {
+            wid: None,
+            vo: "null",
+            vid: "no",
+        }
+    }
+
+    /// Embedded GPU video output bound to a non-zero native OS window handle (`HWND` or X11 Window ID).
+    pub const fn embedded_gpu(wid: u64) -> Option<Self> {
+        if wid == 0 {
+            None
+        } else {
+            Some(Self {
+                wid: Some(wid),
+                vo: "gpu",
+                vid: "auto",
+            })
+        }
+    }
+
+    /// Returns the deterministic in-process `libmpv` option/property map (always preserving `config=no` and `ytdl=no`).
+    pub fn to_mpv_properties(self) -> Vec<(&'static str, String)> {
+        match self.wid {
+            Some(wid) => vec![
+                ("config", "no".into()),
+                ("load-scripts", "no".into()),
+                ("ytdl", "no".into()),
+                ("force-window", "no".into()),
+                ("wid", wid.to_string()),
+                ("vo", self.vo.into()),
+                ("vid", self.vid.into()),
+                ("hwdec", "auto-safe".into()),
+                ("keepaspect", "yes".into()),
+            ],
+            None => vec![
+                ("config", "no".into()),
+                ("load-scripts", "no".into()),
+                ("ytdl", "no".into()),
+                ("force-window", "no".into()),
+                ("vid", "no".into()),
+                ("vo", "null".into()),
+            ],
+        }
+    }
 }

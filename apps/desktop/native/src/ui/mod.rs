@@ -2,6 +2,7 @@
 //! subscriptions (`Ctrl+K` Search, `Escape`, sidebar drag resize, 120 Hz animation loop), and
 //! UI design-invariant test suite.
 
+pub mod mini_player;
 pub mod player_bar;
 pub mod sanctuary;
 pub mod settings;
@@ -14,10 +15,14 @@ use std::time::Duration;
 
 use iced::keyboard::{self, key};
 use iced::widget::{column, container, horizontal_space, row, stack, text_input, Space};
-use iced::{event, mouse, time, window, Background, Element, Event, Length, Subscription, Task, Theme};
+use iced::{
+    event, mouse, time, window, Background, Element, Event, Length, Size, Subscription, Task, Theme,
+};
 
+use crate::platform::autostart::WindowCloseAction;
 use crate::state::{AppState, Message};
 use crate::theme::{rgb_to_iced, ResolvedTheme};
+use crate::updater::check_remote_updates;
 
 /// Maps the active Seaow theme (`Nocturne` or `Daylight`) to `iced::Theme`.
 pub fn theme(state: &AppState) -> Theme {
@@ -25,6 +30,35 @@ pub fn theme(state: &AppState) -> Theme {
         ResolvedTheme::Nocturne => Theme::Dark,
         ResolvedTheme::Daylight => Theme::Light,
     }
+}
+
+/// Extracts the native OS window handle (`HWND` on Windows, X11 `Window` ID on Linux) for `libmpv` `--wid`.
+pub fn probe_native_window_handle(id: window::Id) -> Task<Message> {
+    window::run_with_handle(id, |handle| {
+        use window::raw_window_handle::RawWindowHandle;
+        match handle.as_raw() {
+            RawWindowHandle::Win32(h) => h.hwnd.get() as u64,
+            RawWindowHandle::Xlib(h) => h.window,
+            RawWindowHandle::Xcb(h) => u64::from(h.window.get()),
+            _ => 0,
+        }
+    })
+    .map(Message::BindNativeWindowHandle)
+}
+
+fn sync_window_geometry_task(state: &AppState) -> Task<Message> {
+    let geo = state.os_runtime.window_modes.mode.geometry();
+    let level = if geo.always_on_top {
+        window::Level::AlwaysOnTop
+    } else {
+        window::Level::Normal
+    };
+    window::get_latest().and_then(move |id| {
+        Task::batch([
+            window::resize(id, Size::new(geo.width, geo.height)),
+            window::change_level(id, level),
+        ])
+    })
 }
 
 /// Processes `Message` updates and returns native window / focus / async update-check `Task`s.
@@ -38,24 +72,62 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             window::get_latest().and_then(|id| window::minimize(id, true))
         }
         Message::WindowToggleMaximize => {
+            if state.os_runtime.window_modes.mode.is_mini() {
+                state.apply(Message::ToggleMiniPlayer);
+                return sync_window_geometry_task(state);
+            }
             state.apply(Message::WindowToggleMaximize);
             window::get_latest().and_then(window::toggle_maximize)
         }
-        Message::WindowClose => window::get_latest().and_then(window::close),
+        Message::WindowClose => match state.evaluate_window_close(false) {
+            WindowCloseAction::HideToTray => {
+                window::get_latest().and_then(|id| window::change_mode(id, window::Mode::Hidden))
+            }
+            WindowCloseAction::ExitProcess => window::get_latest().and_then(window::close),
+        },
+        Message::QuitApplication => {
+            let _ = state.evaluate_window_close(true);
+            window::get_latest().and_then(window::close)
+        }
+        Message::RestoreFromTray => {
+            state.apply(Message::RestoreFromTray);
+            window::get_latest().and_then(|id| {
+                Task::batch([
+                    window::change_mode(id, window::Mode::Windowed),
+                    window::gain_focus(id),
+                ])
+            })
+        }
         Message::WindowDragStart => window::get_latest().and_then(window::drag),
+        Message::ToggleMiniPlayer => {
+            state.apply(Message::ToggleMiniPlayer);
+            sync_window_geometry_task(state)
+        }
+        Message::ToggleMiniAlwaysOnTop => {
+            state.apply(Message::ToggleMiniAlwaysOnTop);
+            let level = if state.os_runtime.window_modes.mode.always_on_top() {
+                window::Level::AlwaysOnTop
+            } else {
+                window::Level::Normal
+            };
+            window::get_latest().and_then(move |id| window::change_level(id, level))
+        }
         Message::CheckForUpdates => {
             state.apply(Message::CheckForUpdates);
+            let banner = state.banner.clone();
             Task::perform(
-                async {
-                    tokio::time::sleep(Duration::from_millis(180)).await;
-                    env!("CARGO_PKG_VERSION").to_owned()
-                },
-                Message::UpdateCheckCompleted,
+                async move { check_remote_updates(banner, env!("CARGO_PKG_VERSION")).await },
+                Message::UpdateOutcomeResolved,
             )
         }
         other => {
+            let was_mini = state.os_runtime.window_modes.mode.is_mini();
             state.apply(other);
-            Task::none()
+            if was_mini != state.os_runtime.window_modes.mode.is_mini() {
+                sync_window_geometry_task(state)
+            } else {
+                Task::none()
+            }
         }
     }
 }
@@ -70,6 +142,12 @@ fn handle_global_keyboard(
             if let keyboard::Key::Character(ch) = key.as_ref() {
                 if ch.eq_ignore_ascii_case("k") {
                     return Some(Message::FocusSearchShortcut);
+                }
+                if ch.eq_ignore_ascii_case("m") && modifiers.shift() {
+                    return Some(Message::ToggleMiniPlayer);
+                }
+                if ch.eq_ignore_ascii_case("r") && modifiers.shift() {
+                    return Some(Message::RestoreFromTray);
                 }
             }
         }
@@ -96,10 +174,13 @@ fn handle_sidebar_resize_pointer(
     }
 }
 
-/// Subscribes to global keyboard shortcuts (`Ctrl+K`, `Escape`), horizontal sidebar drag events,
-/// and an on-demand 120 Hz (`8 ms`) frame clock when audio or the Sanctuary canvas is animating.
+/// Subscribes to global keyboard shortcuts (`Ctrl+K`, `Ctrl+Shift+M`, `Escape`), OS close requests
+/// (`close_to_tray` policy), horizontal sidebar drag events, and an on-demand 120 Hz (`8 ms`) frame clock.
 pub fn subscription(state: &AppState) -> Subscription<Message> {
-    let mut subs = vec![event::listen_with(handle_global_keyboard)];
+    let mut subs = vec![
+        event::listen_with(handle_global_keyboard),
+        window::close_requests().map(|_| Message::WindowClose),
+    ];
     if state.sidebar_resizing {
         subs.push(event::listen_with(handle_sidebar_resize_pointer));
     }
@@ -109,8 +190,12 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
     Subscription::batch(subs)
 }
 
-/// Composes the full pure-Rust Desktop v3 UI tree.
+/// Composes the full pure-Rust Desktop v3 UI tree (routing `372x128` Mini-Player when active).
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
+    if state.os_runtime.window_modes.mode.is_mini() {
+        return mini_player::view(state);
+    }
+
     let tokens = state.tokens();
 
     let base_shell: Element<'a, Message> = if state.player.expanded_sanctuary {
@@ -173,14 +258,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     }
 }
 
-/// Collects every visible chrome label in the main Desktop window (excluding `Settings -> About`)
+/// Collects every visible chrome label in the main Desktop window and Mini-Player (excluding `Settings -> About`)
 /// so automated tests enforce the Zero App Name in Main Chrome and 2-tab Desktop invariants.
 #[cfg(test)]
 pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     use crate::state::navigation::LibraryFilterTab;
     use crate::state::player::DesktopPlayerTab;
 
-    let mut labels = Vec::new();
+    let mut labels = mini_player::visible_labels(state);
     for nav in sidebar::SIDEBAR_NAV_LABELS {
         labels.push(nav.to_owned());
     }
@@ -325,6 +410,11 @@ mod tests {
                 let _ = view(&state);
             }
             state.apply(Message::CloseSettings);
+
+            // Compact 372x128 always-on-top Mini-Player mode.
+            state.apply(Message::ToggleMiniPlayer);
+            let _ = view(&state);
+            state.apply(Message::ToggleMiniPlayer);
         }
     }
 }

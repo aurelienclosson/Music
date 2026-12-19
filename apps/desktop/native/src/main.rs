@@ -9,16 +9,23 @@
 
 mod audio;
 mod catalog;
+mod network;
+mod platform;
 mod state;
 mod storage;
 mod theme;
 mod ui;
+mod updater;
 
 use std::sync::OnceLock;
 
-use iced::{window, Size, Task};
+use iced::{window, Size};
 
 use audio::mpv_ffi::scrub_diagnostic;
+use platform::autostart::StartupArgs;
+#[cfg(target_os = "linux")]
+use platform::media_transport::OsMediaIdentity;
+use platform::window_modes::WindowMode;
 use state::AppState;
 use storage::{ReleaseChannel, SingleInstanceGuard, StorageBanner};
 
@@ -73,6 +80,7 @@ fn png_decode_rgba(_bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn main() -> iced::Result {
+    let startup_args = StartupArgs::from_env();
     let channel = ReleaseChannel::detect();
     let banner = StorageBanner::resolve(channel).unwrap_or_else(|_| {
         StorageBanner::sandboxed(&std::env::temp_dir().join("seaow_fallback"), channel)
@@ -87,19 +95,50 @@ fn main() -> iced::Result {
         return Ok(());
     }
 
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(exe_dir) = cur_exe.parent() {
+            let _ = updater::sync_mpv_companions_only(exe_dir, &banner);
+        }
+    }
+
     install_confined_diagnostics(&banner);
     log::info!(
-        "Starting native single-process desktop runtime ({} channel)",
-        channel.label()
+        "Starting native single-process desktop runtime ({} channel, minimized={})",
+        channel.label(),
+        startup_args.start_minimized
     );
 
-    let win_settings = window::Settings {
-        size: Size::new(1280.0, 820.0),
-        min_size: Some(Size::new(860.0, 560.0)),
+    let initial_mode = if startup_args.start_mini_player {
+        WindowMode::MiniPlayer {
+            always_on_top: true,
+        }
+    } else {
+        WindowMode::Standard
+    };
+    let geo = initial_mode.geometry();
+
+    #[allow(unused_mut)]
+    let mut win_settings = window::Settings {
+        size: Size::new(geo.width, geo.height),
+        min_size: Some(Size::new(geo.min_width, geo.min_height)),
+        visible: !startup_args.start_minimized,
+        resizable: geo.resizable,
         decorations: false,
+        level: if geo.always_on_top {
+            window::Level::AlwaysOnTop
+        } else {
+            window::Level::Normal
+        },
         icon: load_window_icon(),
+        exit_on_close_request: false,
         ..window::Settings::default()
     };
+
+    #[cfg(target_os = "linux")]
+    {
+        win_settings.platform_specific.application_id =
+            OsMediaIdentity::for_channel(channel).desktop_entry.to_owned();
+    }
 
     let boot_banner = banner.clone();
     let mut app = iced::application("Seaow Music", ui::update, ui::view)
@@ -115,5 +154,9 @@ fn main() -> iced::Result {
         app = app.font(font_bytes);
     }
 
-    app.run_with(move || (AppState::new(boot_banner, false), Task::none()))
+    app.run_with(move || {
+        let initial_state = AppState::new_with_startup(boot_banner, false, startup_args);
+        let init_task = window::get_latest().and_then(ui::probe_native_window_handle);
+        (initial_state, init_task)
+    })
 }

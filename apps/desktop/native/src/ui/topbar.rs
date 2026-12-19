@@ -153,6 +153,18 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .padding([6, 11])
     .style(move |_, status| ghost_button_style(tokens, lt_active, 16.0, status));
 
+    let mini_player_btn = button(text("\u{29c9}").size(14).font(INTER_SEMIBOLD))
+        .on_press(Message::ToggleMiniPlayer)
+        .padding([6, 9])
+        .style(move |_, status| {
+            ghost_button_style(
+                tokens,
+                state.os_runtime.window_modes.mode.is_mini(),
+                10.0,
+                status,
+            )
+        });
+
     let settings_btn = button(text("\u{2699}").size(16))
         .on_press(Message::OpenSettings(SettingsSection::Appearance))
         .padding([6, 10])
@@ -195,6 +207,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             drag_spacer_right,
             row![
                 listen_together_btn,
+                mini_player_btn,
                 settings_btn,
                 avatar_badge,
                 win_controls,
@@ -216,6 +229,11 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
     let tokens = state.tokens();
 
     let body: Element<'a, Message> = if let Some(code) = &state.listen_together.room_code {
+        let seq = state
+            .network
+            .active_together_room()
+            .map(|r| r.session.outgoing_seq())
+            .unwrap_or(1);
         column![
             text("Active E2E Room")
                 .size(13)
@@ -227,9 +245,11 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
             ))
             .size(12)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            text("End-to-end encrypted (AES-256-GCM, monotonic seq)")
-                .size(11)
-                .color(rgb_to_iced(tokens.success, 1.0)),
+            text(format!(
+                "AES-256-GCM \u{2022} PBKDF2 210k \u{2022} seq #{seq}"
+            ))
+            .size(11)
+            .color(rgb_to_iced(tokens.success, 1.0)),
             button(text("Leave Session").size(12).font(INTER_SEMIBOLD))
                 .on_press(Message::LeaveListenTogetherRoom)
                 .padding([7, 14])
@@ -238,6 +258,23 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
         .spacing(8)
         .into()
     } else {
+        let join_input = text_input(
+            "Room code (XXXX-XXXXX)",
+            &state.listen_together.join_code_input,
+        )
+        .on_input(Message::JoinListenTogetherInputChanged)
+        .on_submit(Message::JoinListenTogetherRoom)
+        .size(12)
+        .font(INTER_MEDIUM)
+        .padding([7, 11])
+        .width(Length::Fill)
+        .style(move |_, status| search_input_style(tokens, status));
+
+        let join_btn = button(text("Join").size(12).font(INTER_SEMIBOLD))
+            .on_press(Message::JoinListenTogetherRoom)
+            .padding([7, 12])
+            .style(move |_, status| ghost_button_style(tokens, true, 10.0, status));
+
         column![
             text(TOPBAR_LISTEN_TOGETHER_LABEL)
                 .size(14)
@@ -250,13 +287,16 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
                 .on_press(Message::StartListenTogetherRoom)
                 .padding([8, 14])
                 .style(move |_, status| primary_cta_button_style(tokens, 10.0, status)),
+            row![join_input, join_btn]
+                .spacing(6)
+                .align_y(Alignment::Center),
         ]
         .spacing(10)
         .into()
     };
 
     container(body)
-        .width(Length::Fixed(296.0))
+        .width(Length::Fixed(308.0))
         .padding(16)
         .style(move |_| floating_dock_style(tokens, 16.0))
         .into()

@@ -22,3 +22,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
 log = { version = "0.4", features = ["std"] }
+minisign-verify = "0.2"
+sha2 = "0.10.9"
+base64 = "0.22"
+reqwest = { version = "0.12", features = ["json", "gzip", "brotli", "zstd"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+souvlaki = "0.8"

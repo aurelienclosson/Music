@@ -403,7 +403,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             text("\u{25cf}")
                 .size(9)
                 .color(rgb_to_iced(tokens.success, 1.0)),
-            text(state.os_hostname.clone())
+            text(state.active_connect_output_label().to_owned())
                 .size(11.5)
                 .font(INTER_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 0.92)),
