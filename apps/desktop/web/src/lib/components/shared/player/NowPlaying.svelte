@@ -581,6 +581,7 @@
 				: 'fixed inset-0 z-[55] rounded-none bg-surface'
 		]}
 		transition:playerReveal={{ mobile: isMobileDevice, surface: 'expanded' }}
+		style:contain="layout paint"
 		style:transform={isMobileDevice && (npDragging || npSnapping || npDragY > 0)
 			? `translate3d(0, ${npDragY.toFixed(1)}px, 0) scale(${(1 - Math.min(0.05, npDragY / 6400)).toFixed(4)})`
 			: undefined}

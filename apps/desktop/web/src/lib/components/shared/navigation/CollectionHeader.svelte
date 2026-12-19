@@ -329,6 +329,8 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
 	data-desktop-collection-header
+	data-light-top={palette.isLightTop ? 'true' : 'false'}
+	data-light-bottom={palette.isLightBottom ? 'true' : 'false'}
 	oncontextmenu={(e) => menu.openAt(buildMenu(), e)}
 	onpointermove={handlePointerMove}
 	onpointerleave={handlePointerLeave}
@@ -370,7 +372,12 @@
 				onclick={() => ui.openCoverDialog(id, title, tracks, description ?? '')}
 				aria-label={t('library.editPlaylist')}
 				title={t('library.editPlaylist')}
-				class="state grid size-10 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.08] text-on-surface backdrop-blur-md transition-colors hover:bg-on-surface/[0.14] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56 cursor-pointer"
+				class={[
+					'state grid size-10 place-items-center rounded-full border text-on-surface backdrop-blur-md transition-colors cursor-pointer',
+					palette.isLightTop
+						? 'border-on-surface/16 bg-white/86 hover:bg-white/95 dark:border-white/22 dark:bg-black/68 dark:text-white dark:hover:bg-black/80'
+						: 'border-on-surface/12 bg-white/82 hover:bg-white/92 dark:border-white/14 dark:bg-black/46 dark:text-white dark:hover:bg-black/60'
+				]}
 			>
 				<Pencil size={17} />
 			</button>
@@ -381,7 +388,7 @@
 					role="status"
 					aria-live="polite"
 					aria-atomic="true"
-					class="rounded-full border border-on-surface/10 bg-surface-container/75 px-3 py-1 text-[12px] font-semibold tabular-nums text-on-surface-variant backdrop-blur-md dark:border-white/14 dark:bg-black/38 dark:text-white/85"
+					class="rounded-full border border-on-surface/14 bg-white/86 px-3 py-1 text-[12px] font-semibold tabular-nums text-on-surface/85 backdrop-blur-md dark:border-white/20 dark:bg-black/64 dark:text-white/92"
 				>
 					<span aria-hidden="true">{dlProgress.transferDownloadedCount} / {dlProgress.transferTotalCount}</span>
 					<span class="sr-only">{t('offline.collectionProgress', { n: dlProgress.transferDownloadedCount, total: dlProgress.transferTotalCount })}</span>
@@ -399,8 +406,10 @@
 				class={[
 					'state grid size-10 place-items-center rounded-full border backdrop-blur-md transition-colors cursor-pointer disabled:opacity-50',
 					dlProgress.downloaded
-						? 'border-on-surface/12 bg-on-surface/[0.07] text-success hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:hover:bg-black/56'
-						: 'border-on-surface/12 bg-on-surface/[0.07] text-on-surface hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56'
+						? 'border-on-surface/14 bg-white/86 text-success hover:bg-white/95 dark:border-white/20 dark:bg-black/64 dark:hover:bg-black/78'
+						: palette.isLightTop
+							? 'border-on-surface/16 bg-white/86 text-on-surface hover:bg-white/95 dark:border-white/22 dark:bg-black/68 dark:text-white dark:hover:bg-black/80'
+							: 'border-on-surface/12 bg-white/82 text-on-surface hover:bg-white/92 dark:border-white/14 dark:bg-black/46 dark:text-white dark:hover:bg-black/60'
 				]}
 			>
 				{#if dlProgress.downloaded}
@@ -441,7 +450,12 @@
 			aria-label={t('common.moreOptions')}
 			aria-haspopup="menu"
 			onclick={(e) => menu.openFrom(buildMenu(), e.currentTarget)}
-			class="state grid size-10 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-colors hover:bg-on-surface/[0.12] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56 cursor-pointer"
+			class={[
+				'state grid size-10 place-items-center rounded-full border text-on-surface backdrop-blur-md transition-colors cursor-pointer',
+				palette.isLightTop
+					? 'border-on-surface/16 bg-white/86 hover:bg-white/95 dark:border-white/22 dark:bg-black/68 dark:text-white dark:hover:bg-black/80'
+					: 'border-on-surface/12 bg-white/82 hover:bg-white/92 dark:border-white/14 dark:bg-black/46 dark:text-white dark:hover:bg-black/60'
+			]}
 		>
 			<Ellipsis size={20} />
 		</button>
@@ -460,7 +474,7 @@
 				<h1 class="line-clamp-2 pb-[0.06em] text-[34px] md:text-[44px] lg:text-[48px] leading-[1.2] font-extrabold tracking-[-0.035em] text-on-surface drop-shadow-xs transition-colors group-hover/title:text-primary">
 					{title}
 				</h1>
-				<span class="hidden md:grid size-8 shrink-0 place-items-center rounded-full bg-on-surface/10 text-on-surface-variant opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100">
+				<span class="hidden md:grid size-8 shrink-0 place-items-center rounded-full bg-on-surface/10 text-on-surface/80 opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100">
 					<Pencil size={15} />
 				</span>
 			</button>
@@ -473,11 +487,11 @@
 			</h1>
 		{/if}
 
-		<p class="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] font-medium text-on-surface-variant">
+		<p class="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[14px] font-medium text-on-surface/80">
 			{#if round}
-				<span class="font-semibold text-on-surface/92">{kind}</span>
+				<span class="font-semibold text-on-surface/94">{kind}</span>
 				{#if stats}
-					<span aria-hidden="true" class="opacity-55">·</span>
+					<span aria-hidden="true" class="opacity-60">·</span>
 					<span>{stats.replace(/\s*•\s*/g, '  ·  ')}</span>
 				{/if}
 			{:else}
@@ -487,17 +501,17 @@
 							{byline}
 						</a>
 					{:else}
-						<span class="font-semibold text-on-surface/92">{byline}</span>
+						<span class="font-semibold text-on-surface/94">{byline}</span>
 					{/if}
 				{/if}
 				{#if stats}
-					{#if byline}<span aria-hidden="true" class="opacity-55">·</span>{/if}
+					{#if byline}<span aria-hidden="true" class="opacity-60">·</span>{/if}
 					<span>{stats.replace(/\s*•\s*/g, '  ·  ')}</span>
 				{:else if showCount}
-					{#if byline}<span aria-hidden="true" class="opacity-55">·</span>{/if}
+					{#if byline}<span aria-hidden="true" class="opacity-60">·</span>{/if}
 					<span>{tn('collection.tracks', n)}</span>
 					{#if total > 0}
-						<span aria-hidden="true" class="opacity-55">·</span>
+						<span aria-hidden="true" class="opacity-60">·</span>
 						<span>{formattedDuration}</span>
 					{/if}
 				{/if}
@@ -512,7 +526,12 @@
 				disabled={loadingShuffle || queueTracks.length === 0}
 				aria-label={t('collection.shuffle')}
 				title={t('collection.shuffle')}
-				class="state grid size-11 shrink-0 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 hover:bg-on-surface/[0.13] active:scale-[0.95] disabled:opacity-45 dark:border-white/14 dark:bg-white/[0.11] dark:text-white dark:hover:bg-white/[0.19] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+				class={[
+					'state grid size-11 shrink-0 place-items-center rounded-full border text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 active:scale-[0.95] disabled:opacity-45 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary',
+					palette.isLightBottom
+						? 'border-on-surface/16 bg-white/86 hover:bg-white/95 dark:border-white/22 dark:bg-black/58 dark:text-white dark:hover:bg-black/72'
+						: 'border-on-surface/12 bg-white/82 hover:bg-white/92 dark:border-white/16 dark:bg-white/[0.12] dark:text-white dark:hover:bg-white/[0.2]'
+				]}
 			>
 				<Shuffle size={17} />
 			</button>
@@ -534,7 +553,12 @@
 					title={t('menu.addToPlaylist')}
 					aria-haspopup="menu"
 					onclick={(e) => handlePlus(e.currentTarget)}
-					class="state grid size-11 shrink-0 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.07] text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 hover:bg-on-surface/[0.13] active:scale-[0.95] dark:border-white/14 dark:bg-white/[0.11] dark:text-white dark:hover:bg-white/[0.19] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
+					class={[
+						'state grid size-11 shrink-0 place-items-center rounded-full border text-on-surface backdrop-blur-md transition-[background-color,transform] duration-150 active:scale-[0.95] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary',
+						palette.isLightBottom
+							? 'border-on-surface/16 bg-white/86 hover:bg-white/95 dark:border-white/22 dark:bg-black/58 dark:text-white dark:hover:bg-black/72'
+							: 'border-on-surface/12 bg-white/82 hover:bg-white/92 dark:border-white/16 dark:bg-white/[0.12] dark:text-white dark:hover:bg-white/[0.2]'
+					]}
 				>
 					<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 						<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" />
@@ -544,7 +568,7 @@
 		</div>
 
 		{#if effectiveDescription}
-			<p class="mt-4 line-clamp-2 max-w-xl text-center text-[13.5px] leading-relaxed text-on-surface-variant">
+			<p class="mt-4 line-clamp-2 max-w-xl text-center text-[13.5px] leading-relaxed text-on-surface/78">
 				{effectiveDescription}
 			</p>
 		{/if}

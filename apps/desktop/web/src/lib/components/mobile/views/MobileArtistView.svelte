@@ -89,7 +89,21 @@
 	let extractedPalette = $state<CoverPalette | null>(null);
 	const palette = $derived(extractedPalette ?? fallbackCoverPalette(hue));
 	const pageAuraBg = $derived(
-		`radial-gradient(125% 65% at 50% 24%, ${rgbCss(palette.bottomRgb, mobileDark.dark ? 0.54 : 0.28)}, ${rgbCss(palette.vibrantRgb, mobileDark.dark ? 0.22 : 0.12)} 56%, transparent 100%)`
+		`radial-gradient(125% 65% at 50% 24%, ${rgbCss(palette.bottomRgb, mobileDark.dark ? (palette.isLightBottom ? 0.36 : 0.54) : 0.28)}, ${rgbCss(palette.vibrantRgb, mobileDark.dark ? 0.22 : 0.12)} 56%, transparent 100%)`
+	);
+	const topPillBg = $derived(
+		mobileDark.dark && palette.isLightTop
+			? 'rgba(12, 13, 19, 0.72)'
+			: !mobileDark.dark
+				? 'rgba(246, 246, 251, 0.86)'
+				: undefined
+	);
+	const topPillBorder = $derived(
+		mobileDark.dark && palette.isLightTop
+			? 'rgba(255, 255, 255, 0.24)'
+			: !mobileDark.dark
+				? 'rgba(17, 17, 22, 0.14)'
+				: undefined
 	);
 	const visibleTracks = $derived(showAllTracks || needle ? tracks : tracks.slice(0, 5));
 
@@ -191,7 +205,12 @@
 	></div>
 
 	<!-- Floating Translucent Overlay Topbar (< and •••) -->
-	<header class="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))]">
+	<header
+		data-light-top={palette.isLightTop ? 'true' : 'false'}
+		style:--mob-glass-pill-bg={topPillBg}
+		style:--mob-glass-pill-border={topPillBorder}
+		class="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))]"
+	>
 		<div class="flex h-[44px] items-center justify-between">
 			<button
 				type="button"

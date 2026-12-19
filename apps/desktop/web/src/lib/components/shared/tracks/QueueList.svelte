@@ -511,7 +511,9 @@
 						? 'flex items-center px-2 pt-2 pb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--mob-ink-muted)]'
 						: [
 							'flex items-center text-[10.5px] font-bold uppercase tracking-[0.08em]',
-							item.key === '__header_priority__' ? 'text-primary' : 'text-on-surface-variant/85',
+							item.key === '__header_priority__'
+								? 'text-[#b80028] dark:text-[#ff8596]'
+								: 'text-on-surface/80 dark:text-on-surface/82',
 							look.next || 'px-3 pt-2 pb-1'
 						]
 				]}
@@ -527,11 +529,15 @@
 			<li
 				role={isAndroid || mobileLook ? 'listitem' : 'row'}
 				data-queue-row={i}
+				data-queue-current={current ? 'true' : undefined}
 				class={[
 					'state group flex w-full items-center text-left transition-[colors,transform,opacity] duration-150',
 					mobileLook ? 'gap-2' : 'gap-3',
 					look.row,
-					current && 'bg-primary/12 dark:bg-primary/15 border border-primary/25',
+					current &&
+						(mobileLook
+							? 'bg-primary/14 border border-primary/30'
+							: 'bg-white/88 border border-primary/32 shadow-2xs backdrop-blur-md dark:bg-[#181116]/84 dark:border-primary/42'),
 					movable && 'cursor-grab',
 					dragFrom === i && 'opacity-30'
 				]}
@@ -547,7 +553,7 @@
 							'shrink-0 touch-none transition-opacity',
 							isAndroid
 								? 'grid size-11 -mx-1.5 place-items-center text-on-surface-variant'
-								: '-mr-1 py-2 text-on-surface-variant',
+								: '-mr-1 py-2 text-on-surface/70',
 							movable
 								? 'max-md:opacity-55 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100'
 								: 'invisible pointer-events-none'
@@ -573,12 +579,28 @@
 						{/if}
 					</span>
 					<span class="min-w-0 flex-1">
-						<span class={['block truncate', mobileLook ? 'text-[14px] font-semibold text-[var(--mob-ink-primary)]' : 'text-body-lg', current && 'text-primary font-semibold']}>{tr.title}</span>
-						<span class={['block truncate', mobileLook ? 'text-[12px] text-[var(--mob-ink-secondary)]' : 'text-body-md text-on-surface-variant']}>{tr.artist}</span>
+						<span
+							class={[
+								'block truncate',
+								mobileLook
+									? ['text-[14px] font-semibold', current ? 'text-[var(--mob-accent-crimson)]' : 'text-[var(--mob-ink-primary)]']
+									: ['text-body-lg', current ? 'font-semibold text-[#b80028] dark:text-[#ff8596]' : 'text-on-surface']
+							]}
+						>{tr.title}</span>
+						<span
+							class={[
+								'block truncate',
+								mobileLook
+									? 'text-[12px] text-[var(--mob-ink-secondary)]'
+									: current
+										? 'text-body-md text-on-surface/82 dark:text-on-surface/85'
+										: 'text-body-md text-on-surface/72 dark:text-on-surface/76'
+							]}
+						>{tr.artist}</span>
 					</span>
 				</button>
 				<div class="flex items-center gap-0.5 shrink-0 pr-0.5">
-					<span class={['text-label-md text-on-surface-variant tabular-nums md:group-hover:hidden md:group-focus-within:hidden', (isAndroid || mobileLook) && 'hidden']}>{tr.duration ? fmt(tr.duration) : ''}</span>
+					<span class={['text-label-md text-on-surface/72 dark:text-on-surface/76 tabular-nums md:group-hover:hidden md:group-focus-within:hidden', (isAndroid || mobileLook) && 'hidden']}>{tr.duration ? fmt(tr.duration) : ''}</span>
 					{#if movable}
 						<button
 							type="button"

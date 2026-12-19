@@ -40,6 +40,11 @@
 	import { appWindow } from '#lib/desktop/window.ts';
 	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
+	import {
+		extractCoverPalette,
+		getCachedCoverPalette,
+		type CoverPalette
+	} from '#lib/shared/coverPalette.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { menu } from '#lib/shared/menu.svelte.ts';
@@ -95,6 +100,27 @@
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
 	const activelyPlaying = $derived(player.playing && !waiting);
 
+	let extractedPalette = $state<CoverPalette | null>(null);
+	const palette = $derived(extractedPalette ?? getCachedCoverPalette(hdCover, cur.hue ?? 235));
+
+	$effect(() => {
+		const target = hdCover;
+		const fallbackH = cur.hue ?? 235;
+		extractedPalette = getCachedCoverPalette(target, fallbackH);
+		if (!target) return;
+		let cancelled = false;
+		void extractCoverPalette(target, fallbackH).then((extracted) => {
+			if (!cancelled) extractedPalette = extracted;
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	const brightTopInDark = $derived(mobileDark.dark && palette.isLightTop);
+	const brightRightInDark = $derived(mobileDark.dark && palette.isLightRight);
+	const darkTopInLight = $derived(!mobileDark.dark && !palette.isLightTop);
+
 	let parallaxX = $state(0);
 	let parallaxY = $state(0);
 
@@ -129,6 +155,9 @@
 <div
 	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden pb-5 select-none"
 	data-tauri-drag-region
+	data-light-top={palette.isLightTop ? 'true' : 'false'}
+	data-light-right={palette.isLightRight ? 'true' : 'false'}
+	data-light-bottom={palette.isLightBottom ? 'true' : 'false'}
 	onpointermove={handlePointerMove}
 	onpointerleave={handlePointerLeave}
 >
@@ -147,6 +176,7 @@
 				playing={activelyPlaying}
 				{parallaxX}
 				{parallaxY}
+				onpalette={(p) => (extractedPalette = p)}
 				class="size-full"
 			/>
 		</div>
@@ -169,7 +199,14 @@
 				aria-label={t('player.hidePlayer')}
 				title={t('player.hidePlayer')}
 				onclick={() => (ui.expanded = false)}
-				class="state grid size-9 shrink-0 place-items-center rounded-full border border-on-surface/10 bg-surface-container/55 text-on-surface backdrop-blur-md transition-colors hover:bg-surface-container/80 cursor-pointer"
+				class={[
+					'state grid size-9 shrink-0 place-items-center rounded-full border backdrop-blur-md transition-colors cursor-pointer',
+					brightTopInDark
+						? 'border-white/22 bg-[#101116]/78 text-white hover:bg-[#101116]/90'
+						: darkTopInLight
+							? 'border-on-surface/14 bg-white/86 text-on-surface hover:bg-white/95'
+							: 'border-on-surface/10 bg-surface-container/65 text-on-surface hover:bg-surface-container/85'
+				]}
 			>
 				<ChevronDown size={19} />
 			</button>
@@ -179,7 +216,14 @@
 		<div
 			role="group"
 			aria-label={t('player.video')}
-			class="grid h-8.5 min-w-[152px] grid-cols-2 items-center gap-1 rounded-full border border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)] p-1 backdrop-blur-xl"
+			class={[
+				'grid h-8.5 min-w-[152px] grid-cols-2 items-center gap-1 rounded-full border p-1 backdrop-blur-xl',
+				brightTopInDark
+					? 'border-white/20 bg-[#111218]/88'
+					: !mobileDark.dark
+						? 'border-on-surface/12 bg-white/88'
+						: 'border-[var(--seaow-v3-pill-border)] bg-[var(--seaow-v3-pill-bg)]'
+			]}
 		>
 			<button
 				type="button"
@@ -189,7 +233,7 @@
 					'inline-flex h-full items-center justify-center rounded-full px-3.5 text-[12px] leading-none transition-colors cursor-pointer',
 					!clipActive
 						? 'bg-[var(--seaow-v3-pill-thumb)] font-bold text-on-surface shadow-xs'
-						: 'font-medium text-on-surface-variant hover:text-on-surface'
+						: 'font-semibold text-on-surface/82 hover:text-on-surface'
 				]}
 			>
 				{t('video.song')}
@@ -203,10 +247,10 @@
 				}}
 				aria-pressed={clipActive}
 				class={[
-					'inline-flex h-full items-center justify-center rounded-full px-3.5 text-[12px] leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
+					'inline-flex h-full items-center justify-center rounded-full px-3.5 text-[12px] leading-none transition-colors disabled:pointer-events-none disabled:opacity-55 cursor-pointer',
 					clipActive
 						? 'bg-[var(--seaow-v3-pill-thumb)] font-bold text-on-surface shadow-xs'
-						: 'font-medium text-on-surface-variant hover:text-on-surface'
+						: 'font-semibold text-on-surface/82 hover:text-on-surface'
 				]}
 			>
 				{t('video.clip')}
@@ -233,8 +277,12 @@
 				class={[
 					'state inline-flex h-8 max-w-[172px] items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-none font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
-						? 'bg-primary/14 text-primary'
-						: 'text-on-surface-variant hover:bg-on-surface/[0.07] hover:text-on-surface'
+						? 'border border-primary/35 bg-white/88 text-[#b80028] backdrop-blur-md dark:bg-[#181116]/84 dark:text-[#ff8596]'
+						: brightTopInDark || brightRightInDark
+							? 'border border-white/18 bg-[#111218]/78 text-white/92 backdrop-blur-md hover:bg-[#111218]/90'
+							: !mobileDark.dark
+								? 'border border-on-surface/10 bg-white/80 text-on-surface/85 backdrop-blur-md hover:bg-white/92 hover:text-on-surface'
+								: 'text-on-surface/80 hover:bg-on-surface/[0.08] hover:text-on-surface'
 				]}
 			>
 				<span aria-hidden="true" class="size-[6px] shrink-0 rounded-full bg-[var(--seaow-color-success)]"></span>
@@ -250,8 +298,14 @@
 				title={clipActive || player.videoFloating ? t('video.window') : t('player.mini')}
 				aria-pressed={player.videoFloating}
 				class={[
-					'state grid size-8 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-35 cursor-pointer',
-					player.videoFloating ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:bg-on-surface/[0.07] hover:text-on-surface'
+					'state grid size-8 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 cursor-pointer',
+					player.videoFloating
+						? 'border border-primary/35 bg-white/88 text-[#b80028] backdrop-blur-md dark:bg-[#181116]/84 dark:text-[#ff8596]'
+						: brightTopInDark || brightRightInDark
+							? 'border border-white/18 bg-[#111218]/78 text-white/92 backdrop-blur-md hover:bg-[#111218]/90'
+							: !mobileDark.dark
+								? 'border border-on-surface/10 bg-white/80 text-on-surface/85 backdrop-blur-md hover:bg-white/92 hover:text-on-surface'
+								: 'text-on-surface/80 hover:bg-on-surface/[0.08] hover:text-on-surface'
 				]}
 			>
 				{#if clipActive || player.videoFloating}
@@ -262,7 +316,7 @@
 			</button>
 
 			{#if appWindow.available}
-				<span aria-hidden="true" class="ml-1 h-3.5 w-px shrink-0 bg-on-surface/12"></span>
+				<span aria-hidden="true" class="ml-1 h-3.5 w-px shrink-0 bg-on-surface/14"></span>
 			{/if}
 		</div>
 	</header>
@@ -541,6 +595,7 @@
 		<!-- Right Column: Open Editorial Karaoke Lyrics (`LyricsView`) or Queue (`QueueList`) -->
 		<div
 			data-no-swipe
+			data-desktop-right-contrast={palette.isLightRight ? 'elevated' : 'normal'}
 			class="@container/queue relative my-auto hidden h-full max-h-[640px] min-h-0 min-w-0 flex-col md:flex"
 		>
 			{#if tab === 'lyrics'}
@@ -561,7 +616,7 @@
 					class="flex min-h-0 flex-1 flex-col overflow-hidden"
 				>
 					<div class="flex shrink-0 items-center justify-between gap-3 px-3 pb-3">
-						<p class="text-[12px] font-bold tracking-[0.1em] uppercase text-on-surface-variant">
+						<p class="text-[12px] font-bold tracking-[0.1em] uppercase text-on-surface/86">
 							{t('mobile.queueTab')}
 						</p>
 						{#if player.upNext.length > 0}
@@ -573,7 +628,7 @@
 									player.clearUpcoming();
 									toast.show(t('toast.queueCleared'));
 								}}
-								class="state inline-flex h-7.5 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold text-on-surface-variant transition-colors hover:bg-on-surface/8 hover:text-primary cursor-pointer"
+								class="state inline-flex h-7.5 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold text-on-surface/84 transition-colors hover:bg-on-surface/10 hover:text-primary cursor-pointer"
 							>
 								<Trash2 size={14} />
 								<span>{t('queue.clear')}</span>

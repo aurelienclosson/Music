@@ -365,3 +365,192 @@ test('PlayerBar separates static inline volume from narrow-window popover and pr
     assert.doesNotMatch(src, /leading-\[1\.0[0-9]\]/, `${rel} must not use descender-clipping leading-[1.0x]`);
   }
 });
+
+async function loadCoverPaletteModule(browserGlobals = null) {
+  const paletteSrc = await readFile(new URL('../../shared/coverPalette.ts', root), 'utf8');
+  const catalogSrc = await readFile(new URL('../../shared/catalog.ts', root), 'utf8');
+  const context = vm.createContext({
+    console,
+    Uint8ClampedArray,
+    Float32Array,
+    queueMicrotask,
+    ...(browserGlobals ?? {})
+  });
+  const catalogCode = ts.transpileModule(catalogSrc, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }
+  }).outputText;
+  const paletteCode = ts.transpileModule(paletteSrc, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }
+  }).outputText;
+  const catalogMod = new vm.SourceTextModule(catalogCode, { context, identifier: 'catalog.ts' });
+  await catalogMod.link(() => {
+    throw new Error('Unexpected dependency in catalog.ts');
+  });
+  await catalogMod.evaluate();
+  const paletteMod = new vm.SourceTextModule(paletteCode, { context, identifier: 'coverPalette.ts' });
+  await paletteMod.link((spec) => {
+    if (spec === '#lib/shared/catalog.ts') return catalogMod;
+    throw new Error(`Unexpected dependency in coverPalette.ts: ${spec}`);
+  });
+  await paletteMod.evaluate();
+  return paletteMod.namespace;
+}
+
+function makePixelBuffer(width, height, painter) {
+  const buf = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a = 255] = painter(x, y);
+      const idx = (y * width + x) * 4;
+      buf[idx] = r;
+      buf[idx + 1] = g;
+      buf[idx + 2] = b;
+      buf[idx + 3] = a;
+    }
+  }
+  return buf;
+}
+
+test('coverPalette measures WCAG 2.1 zone luminance accurately on bright silver, misty-top, and dark covers and generates 64x64 pre-blurred aura', async () => {
+  const createdCanvases = [];
+  let pendingImage = null;
+  class MockImage {
+    constructor() {
+      pendingImage = this;
+    }
+    set src(val) {
+      this._src = val;
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  const mockDocument = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const c = {
+        width: 0,
+        height: 0,
+        _pixels: null,
+        getContext() {
+          return {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            drawImage() {},
+            getImageData: (_x, _y, w, h) => ({
+              data: makePixelBuffer(w, h, () => [205, 208, 212])
+            }),
+            createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+            putImageData(imgData) {
+              c._pixels = imgData.data;
+            }
+          };
+        },
+        toDataURL(mime) {
+          return `data:${mime};base64,cHJlYmx1cnJlZDY0`;
+        }
+      };
+      createdCanvases.push(c);
+      return c;
+    }
+  };
+
+  const cp = await loadCoverPaletteModule({ window: {}, document: mockDocument, Image: MockImage });
+
+  // 1. Bright silver studio cover [205, 208, 212] (e.g. Ariana Grande - My Everything)
+  const silverPixels = makePixelBuffer(32, 32, () => [205, 208, 212]);
+  const silver = cp.analyzeCoverPixels(silverPixels, 32, 32, 235);
+  assert.ok(silver.topLuminance > 0.58 && silver.topLuminance < 0.7, `Unexpected silver topLuminance: ${silver.topLuminance}`);
+  assert.ok(silver.rightLuminance > 0.58, `Unexpected silver rightLuminance: ${silver.rightLuminance}`);
+  assert.ok(silver.bottomLuminance > 0.58, `Unexpected silver bottomLuminance: ${silver.bottomLuminance}`);
+  assert.ok(silver.overallLuminance > 0.58, `Unexpected silver overallLuminance: ${silver.overallLuminance}`);
+  assert.equal(silver.isLightTop, true);
+  assert.equal(silver.isLightRight, true);
+  assert.equal(silver.isLightBottom, true);
+
+  // 2. Dark Nocturne cover [12, 14, 20]
+  const darkPixels = makePixelBuffer(32, 32, () => [12, 14, 20]);
+  const dark = cp.analyzeCoverPixels(darkPixels, 32, 32, 235);
+  assert.ok(dark.topLuminance < 0.01, `Unexpected dark topLuminance: ${dark.topLuminance}`);
+  assert.ok(dark.rightLuminance < 0.01, `Unexpected dark rightLuminance: ${dark.rightLuminance}`);
+  assert.ok(dark.bottomLuminance < 0.01, `Unexpected dark bottomLuminance: ${dark.bottomLuminance}`);
+  assert.equal(dark.isLightTop, false);
+  assert.equal(dark.isLightRight, false);
+  assert.equal(dark.isLightBottom, false);
+
+  // 3. Misty pale top sky [214, 222, 230] + dark lower subject [14, 18, 26] (e.g. Jakarta)
+  const mistyTopPixels = makePixelBuffer(32, 32, (_x, y) => (y < 8 ? [214, 222, 230] : [14, 18, 26]));
+  const misty = cp.analyzeCoverPixels(mistyTopPixels, 32, 32, 210);
+  assert.equal(misty.isLightTop, true, 'Misty top 25% band must trigger isLightTop');
+  assert.equal(misty.isLightBottom, false, 'Dark bottom 65..100% band must keep isLightBottom false');
+
+  // 4. 3-pass separable Gaussian-approx pre-blur diffuses sharp high-contrast step smoothly
+  const stepPixels = makePixelBuffer(16, 16, (x) => (x < 8 ? [10, 10, 14] : [240, 240, 245]));
+  const blurred = cp.blurRgbaGrid(stepPixels, 16, 16, 3, 1.0);
+  const midLeft = blurred[(8 * 16 + 7) * 4];
+  const midRight = blurred[(8 * 16 + 8) * 4];
+  assert.ok(midLeft > 60 && midRight < 195 && Math.abs(midRight - midLeft) < 45, 'blurRgbaGrid must smoothly diffuse hard edges');
+
+  // 5. extractCoverPalette produces a 64x64 pre-blurred auraDataUrl and caches it
+  const extracted = await cp.extractCoverPalette('https://lh3.googleusercontent.com/cover-test=w544-h544', 220);
+  assert.ok(pendingImage);
+  assert.equal(extracted.auraDataUrl, 'data:image/jpeg;base64,cHJlYmx1cnJlZDY0');
+  assert.equal(createdCanvases[1].width, 64);
+  assert.equal(createdCanvases[1].height, 64);
+  assert.equal(extracted.isLightRight, true);
+
+  // 6. WCAG AA contrast verification (>= 4.5:1) for active playing queue row & bright-silver right column
+  const nocturnePillBgLum = cp.relativeLuminance([24, 17, 22]); // #181116 frosted active row
+  const nocturneActiveTitleLum = cp.relativeLuminance([255, 133, 150]); // #ff8596
+  const daylightPillBgLum = cp.relativeLuminance([242, 242, 246]); // white/88 over silver
+  const daylightActiveTitleLum = cp.relativeLuminance([184, 0, 40]); // #b80028
+  assert.ok(cp.contrastRatio(nocturneActiveTitleLum, nocturnePillBgLum) >= 7.0, 'Nocturne active queue title must exceed WCAG AA/AAA');
+  assert.ok(cp.contrastRatio(daylightPillBgLum, daylightActiveTitleLum) >= 4.5, 'Daylight active queue title must exceed WCAG AA 4.5:1');
+});
+
+test('Skia GPU FBO elimination, zero parallax/swipe seams, and adaptive bright-cover WCAG AA hooks remain intact', async () => {
+  const [stageSrc, backdropSrc, npSrc, splitSrc, portraitSrc, landscapeSrc, queueSrc, headerSrc] = await Promise.all([
+    readFile(new URL('ui/ImmersiveCoverStage.svelte', root), 'utf8'),
+    readFile(new URL('player/NowPlayingBackdrop.svelte', root), 'utf8'),
+    readFile(new URL('player/NowPlaying.svelte', root), 'utf8'),
+    readFile(new URL('player/NowPlayingDesktopSplit.svelte', root), 'utf8'),
+    readFile(new URL('player/NowPlayingMobilePortrait.svelte', root), 'utf8'),
+    readFile(new URL('player/NowPlayingMobileLandscape.svelte', root), 'utf8'),
+    readFile(new URL('tracks/QueueList.svelte', root), 'utf8'),
+    readFile(new URL('navigation/CollectionHeader.svelte', root), 'utf8')
+  ]);
+
+  // 1. Zero real-time CSS blur filters on 1200x1200 img layers, zero mix-blend-mode, zero outer multi-layer mask FBO
+  const stripComments = (s) => s.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const stageCode = stripComments(stageSrc);
+  const backdropCode = stripComments(backdropSrc);
+  assert.doesNotMatch(stageCode, /filter:\s*blur\(|blur-\[/, 'ImmersiveCoverStage must use zero runtime CSS blur filters');
+  assert.doesNotMatch(backdropCode, /filter:\s*blur\(|blur-\[/, 'NowPlayingBackdrop must use zero runtime CSS blur filters');
+  assert.doesNotMatch(stageCode, /mix-blend-mode/, 'ImmersiveCoverStage must avoid full-bleed mix-blend-mode FBO readbacks');
+  assert.doesNotMatch(stageCode, /ics-outer-bottom-melt/, 'Outer .ics-root container must not carry a multi-layer mask FBO');
+  assert.doesNotMatch(backdropCode, /np-wash|np-orb-img/, 'NowPlayingBackdrop must not mount 3 blurred 1200x1200 img layers');
+  assert.match(backdropCode, /stageOwnsArtwork/, 'NowPlayingBackdrop must suppress redundant aura img when stage owns artwork');
+  assert.match(npSrc, /style:contain="layout paint"/, 'NowPlaying root overlay must set contain: layout paint to prevent Android WebView zombie textures');
+
+  // 2. Zero motion / parallax seams ("cassure")
+  assert.match(stageCode, /ics-aura-field\s+absolute\s+-inset-8/, 'Plane 1 .ics-aura-field must overscan by -inset-8 (-32px)');
+  assert.doesNotMatch(stageCode, /ics-aura-field\s+absolute\s+inset-0/, 'Plane 1 .ics-aura-field must not use inset-0');
+  assert.match(stageCode, /ics-caustic-sheen[\s\S]{0,60}-inset-\[12%\]/, '.ics-caustic-sheen must overscan by -inset-[12%]');
+  assert.match(stageCode, /\.ics-living-cover\s*\{[\s\S]*?transform-origin:\s*50%\s+50%/, '.ics-living-cover must center transform-origin at 50% 50%');
+  const coverScales = [...stageCode.match(/keyframes\s+icsCoverLife\s*\{[\s\S]*?\n\t\}/)[0].matchAll(/scale3d\(([0-9.]+)/g)].map((m) => Number(m[1]));
+  assert.ok(coverScales.length >= 3 && coverScales.every((s) => s >= 1.065), `All icsCoverLife scales must be >= 1.065, got ${coverScales}`);
+  assert.doesNotMatch(stageCode, /h-\[18%\]\s+overflow-hidden/, 'Mobile player unmasked h-[18%] top mirror band must remain removed');
+  assert.doesNotMatch(stageCode, /mt-\[max\(6px,env\(safe-area-inset-top/, 'Mobile player sharp cover must start flush at top: 0');
+  assert.match(stageCode, /ics-mask-mobile-swipe/, 'Mobile player must feather horizontal edges during swipe dragX !== 0');
+  assert.match(stageCode, /ics-mask-desktop-player-top-feather/, 'Desktop player must feather/overscan top edge during downward parallaxY > 0');
+
+  // 3. Required data-* hooks & adaptive bright-cover WCAG AA contrast wiring
+  assert.match(stageCode, /data-immersive-cover-stage/);
+  assert.match(stageCode, /data-immersive-sharp-cover/);
+  assert.match(splitSrc, /data-desktop-focal-artwork="full-bleed"/);
+  assert.match(portraitSrc, /data-mobile-np-uncropped-stage="full-bleed"/);
+  for (const s of [stageCode, backdropCode, splitSrc, portraitSrc, landscapeSrc, headerSrc]) {
+    assert.match(s, /data-light-top=/);
+  }
+  assert.match(queueSrc, /dark:bg-\[#181116\]\/84/);
+  assert.match(queueSrc, /dark:text-\[#ff8596\]/);
+});
+

@@ -2,12 +2,13 @@
   Shared Full-Bleed Animated Cover Wallpaper Stage (`ImmersiveCoverStage.svelte`).
   Eliminates boxed rounded-square cover cards across Expanded Player (Desktop & Mobile),
   Artist, Album, Playlist, and Home Spotlight Hero surfaces:
-  - Extracts the cover's real top, bottom, and vibrant RGB colors via `coverPalette.ts`.
-  - Renders 100% uncropped `1200x1200` HD sharp artwork bleeding edge-to-edge (`border-radius: 0`),
-    seamlessly extended into widescreen viewports via pixel-matched mirrored lateral/top atmospheric wings
-    and feathered 2D dissolve masks so faces and subjects are never chopped.
-  - Animates the visible sharp artwork itself with organic 60/120 Hz GPU Ken-Burns breathing,
-    subtle desktop 3D pointer parallax, counter-flowing liquid aura waves, and a soft specular light veil.
+  - Extracts real cover zone RGBs, WCAG 2.1 zone luminances (`isLightTop`, `isLightRight`, `isLightBottom`),
+    and a pre-blurred `64x64` aura data URL via `coverPalette.ts`.
+  - Uses GPU-cheap CSS radial gradients + hardware bilinear upscaling of the `64x64` pre-blurred aura
+    (zero CSS `filter: blur()` on `1200x1200` `<img>` layers, zero `mix-blend-mode`, zero outer container mask FBO).
+  - Overscans Plane 1 (`-inset-8`), Plane 2 Ken-Burns (`scale >= 1.065`, `transform-origin: 50% 50%`),
+    and `.ics-caustic-sheen` (`-inset-[12%]`), while feathering horizontal swipe edges on Mobile so
+    pointer parallax and track swipes never expose motion seams ("cassure").
 -->
 <script lang="ts">
 	import { fade } from 'svelte/transition';
@@ -114,18 +115,32 @@
 		}
 	}
 
+	const brightOverallInDark = $derived(dark && palette.overallLuminance >= 0.28);
 	const canvasAnchor = $derived(dark ? palette.darkCanvasRgb : palette.lightCanvasRgb);
-	const topCss = $derived(rgbCss(palette.topRgb, dark ? 0.62 : 0.34));
-	const bottomCss = $derived(rgbCss(palette.bottomRgb, dark ? 0.78 : 0.38));
-	const vibrantCss = $derived(rgbCss(palette.vibrantRgb, dark ? 0.46 : 0.28));
+	const topCss = $derived(rgbCss(palette.topRgb, dark ? (palette.isLightTop ? 0.42 : 0.62) : 0.34));
+	const rightCss = $derived(rgbCss(palette.rightRgb, dark ? (palette.isLightRight ? 0.34 : 0.52) : 0.3));
+	const bottomCss = $derived(rgbCss(palette.bottomRgb, dark ? (palette.isLightBottom ? 0.46 : 0.76) : 0.38));
+	const vibrantCss = $derived(rgbCss(palette.vibrantRgb, dark ? (brightOverallInDark ? 0.36 : 0.48) : 0.28));
+	const vibrantSheenCss = $derived(rgbCss(palette.vibrantRgb, dark ? 0.16 : 0.12));
 	const anchorSolidCss = $derived(rgbCss(canvasAnchor, 1));
-	const anchorMidCss = $derived(rgbCss(canvasAnchor, dark ? 0.76 : 0.82));
-	const anchorSoftCss = $derived(rgbCss(canvasAnchor, dark ? 0.24 : 0.3));
+	const anchorMidCss = $derived(rgbCss(canvasAnchor, dark ? 0.8 : 0.84));
+	const anchorSoftCss = $derived(rgbCss(canvasAnchor, dark ? 0.3 : 0.34));
 
 	const pxShift = $derived((parallaxX * 9).toFixed(2));
 	const pyShift = $derived((parallaxY * 7).toFixed(2));
 	const bgPxShift = $derived((parallaxX * -14).toFixed(2));
 	const bgPyShift = $derived((parallaxY * -10).toFixed(2));
+
+	const showPreBlurredAura = $derived(
+		Boolean(palette.auraDataUrl) &&
+			!imgFailed &&
+			(variant === 'desktopHeader' || variant === 'desktopPlayer' || variant === 'heroCard')
+	);
+
+	const swipingHorizontally = $derived(variant === 'mobilePlayer' && Math.abs(dragX) > 0.5);
+	const desktopParallaxDown = $derived(
+		(variant === 'desktopPlayer' || variant === 'desktopHeader') && parallaxY > 0.02
+	);
 
 	const mosaicHues = $derived.by(() => {
 		if (!mosaic || mosaic.length === 0) return null;
@@ -138,108 +153,148 @@
 					(mosaic[3] ?? mosaic[0] + 230) % 360
 				];
 	});
+
+	const plane1Gradient = $derived.by(() => {
+		if (variant === 'mobileHeader' || variant === 'mobilePlayer') {
+			return 'radial-gradient(110% 68% at 50% 16%, var(--ics-top) 0%, transparent 66%), radial-gradient(92% 58% at 24% 44%, var(--ics-vibrant) 0%, transparent 64%), radial-gradient(96% 58% at 78% 46%, var(--ics-bottom) 0%, transparent 64%)';
+		}
+		if (variant === 'desktopPlayer') {
+			return 'radial-gradient(115% 90% at 38% 16%, var(--ics-top) 0%, transparent 72%), radial-gradient(95% 85% at 22% 62%, var(--ics-vibrant) 0%, transparent 74%), radial-gradient(105% 88% at 78% 68%, var(--ics-right) 0%, transparent 76%)';
+		}
+		return 'radial-gradient(115% 90% at 50% 12%, var(--ics-top) 0%, transparent 68%), radial-gradient(95% 85% at 24% 68%, var(--ics-vibrant) 0%, transparent 72%), radial-gradient(110% 90% at 78% 78%, var(--ics-bottom) 0%, transparent 76%), var(--ics-anchor)';
+	});
+
+	const desktopPlayerVeil = $derived.by(() => {
+		if (dark) {
+			const topA = palette.isLightTop ? 0.62 : 0.3;
+			const botMidA = palette.isLightBottom ? 0.78 : 0.58;
+			const botEndA = palette.isLightBottom ? 0.92 : 0.82;
+			const horiz = palette.isLightRight
+				? 'linear-gradient(90deg, rgba(8, 9, 13, 0.08) 0%, rgba(8, 9, 13, 0.28) 32%, rgba(8, 9, 13, 0.82) 54%, rgba(8, 9, 13, 0.92) 100%)'
+				: 'linear-gradient(90deg, transparent 0%, transparent 34%, rgba(8, 9, 13, 0.44) 56%, rgba(8, 9, 13, 0.72) 100%)';
+			const vert = `linear-gradient(180deg, rgba(8, 8, 12, ${topA}) 0%, transparent 19%, transparent 48%, rgba(8, 8, 12, ${botMidA}) 78%, rgba(8, 8, 12, ${botEndA}) 100%)`;
+			return `${horiz}, ${vert}`;
+		}
+		const needStrongLightVeil = !palette.isLightRight || palette.rightLuminance < 0.65;
+		const topA = !palette.isLightTop ? 0.58 : 0.34;
+		const botMidA = palette.bottomLuminance < 0.65 ? 0.84 : 0.64;
+		const botEndA = palette.bottomLuminance < 0.65 ? 0.93 : 0.84;
+		const horiz = needStrongLightVeil
+			? 'linear-gradient(90deg, transparent 0%, rgba(248, 248, 251, 0.26) 32%, rgba(248, 248, 251, 0.85) 54%, rgba(248, 248, 251, 0.93) 100%)'
+			: 'linear-gradient(90deg, transparent 0%, rgba(248, 248, 251, 0.16) 34%, rgba(248, 248, 251, 0.72) 56%, rgba(248, 248, 251, 0.85) 100%)';
+		const vert = `linear-gradient(180deg, rgba(248, 248, 251, ${topA}) 0%, transparent 19%, transparent 48%, rgba(248, 248, 251, ${botMidA}) 78%, rgba(248, 248, 251, ${botEndA}) 100%)`;
+		return `${horiz}, ${vert}`;
+	});
+
+	const desktopHeaderVeil = $derived.by(() => {
+		if (dark) {
+			const topA = palette.isLightTop ? 0.54 : 0.32;
+			const midA = palette.isLightBottom ? 0.56 : 0.28;
+			const lowA = palette.isLightBottom ? 0.88 : 0.82;
+			return `linear-gradient(180deg, rgba(8, 8, 12, ${topA}) 0%, rgba(8, 8, 12, 0.08) 22%, rgba(8, 8, 12, ${midA}) 54%, rgba(9, 9, 13, ${lowA}) 80%, var(--seaow-color-background, #09090d) 100%)`;
+		}
+		const topA = !palette.isLightTop ? 0.5 : 0.34;
+		const midA = palette.bottomLuminance < 0.62 ? 0.58 : 0.36;
+		const lowA = palette.bottomLuminance < 0.62 ? 0.9 : 0.86;
+		return `linear-gradient(180deg, rgba(248, 248, 251, ${topA}) 0%, rgba(248, 248, 251, 0.1) 22%, rgba(248, 248, 251, ${midA}) 54%, rgba(248, 248, 251, ${lowA}) 80%, var(--seaow-color-background, #f8f8fa) 100%)`;
+	});
+
+	const mobileTopVeil = $derived.by(() => {
+		if (dark) {
+			return palette.isLightTop
+				? 'linear-gradient(180deg, rgba(6, 7, 12, 0.66) 0%, rgba(6, 7, 12, 0.34) 54%, transparent 100%)'
+				: 'linear-gradient(180deg, rgba(6, 7, 11, 0.38) 0%, rgba(6, 7, 11, 0.14) 54%, transparent 100%)';
+		}
+		return !palette.isLightTop
+			? 'linear-gradient(180deg, rgba(250, 250, 253, 0.56) 0%, rgba(250, 250, 253, 0.22) 54%, transparent 100%)'
+			: 'linear-gradient(180deg, rgba(252, 252, 254, 0.4) 0%, transparent 100%)';
+	});
 </script>
 
 <div
 	data-immersive-cover-stage={variant}
 	data-immersive-shape={shape}
 	data-playing={playing ? 'true' : 'false'}
+	data-light-top={palette.isLightTop ? 'true' : 'false'}
+	data-light-right={palette.isLightRight ? 'true' : 'false'}
+	data-light-bottom={palette.isLightBottom ? 'true' : 'false'}
 	class={[
 		'ics-root pointer-events-none relative overflow-hidden select-none',
-		(variant === 'mobilePlayer' || variant === 'mobileHeader') && 'ics-outer-bottom-melt',
 		klass
 	]}
 	style:--ics-top={topCss}
+	style:--ics-right={rightCss}
 	style:--ics-bottom={bottomCss}
 	style:--ics-vibrant={vibrantCss}
+	style:--ics-vibrant-sheen={vibrantSheenCss}
 	style:--ics-anchor={anchorSolidCss}
 	style:--ics-anchor-mid={anchorMidCss}
 	style:--ics-anchor-soft={anchorSoftCss}
+	style:--ics-lum-top={palette.topLuminance.toFixed(3)}
+	style:--ics-lum-right={palette.rightLuminance.toFixed(3)}
+	style:--ics-lum-bottom={palette.bottomLuminance.toFixed(3)}
 >
-	<!-- Plane 1: Live Extracted RGB Atmospheric Field + Counter-Flowing Liquid Aura Waves -->
+	<!-- Plane 1: Overscanned (-inset-8 = -32px) Live RGB Atmospheric Field + Zero-FBO Pre-Blurred 64x64 Aura -->
 	<div
-		class="ics-aura-field absolute inset-0"
+		class="ics-aura-field absolute -inset-8"
 		style:transform={parallaxX !== 0 || parallaxY !== 0
 			? `translate3d(${bgPxShift}px, ${bgPyShift}px, 0)`
 			: undefined}
 	>
 		<div
 			class="absolute inset-0 transition-[background] duration-700"
-			style:background={variant === 'desktopPlayer' || variant === 'mobilePlayer' || variant === 'mobileHeader'
-				? 'radial-gradient(115% 90% at 50% 14%, var(--ics-top) 0%, transparent 72%), radial-gradient(95% 85% at 24% 62%, var(--ics-vibrant) 0%, transparent 74%), radial-gradient(110% 90% at 78% 72%, var(--ics-bottom) 0%, transparent 78%)'
-				: 'radial-gradient(115% 90% at 50% 12%, var(--ics-top) 0%, transparent 68%), radial-gradient(95% 85% at 24% 68%, var(--ics-vibrant) 0%, transparent 72%), radial-gradient(110% 90% at 78% 78%, var(--ics-bottom) 0%, transparent 76%), var(--ics-anchor)'}
+			style:background={plane1Gradient}
 		></div>
 
-		{#key activeSrc}
-			{#if activeSrc && !imgFailed}
-				<img
-					in:fade={{ duration: 420 }}
-					src={activeSrc}
-					alt=""
-					decoding="async"
-					draggable="false"
-					class={[
-						'ics-liquid-a absolute -inset-[14%] h-[128%] w-[128%] max-w-none object-cover',
-						dark ? 'opacity-68' : 'opacity-46'
-					]}
-				/>
-				<img
-					src={activeSrc}
-					alt=""
-					decoding="async"
-					draggable="false"
-					class={[
-						'ics-liquid-b absolute -inset-[16%] h-[132%] w-[132%] max-w-none object-cover',
-						dark ? 'opacity-46' : 'opacity-32'
-					]}
-				/>
-			{:else if mosaicHues}
-				<div class="ics-liquid-a grid size-full scale-125 grid-cols-2 grid-rows-2 blur-[48px] opacity-75">
-					{#each mosaicHues as mh, idx (idx)}
-						<div class="size-full" style:background={mosaicField(mh)}></div>
-					{/each}
-				</div>
-			{/if}
-		{/key}
+		{#if showPreBlurredAura && palette.auraDataUrl}
+			<img
+				src={palette.auraDataUrl}
+				alt=""
+				decoding="async"
+				draggable="false"
+				data-immersive-preblurred-aura
+				class={[
+					'absolute -inset-[6%] h-[112%] w-[112%] max-w-none object-cover transition-opacity duration-700',
+					dark
+						? brightOverallInDark
+							? 'opacity-36'
+							: 'opacity-58'
+						: 'opacity-38'
+				]}
+			/>
+		{:else if mosaicHues}
+			<div
+				class="ics-liquid-a absolute -inset-[10%] opacity-72"
+				style:background="radial-gradient(72% 72% at 24% 26%, hsl({mosaicHues[0]} 76% 52% / 0.55) 0%, transparent 70%), radial-gradient(72% 72% at 76% 28%, hsl({mosaicHues[1]} 74% 48% / 0.48) 0%, transparent 70%), radial-gradient(74% 74% at 26% 74%, hsl({mosaicHues[2]} 72% 46% / 0.46) 0%, transparent 72%), radial-gradient(74% 74% at 76% 76%, hsl({mosaicHues[3]} 74% 44% / 0.5) 0%, transparent 72%)"
+			></div>
+		{/if}
 
-		<!-- Pixel-matched mirrored top & lateral wings so 1:1 covers expand edge-to-edge with 0% cropping -->
-		{#if variant === 'mobilePlayer' && activeSrc && !imgFailed}
-			<div class="absolute inset-x-0 top-0 h-[18%] overflow-hidden opacity-75">
-				<img
-					src={activeSrc}
-					alt=""
-					decoding="async"
-					draggable="false"
-					class="size-full -scale-y-100 scale-x-110 object-cover object-top blur-[22px] saturate-[1.35]"
-				/>
-			</div>
-		{/if}
-		{#if (variant === 'desktopHeader' || variant === 'desktopPlayer' || variant === 'heroCard') && activeSrc && !imgFailed && shape !== 'wide'}
-			<div class="ics-wing-left absolute inset-y-0 left-0 w-[52%] opacity-65">
-				<img
-					src={activeSrc}
-					alt=""
-					decoding="async"
-					draggable="false"
-					class="size-full -scale-x-100 scale-y-115 object-cover object-left blur-[36px] saturate-[1.35]"
-				/>
-			</div>
-			<div class="ics-wing-right absolute inset-y-0 right-0 w-[52%] opacity-65">
-				<img
-					src={activeSrc}
-					alt=""
-					decoding="async"
-					draggable="false"
-					class="size-full -scale-x-100 scale-y-115 object-cover object-right blur-[36px] saturate-[1.35]"
-				/>
-			</div>
-		{/if}
+		<!-- GPU-cheap CSS radial gradient counter-flowing liquid waves (zero 1200x1200 blur FBOs, zero mix-blend-mode) -->
+		<div
+			aria-hidden="true"
+			class={[
+				'ics-liquid-a absolute -inset-[12%]',
+				dark ? (brightOverallInDark ? 'opacity-42' : 'opacity-68') : 'opacity-48'
+			]}
+			style:background="radial-gradient(62% 58% at 32% 30%, var(--ics-vibrant) 0%, transparent 70%), radial-gradient(58% 54% at 72% 66%, var(--ics-top) 0%, transparent 72%)"
+		></div>
+		<div
+			aria-hidden="true"
+			class={[
+				'ics-liquid-b absolute -inset-[14%]',
+				dark ? (brightOverallInDark ? 'opacity-34' : 'opacity-54') : 'opacity-38'
+			]}
+			style:background="radial-gradient(60% 56% at 68% 28%, var(--ics-right) 0%, transparent 70%), radial-gradient(64% 58% at 34% 72%, var(--ics-bottom) 0%, transparent 72%)"
+		></div>
 	</div>
 
-	<!-- Plane 2: Borderless Full-Bleed Sharp 1200x1200 HD Living Cover (Zero Box, Zero Hard Corners, Zero Cropped Faces) -->
+	<!-- Plane 2: Borderless Full-Bleed Sharp 1200x1200 HD Living Cover (Overscanned Top on Desktop, Flush Top:0 on Mobile) -->
 	<div
 		class={[
-			'relative z-10 flex size-full',
+			'relative z-10 flex w-full',
+			variant === 'desktopPlayer' || variant === 'desktopHeader'
+				? '-top-3 h-[calc(100%+12px)]'
+				: 'h-full',
 			variant === 'heroCard'
 				? 'items-stretch justify-end'
 				: variant === 'desktopPlayer'
@@ -265,7 +320,8 @@
 						variant === 'mobilePlayer' &&
 							(shape === 'wide'
 								? 'flex h-full w-full items-center justify-center ics-mask-mobile-wide'
-								: 'mt-[max(6px,env(safe-area-inset-top,0px))] aspect-square max-h-[94%] w-full ics-mask-mobile-player'),
+								: 'aspect-square max-h-[96%] w-full ics-mask-mobile-player'),
+						swipingHorizontally && 'ics-mask-mobile-swipe',
 						variant === 'mobileHeader' &&
 							(shape === 'wide'
 								? 'flex h-full w-full items-center justify-center ics-mask-mobile-wide'
@@ -277,7 +333,10 @@
 						variant === 'desktopPlayer' &&
 							(shape === 'wide'
 								? 'flex h-[76%] w-full items-center justify-center ics-mask-desktop-player-wide'
-								: 'aspect-square h-[min(74dvh,640px)] max-h-[88%] max-w-full ics-mask-desktop-player'),
+								: [
+										'aspect-square h-[min(75dvh,648px)] max-h-[89%] max-w-full',
+										desktopParallaxDown ? 'ics-mask-desktop-player-top-feather' : 'ics-mask-desktop-player'
+									]),
 						variant === 'heroCard' &&
 							(shape === 'wide'
 								? 'h-full w-[78%] ics-mask-hero'
@@ -310,8 +369,8 @@
 							: undefined}
 					/>
 
-					<!-- Living specular water/light caustic veil gliding gently over the sharp cover -->
-					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute inset-0"></div>
+					<!-- Overscanned (-inset-[12%]) specular light veil without mix-blend-mode so motion never slips an edge -->
+					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute -inset-[12%]"></div>
 				</div>
 			{:else if mosaicHues}
 				<div
@@ -322,8 +381,9 @@
 							: variant === 'desktopHeader'
 								? 'aspect-square h-full max-w-full ics-mask-desktop-radial'
 								: variant === 'desktopPlayer'
-									? 'aspect-square h-[min(74dvh,640px)] max-h-[88%] max-w-full ics-mask-desktop-player'
-									: 'size-full ics-mask-mobile-bleed'
+									? 'aspect-square h-[min(75dvh,648px)] max-h-[89%] max-w-full ics-mask-desktop-player'
+									: 'size-full ics-mask-mobile-bleed',
+						swipingHorizontally && 'ics-mask-mobile-swipe'
 					]}
 				>
 					<div class="ics-living-cover grid size-full grid-cols-2 grid-rows-2">
@@ -331,7 +391,7 @@
 							<div class="size-full" style:background={mosaicField(mh)}></div>
 						{/each}
 					</div>
-					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute inset-0"></div>
+					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute -inset-[12%]"></div>
 				</div>
 			{:else}
 				<!-- Procedural living harmonic artwork stage when a track has no external cover URL -->
@@ -343,44 +403,54 @@
 							: variant === 'desktopHeader'
 								? 'aspect-square h-full max-w-full ics-mask-desktop-radial'
 								: variant === 'desktopPlayer'
-									? 'aspect-square h-[min(74dvh,640px)] max-h-[88%] max-w-full ics-mask-desktop-player'
-									: 'size-full ics-mask-mobile-bleed'
+									? 'aspect-square h-[min(75dvh,648px)] max-h-[89%] max-w-full ics-mask-desktop-player'
+									: 'size-full ics-mask-mobile-bleed',
+						swipingHorizontally && 'ics-mask-mobile-swipe'
 					]}
 				>
 					<div
 						class="ics-living-cover size-full"
 						style:background="radial-gradient(circle at 38% 34%, hsl({hue} 82% 58% / 0.85) 0%, hsl({(hue + 38) % 360} 72% 38% / 0.62) 44%, hsl({(hue + 82) % 360} 58% 18% / 0.88) 100%)"
 					></div>
-					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute inset-0"></div>
+					<div aria-hidden="true" class="ics-caustic-sheen pointer-events-none absolute -inset-[12%]"></div>
 				</div>
 			{/if}
 		{/key}
 	</div>
 
-	<!-- Plane 3: Top Chrome Contrast Veil & Seamless Atmospheric Readability Dissolve (Zero Opaque Seams) -->
-	{#if variant === 'mobilePlayer' || variant === 'mobileHeader'}
+	<!-- Plane 3: Adaptive Zone-Aware Chrome Veil & Seamless Anchor Dissolve (Zero Outer Container Mask FBO) -->
+	{#if variant === 'mobilePlayer'}
 		<div
 			aria-hidden="true"
-			class="pointer-events-none absolute inset-x-0 top-0 z-20 h-24"
-			style:background={dark
-				? 'linear-gradient(180deg, rgba(6, 7, 11, 0.36) 0%, transparent 100%)'
-				: 'linear-gradient(180deg, rgba(252, 252, 254, 0.38) 0%, transparent 100%)'}
+			class="pointer-events-none absolute inset-x-0 top-0 z-20 h-32 transition-[background] duration-500"
+			style:background={mobileTopVeil}
+		></div>
+		<div
+			aria-hidden="true"
+			class={[
+				'pointer-events-none absolute inset-x-0 bottom-0 z-20 transition-[background,height] duration-500',
+				dark && palette.isLightBottom ? 'h-[54%]' : 'h-[42%]'
+			]}
+			style:background="linear-gradient(180deg, transparent 0%, var(--ics-anchor-soft) 44%, var(--ics-anchor-mid) 76%, var(--ics-anchor) 100%)"
+		></div>
+	{:else if variant === 'mobileHeader'}
+		<div
+			aria-hidden="true"
+			class="pointer-events-none absolute inset-x-0 top-0 z-20 h-28 transition-[background] duration-500"
+			style:background={mobileTopVeil}
 		></div>
 	{:else if variant === 'desktopHeader'}
 		<div
 			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 z-20"
-			style:background={dark
-				? 'linear-gradient(180deg, rgba(8, 8, 12, 0.32) 0%, rgba(8, 8, 12, 0.04) 22%, rgba(8, 8, 12, 0.28) 56%, rgba(9, 9, 13, 0.82) 82%, var(--seaow-color-background, #09090d) 100%)'
-				: 'linear-gradient(180deg, rgba(248, 248, 251, 0.34) 0%, rgba(248, 248, 251, 0.06) 22%, rgba(248, 248, 251, 0.34) 56%, rgba(248, 248, 251, 0.86) 82%, var(--seaow-color-background, #f8f8fa) 100%)'}
+			class="pointer-events-none absolute inset-0 z-20 transition-[background] duration-500"
+			style:background={desktopHeaderVeil}
 		></div>
 	{:else if variant === 'desktopPlayer'}
 		<div
 			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 z-20"
-			style:background={dark
-				? 'linear-gradient(180deg, rgba(8, 8, 12, 0.28) 0%, transparent 18%, transparent 52%, rgba(8, 8, 12, 0.56) 82%, rgba(8, 8, 12, 0.78) 100%)'
-				: 'linear-gradient(180deg, rgba(248, 248, 251, 0.32) 0%, transparent 18%, transparent 52%, rgba(248, 248, 251, 0.62) 82%, rgba(248, 248, 251, 0.82) 100%)'}
+			data-desktop-player-readability-veil
+			class="pointer-events-none absolute inset-0 z-20 transition-[background] duration-500"
+			style:background={desktopPlayerVeil}
 		></div>
 	{:else if variant === 'heroCard'}
 		<div
@@ -392,32 +462,27 @@
 </div>
 
 <style>
-	/* Feathered lateral wings so side reflections fade smoothly to 0% alpha toward center with zero clip line */
-	.ics-wing-left {
-		-webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.72) 52%, transparent 96%);
-		mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.72) 52%, transparent 96%);
-	}
-
-	.ics-wing-right {
-		-webkit-mask-image: linear-gradient(270deg, #000 0%, rgba(0, 0, 0, 0.72) 52%, transparent 96%);
-		mask-image: linear-gradient(270deg, #000 0%, rgba(0, 0, 0, 0.72) 52%, transparent 96%);
-	}
-
-	/* Outer alpha dissolve on mobile overlays so the bottom boundary reaches true 0.000 opacity with zero seam */
-	.ics-outer-bottom-melt {
-		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.52) 84%, rgba(0, 0, 0, 0.14) 94%, transparent 100%);
-		mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.52) 84%, rgba(0, 0, 0, 0.14) 94%, transparent 100%);
-	}
-
-	/* Feathered 2D dissolve masks — guaranteed 0.000 alpha at all internal boundaries */
+	/* Single-layer feathered masks strictly on `.ics-focal-wrap` (zero outer multi-layer `.ics-root` mask FBO!) */
 	.ics-mask-mobile-player {
-		-webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, #000 11%, #000 68%, rgba(0, 0, 0, 0.56) 85%, transparent 100%);
-		mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, #000 11%, #000 68%, rgba(0, 0, 0, 0.56) 85%, transparent 100%);
+		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
+		mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
+	}
+
+	/* Horizontal + vertical edge feathering during Mobile cover swipe so dragging never shows a hard vertical cut */
+	.ics-mask-mobile-swipe {
+		-webkit-mask-image:
+			linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.68) 7%, #000 16%, #000 84%, rgba(0, 0, 0, 0.68) 93%, transparent 100%),
+			linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
+		-webkit-mask-composite: source-in;
+		mask-image:
+			linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.68) 7%, #000 16%, #000 84%, rgba(0, 0, 0, 0.68) 93%, transparent 100%),
+			linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
+		mask-composite: intersect;
 	}
 
 	.ics-mask-mobile-bleed {
-		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 68%, rgba(0, 0, 0, 0.58) 85%, transparent 100%);
-		mask-image: linear-gradient(180deg, #000 0%, #000 68%, rgba(0, 0, 0, 0.58) 85%, transparent 100%);
+		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
+		mask-image: linear-gradient(180deg, #000 0%, #000 66%, rgba(0, 0, 0, 0.54) 84%, transparent 100%);
 	}
 
 	.ics-mask-mobile-wide {
@@ -425,7 +490,7 @@
 		mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.72) 14%, #000 25%, #000 72%, rgba(0, 0, 0, 0.48) 88%, transparent 100%);
 	}
 
-	/* 2D Intersected Linear Feather Masks: reaches strict 0.000 alpha at x=0%, x=100%, and y=100% (zero vertical edges) */
+	/* 2D Intersected Linear Feather Masks: reaches strict 0.000 alpha at x=0%, x=100%, and y=100% */
 	.ics-mask-desktop-radial {
 		-webkit-mask-image:
 			linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 14%, #000 28%, #000 72%, rgba(0, 0, 0, 0.45) 86%, transparent 100%),
@@ -453,6 +518,18 @@
 		mask-composite: intersect;
 	}
 
+	/* Top 0% -> 8% smooth feather when downward cursor parallax is active so top edge never drops below y=0 */
+	.ics-mask-desktop-player-top-feather {
+		-webkit-mask-image:
+			linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.72) 8%, #000 18%, #000 62%, rgba(0, 0, 0, 0.44) 82%, transparent 100%),
+			linear-gradient(180deg, transparent 0%, #000 8%, #000 56%, rgba(0, 0, 0, 0.45) 79%, transparent 100%);
+		-webkit-mask-composite: source-in;
+		mask-image:
+			linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.72) 8%, #000 18%, #000 62%, rgba(0, 0, 0, 0.44) 82%, transparent 100%),
+			linear-gradient(180deg, transparent 0%, #000 8%, #000 56%, rgba(0, 0, 0, 0.45) 79%, transparent 100%);
+		mask-composite: intersect;
+	}
+
 	.ics-mask-desktop-player-wide {
 		-webkit-mask-image:
 			linear-gradient(90deg, transparent 0%, #000 12%, #000 66%, transparent 100%),
@@ -475,32 +552,28 @@
 		mask-composite: intersect;
 	}
 
-	/* Living GPU animations on both the sharp cover and surrounding liquid aura */
+	/* Pure transform-only GPU animations (zero filter: blur(), zero mix-blend-mode) */
 	.ics-liquid-a {
-		filter: blur(42px) saturate(1.62);
 		will-change: transform;
-		animation: icsLiquidWaveA 12s ease-in-out infinite alternate;
+		animation: icsLiquidWaveA 13s ease-in-out infinite alternate;
 	}
 
 	.ics-liquid-b {
-		filter: blur(54px) saturate(1.72);
-		mix-blend-mode: screen;
 		will-change: transform;
-		animation: icsLiquidWaveB 16s ease-in-out infinite alternate;
+		animation: icsLiquidWaveB 17s ease-in-out infinite alternate;
 	}
 
 	.ics-living-cover {
 		will-change: transform;
-		transform-origin: 50% 38%;
+		transform-origin: 50% 50%;
 		animation: icsCoverLife 11s cubic-bezier(0.42, 0, 0.58, 1) infinite alternate;
 	}
 
 	.ics-caustic-sheen {
 		background:
-			radial-gradient(65% 55% at 28% 26%, rgba(255, 255, 255, 0.22) 0%, transparent 66%),
-			radial-gradient(58% 50% at 76% 68%, var(--ics-vibrant) 0%, transparent 70%);
-		mix-blend-mode: soft-light;
-		opacity: 0.72;
+			radial-gradient(56% 48% at 28% 26%, rgba(255, 255, 255, 0.12) 0%, transparent 64%),
+			radial-gradient(52% 46% at 74% 68%, var(--ics-vibrant-sheen) 0%, transparent 68%);
+		opacity: 0.85;
 		will-change: transform, opacity;
 		animation: icsCausticFlow 8.5s ease-in-out infinite alternate;
 	}
@@ -514,42 +587,42 @@
 
 	@keyframes icsCoverLife {
 		0% {
-			transform: scale3d(1.02, 1.02, 1) translate3d(-0.9%, -0.6%, 0);
+			transform: scale3d(1.065, 1.065, 1) translate3d(-1%, -0.8%, 0);
 		}
 		50% {
-			transform: scale3d(1.068, 1.068, 1) translate3d(0.8%, -1.1%, 0);
+			transform: scale3d(1.094, 1.094, 1) translate3d(0.9%, -1.1%, 0);
 		}
 		100% {
-			transform: scale3d(1.045, 1.045, 1) translate3d(1.1%, 0.8%, 0);
+			transform: scale3d(1.074, 1.074, 1) translate3d(1.1%, 0.9%, 0);
 		}
 	}
 
 	@keyframes icsLiquidWaveA {
 		0% {
-			transform: translate3d(-4%, -2.5%, 0) scale(1.08) rotate(-2.5deg);
+			transform: translate3d(-4%, -2.5%, 0) scale(1.05);
 		}
 		100% {
-			transform: translate3d(5%, 3.5%, 0) scale(1.2) rotate(3deg);
+			transform: translate3d(4.5%, 3%, 0) scale(1.14);
 		}
 	}
 
 	@keyframes icsLiquidWaveB {
 		0% {
-			transform: translate3d(5%, 3%, 0) scale(1.18) rotate(3deg);
+			transform: translate3d(4.5%, 2.5%, 0) scale(1.12);
 		}
 		100% {
-			transform: translate3d(-5%, -3.5%, 0) scale(1.06) rotate(-3deg);
+			transform: translate3d(-4.5%, -3%, 0) scale(1.04);
 		}
 	}
 
 	@keyframes icsCausticFlow {
 		0% {
-			transform: translate3d(-6%, -4%, 0) scale(1.04);
-			opacity: 0.48;
+			transform: translate3d(-5%, -3.5%, 0) scale(1.03);
+			opacity: 0.56;
 		}
 		100% {
-			transform: translate3d(7%, 5%, 0) scale(1.15);
-			opacity: 0.86;
+			transform: translate3d(5.5%, 4%, 0) scale(1.1);
+			opacity: 0.92;
 		}
 	}
 

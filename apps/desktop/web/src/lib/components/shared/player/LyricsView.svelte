@@ -487,17 +487,17 @@
 							? isActive
 								? 'scale-100 opacity-100 text-[28px] leading-[1.22] text-[var(--mob-ink-primary)]'
 								: dist <= 1
-									? 'scale-[0.97] text-[24px] leading-[1.28] text-[var(--mob-ink-primary)]/55'
+									? 'scale-[0.97] text-[24px] leading-[1.28] text-[var(--mob-ink-primary)]/62'
 									: dist === 2
-										? 'scale-[0.96] text-[23px] leading-[1.28] text-[var(--mob-ink-primary)]/40'
-										: 'scale-[0.95] text-[22px] leading-[1.28] text-[var(--mob-ink-primary)]/28'
+										? 'scale-[0.96] text-[23px] leading-[1.28] text-[var(--mob-ink-primary)]/46'
+										: 'scale-[0.95] text-[22px] leading-[1.28] text-[var(--mob-ink-primary)]/34'
 							: isActive
-								? 'scale-100 opacity-100 text-on-surface border-l-[3px] border-primary pl-4 rounded-l-none'
+								? 'scale-100 opacity-100 text-on-surface border-l-[3px] border-primary pl-4 rounded-l-none drop-shadow-xs'
 								: reading
-									? 'scale-[0.98] text-on-surface/75 hover:text-on-surface'
+									? 'scale-[0.98] text-on-surface/82 hover:text-on-surface'
 								: isPast
-									? isAndroid ? 'scale-[0.96] text-on-surface/55' : 'scale-[0.96] text-on-surface/42 hover:text-on-surface/85'
-									: isAndroid ? 'scale-[0.96] text-on-surface/50' : 'scale-[0.96] text-on-surface/48 hover:text-on-surface/85',
+									? isAndroid ? 'scale-[0.96] text-on-surface/58' : 'scale-[0.96] text-on-surface/56 hover:text-on-surface/90'
+									: isAndroid ? 'scale-[0.96] text-on-surface/54' : 'scale-[0.96] text-on-surface/62 hover:text-on-surface/90',
 						!(isAndroid || mobile) && !isActive && !reading && dist >= 3 && 'blur-[0.6px]'
 					]}
 					aria-current={isActive ? 'true' : undefined}
@@ -540,14 +540,14 @@
 			{/each}
 		</div>
 	{:else}
-		<div class={['py-2 text-on-surface/90', mobile && large ? 'space-y-3.5 px-2 text-[22px] font-bold leading-[1.35] tracking-[-0.015em] text-[var(--mob-ink-primary)]' : 'px-3 text-body-lg text-on-surface/85']}>
+		<div class={['py-2 text-on-surface/92', mobile && large ? 'space-y-3.5 px-2 text-[22px] font-bold leading-[1.35] tracking-[-0.015em] text-[var(--mob-ink-primary)]' : 'px-3 text-body-lg text-on-surface/88']}>
 			{#each data.lines as line, i (i)}
 				<p class={line.text ? '' : 'h-4'}>{line.text}</p>
 			{/each}
 		</div>
 	{/if}
 	{#if data && data.lines.length > 0 && (data.source || (!(isAndroid || mobile) && timed))}
-		<p class="px-4 pt-6 text-[11px] font-medium text-on-surface-variant/75">
+		<p class="px-4 pt-6 text-[11px] font-medium text-on-surface/72">
 			{data.source || t('desktop.lyrics.syncedFooter')}
 		</p>
 	{/if}
@@ -566,8 +566,8 @@
 	{/if}
 
 <style>
-	.desktop-lyrics { --karaoke-rest-opacity: 65%; }
-	.desktop-lyrics.reading-lyrics { --karaoke-rest-opacity: 80%; }
+	.desktop-lyrics { --karaoke-rest-opacity: 72%; }
+	.desktop-lyrics.reading-lyrics { --karaoke-rest-opacity: 85%; }
 	.mobile-lyrics .karaoke-line { overflow-wrap: anywhere; }
 	@media (prefers-reduced-motion: reduce) {
 		.mobile-lyrics .karaoke-line, .mobile-lyrics .karaoke-word { transition: none; transform: none; }

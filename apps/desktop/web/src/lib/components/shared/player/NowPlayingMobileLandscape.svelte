@@ -14,6 +14,11 @@
 	import type { MobilePillCapsule } from './nowPlayingLayout.ts';
 	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
+	import {
+		extractCoverPalette,
+		getCachedCoverPalette,
+		type CoverPalette
+	} from '#lib/shared/coverPalette.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import type { Track } from '#lib/shared/mock.ts';
 	import { offline, type OfflineTrackDownloadState } from '#lib/shared/offline.svelte.ts';
@@ -64,11 +69,63 @@
 
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
 	const activelyPlaying = $derived(player.playing && !waiting);
+
+	let extractedPalette = $state<CoverPalette | null>(null);
+	const palette = $derived(extractedPalette ?? getCachedCoverPalette(hdCover, cur.hue ?? 235));
+
+	$effect(() => {
+		const target = hdCover;
+		const fallbackH = cur.hue ?? 235;
+		extractedPalette = getCachedCoverPalette(target, fallbackH);
+		if (!target) return;
+		let cancelled = false;
+		void extractCoverPalette(target, fallbackH).then((extracted) => {
+			if (!cancelled) extractedPalette = extracted;
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	const brightTopInDark = $derived(mobileDark.dark && (palette.isLightTop || palette.isLightRight));
+	const pillBgVar = $derived(
+		brightTopInDark
+			? 'rgba(12, 13, 19, 0.74)'
+			: !mobileDark.dark
+				? 'rgba(246, 246, 251, 0.86)'
+				: undefined
+	);
+	const pillBorderVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.24)'
+			: !mobileDark.dark
+				? 'rgba(17, 17, 22, 0.14)'
+				: undefined
+	);
+	const pillActiveBgVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.22)'
+			: !mobileDark.dark
+				? '#ffffff'
+				: undefined
+	);
+	const pillActiveBorderVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.36)'
+			: !mobileDark.dark
+				? 'rgba(17, 17, 22, 0.14)'
+				: undefined
+	);
 </script>
 
 <!-- Mobile Landscape Layout — Full-bleed left living cover wallpaper + Pixel wave + Focus / Lyrics / Up Next -->
 <div
 	data-no-swipe
+	data-light-top={palette.isLightTop ? 'true' : 'false'}
+	style:--mob-glass-pill-bg={pillBgVar}
+	style:--mob-glass-pill-border={pillBorderVar}
+	style:--mob-glass-pill-active-bg={pillActiveBgVar}
+	style:--mob-glass-pill-active-border={pillActiveBorderVar}
 	class="relative z-10 grid h-full w-full grid-cols-[minmax(240px,48%)_minmax(0,1fr)] gap-5 [@media(max-height:420px)]:gap-3 overflow-hidden px-[max(1.25rem,env(safe-area-inset-left,0px))] pr-[max(1.25rem,env(safe-area-inset-right,0px))] pt-[max(0.6rem,env(safe-area-inset-top,0px))] pb-[max(0.7rem,env(safe-area-inset-bottom,0px))] [@media(max-height:420px)]:pt-[max(0.35rem,env(safe-area-inset-top,0px))] [@media(max-height:420px)]:pb-[max(0.45rem,env(safe-area-inset-bottom,0px))] text-[var(--mob-ink-primary)] select-none"
 >
 	{#if !docked}
@@ -80,6 +137,7 @@
 				alt={cur.title}
 				dark={mobileDark.dark}
 				playing={activelyPlaying}
+				onpalette={(p) => (extractedPalette = p)}
 				class="size-full"
 			/>
 		</div>
@@ -93,7 +151,7 @@
 					type="button"
 					onclick={() => ui.setExpanded(false)}
 					aria-label={t('common.close')}
-					class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
+					class="mob-glass-pill grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
 				>
 					<PhosphorIcon name="caret-down-bold" size={20} />
 				</button>
@@ -108,7 +166,9 @@
 							aria-pressed={!(player.videoShown || player.video)}
 							class={[
 								'h-8 rounded-full px-3 text-[12px] transition-colors',
-								!(player.videoShown || player.video) ? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]' : 'font-medium text-[var(--mob-ink-secondary)]'
+								!(player.videoShown || player.video)
+									? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]'
+									: 'font-semibold text-[var(--mob-ink-primary)]/88'
 							]}
 						>
 							{t('video.song')}
@@ -119,7 +179,9 @@
 							aria-pressed={Boolean(player.videoShown || player.video)}
 							class={[
 								'h-8 rounded-full px-3 text-[12px] transition-colors',
-								(player.videoShown || player.video) ? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]' : 'font-medium text-[var(--mob-ink-secondary)]'
+								player.videoShown || player.video
+									? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]'
+									: 'font-semibold text-[var(--mob-ink-primary)]/88'
 							]}
 						>
 							{t('video.clip')}
@@ -134,7 +196,7 @@
 					onclick={() => void offline.toggleTrack(cur)}
 					aria-label={isAndroid ? curDownloadButtonLabel : curDownloaded ? t('offline.remove') : t('offline.download')}
 					data-mobile-np-download
-					class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
+					class="mob-glass-pill grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
 				>
 					{#if isAndroid && curDownload}
 						{#if curDownload.state === 'downloaded'}
@@ -156,7 +218,7 @@
 					type="button"
 					onclick={() => ui.openMobileTrackActions(cur)}
 					aria-label={t('common.moreOptions')}
-					class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
+					class="mob-glass-pill grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90"
 				>
 					<PhosphorIcon name="dots-three-bold" size={20} />
 				</button>

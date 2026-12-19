@@ -19,6 +19,11 @@
 	import type { MobilePillCapsule } from './nowPlayingLayout.ts';
 	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
+	import {
+		extractCoverPalette,
+		getCachedCoverPalette,
+		type CoverPalette
+	} from '#lib/shared/coverPalette.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import type { Track } from '#lib/shared/mock.ts';
@@ -88,12 +93,64 @@
 
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
 	const activelyPlaying = $derived(player.playing && !waiting);
+
+	let extractedPalette = $state<CoverPalette | null>(null);
+	const palette = $derived(extractedPalette ?? getCachedCoverPalette(hdCover, cur.hue ?? 235));
+
+	$effect(() => {
+		const target = hdCover;
+		const fallbackH = cur.hue ?? 235;
+		extractedPalette = getCachedCoverPalette(target, fallbackH);
+		if (!target) return;
+		let cancelled = false;
+		void extractCoverPalette(target, fallbackH).then((extracted) => {
+			if (!cancelled) extractedPalette = extracted;
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	const brightTopInDark = $derived(mobileDark.dark && palette.isLightTop);
+	const pillBgVar = $derived(
+		brightTopInDark
+			? 'rgba(12, 13, 19, 0.74)'
+			: !mobileDark.dark
+				? 'rgba(246, 246, 251, 0.86)'
+				: undefined
+	);
+	const pillBorderVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.24)'
+			: !mobileDark.dark
+				? 'rgba(17, 17, 22, 0.14)'
+				: undefined
+	);
+	const pillActiveBgVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.22)'
+			: !mobileDark.dark
+				? '#ffffff'
+				: undefined
+	);
+	const pillActiveBorderVar = $derived(
+		brightTopInDark
+			? 'rgba(255, 255, 255, 0.36)'
+			: !mobileDark.dark
+				? 'rgba(17, 17, 22, 0.14)'
+				: undefined
+	);
 </script>
 
 <!-- Mobile Portrait Immersive Player (Screens 05 Now Playing, 07 Paroles, 08 File d'attente) -->
 <div class="relative z-10 flex h-full w-full flex-col overflow-hidden text-[var(--mob-ink-primary)] select-none">
 	{#if mobileView === 'player'}
-		<div in:fade={{ duration: 180 }} class="relative flex min-h-0 flex-1 flex-col">
+		<div
+			in:fade={{ duration: 180 }}
+			data-light-top={palette.isLightTop ? 'true' : 'false'}
+			data-light-bottom={palette.isLightBottom ? 'true' : 'false'}
+			class="relative flex min-h-0 flex-1 flex-col"
+		>
 			<!-- Full-Bleed Edge-to-Edge Animated Cover Wallpaper Stage (top 0, left 0, right 0, zero rounded box) -->
 			{#if !docked}
 				<div class="pointer-events-none absolute inset-x-0 top-0 z-0 h-[min(64dvh,calc(100vw+96px))]">
@@ -106,13 +163,20 @@
 						playing={activelyPlaying}
 						dragX={coverDragX}
 						snapping={coverSnapping}
+						onpalette={(p) => (extractedPalette = p)}
 						class="size-full"
 					/>
 				</div>
 			{/if}
 
 			<!-- Header Floating Cleanly Over Full-Bleed Cover Wallpaper: [⌄] [Titre | Clip] [↓✓] [···] -->
-			<header class="relative z-20 grid h-[52px] shrink-0 grid-cols-[96px_minmax(0,1fr)_96px] items-center gap-1 px-3 mt-[env(safe-area-inset-top,0px)]">
+			<header
+				class="relative z-20 grid h-[52px] shrink-0 grid-cols-[96px_minmax(0,1fr)_96px] items-center gap-1 px-3 mt-[env(safe-area-inset-top,0px)]"
+				style:--mob-glass-pill-bg={pillBgVar}
+				style:--mob-glass-pill-border={pillBorderVar}
+				style:--mob-glass-pill-active-bg={pillActiveBgVar}
+				style:--mob-glass-pill-active-border={pillActiveBorderVar}
+			>
 				<div class="flex items-center justify-start">
 					<button
 						type="button"
@@ -133,7 +197,9 @@
 								aria-pressed={!(player.videoShown || player.video)}
 								class={[
 									'h-9 rounded-full px-3.5 text-[12px] transition-colors',
-									!(player.videoShown || player.video) ? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]' : 'font-medium text-[var(--mob-ink-secondary)]'
+									!(player.videoShown || player.video)
+										? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]'
+										: 'font-semibold text-[var(--mob-ink-primary)]/88'
 								]}
 							>
 								{t('video.song')}
@@ -144,7 +210,9 @@
 								aria-pressed={Boolean(player.videoShown || player.video)}
 								class={[
 									'h-9 rounded-full px-3.5 text-[12px] transition-colors',
-									(player.videoShown || player.video) ? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]' : 'font-medium text-[var(--mob-ink-secondary)]'
+									player.videoShown || player.video
+										? 'mob-glass-pill-active font-semibold text-[var(--mob-ink-primary)]'
+										: 'font-semibold text-[var(--mob-ink-primary)]/88'
 								]}
 							>
 								{t('video.clip')}
