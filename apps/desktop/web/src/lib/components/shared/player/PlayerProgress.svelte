@@ -20,7 +20,7 @@
 </script>
 
 <div class="flex w-full items-center gap-2 text-[10.5px] font-medium text-on-surface-variant tabular-nums">
-	<span class="w-7 shrink-0 text-right">{fmt(currentPos)}</span>
+	<span class="w-8 shrink-0 text-right">{fmt(currentPos)}</span>
 	{#if isAndroid}
 		{#key player.current?.id}
 			<MobileSlider
@@ -43,11 +43,11 @@
 			label={t('player.position')}
 			value={player.elapsed}
 			max={player.length}
-			playing={player.playing}
+			playing={player.playing && !player.loading && !player.buffering}
 			disabled={!player.current || player.length <= 0}
 			onpreview={(v) => (preview = v)}
 			onchange={(v) => player.seek(v)}
 		/>
 	{/if}
-	<span class="w-7 shrink-0">{player.length ? fmt(player.length) : '0:00'}</span>
+	<span class="w-8 shrink-0">{player.length ? fmt(player.length) : '0:00'}</span>
 </div>

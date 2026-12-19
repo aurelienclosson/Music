@@ -274,7 +274,7 @@
 				class={itemClass(visualIndex === index)}
 			>
 				<PhosphorIcon name={item.icon} size={20} />
-				<span class={['max-w-full truncate px-1 text-[10px] leading-none', visualIndex === index ? 'font-semibold' : 'font-medium']}>
+				<span class={['max-w-full truncate px-1 text-[10px] leading-[1.2]', visualIndex === index ? 'font-semibold' : 'font-medium']}>
 					{item.label}
 				</span>
 			</a>

@@ -6,16 +6,20 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import MobileQuickPlayCover from '#lib/components/mobile/ui/MobileQuickPlayCover.svelte';
 	import MobileTrackRow from '#lib/components/mobile/ui/MobileTrackRow.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
-	import { classifyArtworkRatio, type ArtworkShape } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { edgeBackSwipe } from '#lib/mobile/gestures.ts';
-	import { immersiveColors } from '#lib/mobile/immersive.ts';
 	import { api, type MoreView, type PageView, type ShelfView } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
 	import { coverSrc, hiResCover } from '#lib/shared/catalog.ts';
+	import {
+		fallbackCoverPalette,
+		rgbCss,
+		type CoverPalette
+	} from '#lib/shared/coverPalette.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { tileHref } from '#lib/shared/links.ts';
 	import type { Tile, Track } from '#lib/shared/mock.ts';
@@ -82,30 +86,11 @@
 	});
 
 	const heroUrl = $derived(hiResCover(cover, 1200) || coverSrc(cover, 1024) || cover || '');
-	let heroFailed = $state(false);
-	let heroRatio = $state(1);
-	let heroShape = $state<ArtworkShape>('square');
-
-	$effect(() => {
-		void heroUrl;
-		heroFailed = false;
-		heroRatio = 1;
-		heroShape = 'square';
-	});
-
-	function syncHeroAspect(img: HTMLImageElement) {
-		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-			const res = classifyArtworkRatio(img.naturalWidth, img.naturalHeight);
-			heroRatio = res.ratio;
-			heroShape = res.shape;
-		}
-	}
-
-	function observeHeroImg(node: HTMLImageElement) {
-		if (node.complete && node.naturalWidth > 0) syncHeroAspect(node);
-	}
-
-	const imm = $derived(immersiveColors(hue, mobileDark.dark));
+	let extractedPalette = $state<CoverPalette | null>(null);
+	const palette = $derived(extractedPalette ?? fallbackCoverPalette(hue));
+	const pageAuraBg = $derived(
+		`radial-gradient(125% 65% at 50% 24%, ${rgbCss(palette.bottomRgb, mobileDark.dark ? 0.54 : 0.28)}, ${rgbCss(palette.vibrantRgb, mobileDark.dark ? 0.22 : 0.12)} 56%, transparent 100%)`
+	);
 	const visibleTracks = $derived(showAllTracks || needle ? tracks : tracks.slice(0, 5));
 
 	function goBack() {
@@ -197,29 +182,13 @@
 	class="mob-page-in relative isolate min-h-full w-full overflow-x-hidden bg-[var(--mob-bg-canvas)] pb-8 text-[var(--mob-ink-primary)]"
 	data-mobile-immersive="artist"
 >
-	<!-- Layer 1: Full-Page Living Ambient Cover Wallpaper dissolving seamlessly behind metadata & tracks -->
+	<!-- Layer 1: Full-Page Cover-Extracted RGB Ambient Wash dissolving seamlessly behind metadata & tracks -->
 	<div
 		aria-hidden="true"
 		data-mobile-living-wallpaper
-		class="mob-wallpaper-mask pointer-events-none absolute inset-x-0 top-0 -z-10 h-[min(100%,960px)] overflow-hidden"
-	>
-		{#if heroUrl && !heroFailed}
-			<img
-				src={heroUrl}
-				alt=""
-				draggable="false"
-				class="mob-ambient-drift size-full scale-[1.32] object-cover blur-[64px] saturate-[1.55] opacity-48 dark:opacity-78"
-			/>
-		{:else}
-			<div class="mob-ambient-drift size-full opacity-55 dark:opacity-80" style:background={imm.fallbackArtBg}></div>
-		{/if}
-		<div
-			class="absolute inset-0"
-			style:background={mobileDark.dark
-				? `linear-gradient(180deg, hsl(${hue} 28% 8% / 0.12) 0%, hsl(${hue} 26% 8% / 0.48) 54%, var(--mob-bg-canvas) 100%)`
-				: `linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(248,248,250,0.58) 56%, var(--mob-bg-canvas) 100%)`}
-		></div>
-	</div>
+		class="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[min(100%,920px)] transition-[background] duration-700"
+		style:background={pageAuraBg}
+	></div>
 
 	<!-- Floating Translucent Overlay Topbar (< and •••) -->
 	<header class="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-[max(0.25rem,env(safe-area-inset-top,0px))]">
@@ -246,50 +215,27 @@
 		</div>
 	</header>
 
-	<!-- Layer 2: Zero-Cropping HD Artist Stage (1:1 edge-to-edge or natural 16:9 wide banner with center-25% framing) -->
+	<!-- Layer 2: Full-Bleed Zero-Cropping Living Animated Artist Wallpaper Stage -->
 	<div
-		data-mobile-uncropped-stage={heroShape}
-		class={[
-			'mob-hero-bottom-melt relative z-10 w-full overflow-hidden',
-			heroShape === 'wide'
-				? 'min-h-[224px] max-h-[60dvh] pt-[max(0px,env(safe-area-inset-top,0px))]'
-				: 'aspect-square max-h-[62dvh]'
-		]}
-		style:aspect-ratio={heroShape === 'wide' ? `${Math.min(2.25, Math.max(1.24, heroRatio))}` : undefined}
+		data-mobile-uncropped-stage="full-bleed"
+		class="relative z-10 aspect-square max-h-[56dvh] w-full overflow-hidden"
 	>
-		{#if heroUrl && !heroFailed}
-			<img
-				src={heroUrl}
-				alt=""
-				draggable="false"
-				use:observeHeroImg
-				onload={(e) => syncHeroAspect(e.currentTarget as HTMLImageElement)}
-				onerror={() => (heroFailed = true)}
-				class={[
-					'size-full',
-					heroShape === 'wide'
-						? 'object-contain object-[center_25%]'
-						: heroShape === 'portrait'
-							? 'object-contain object-center'
-							: 'object-cover object-center [@media(max-height:500px)]:object-contain'
-				]}
-			/>
-		{:else}
-			<div class="size-full" style:background={imm.fallbackArtBg}></div>
-		{/if}
-		<div
-			aria-hidden="true"
-			class="pointer-events-none absolute inset-x-0 top-0 h-20"
-			style:background={mobileDark.dark
-				? 'linear-gradient(180deg, rgba(8,8,12,0.38) 0%, transparent 100%)'
-				: 'linear-gradient(180deg, rgba(255,255,255,0.36) 0%, transparent 100%)'}
-		></div>
+		<ImmersiveCoverStage
+			variant="mobileHeader"
+			src={heroUrl}
+			{hue}
+			alt={title}
+			dark={mobileDark.dark}
+			playing={true}
+			onpalette={(p) => (extractedPalette = p)}
+			class="size-full"
+		/>
 	</div>
 
-	<div class="relative z-20 -mt-3">
+	<div class="relative z-20 -mt-5">
 		<!-- Centered Artist Name & Stats/Subtitle -->
 		<div class="px-5 text-center">
-			<h1 class="text-[30px] font-bold leading-[1.12] tracking-[-0.025em] text-[var(--mob-ink-primary)] break-words">
+			<h1 class="pb-[0.05em] text-[30px] font-bold leading-[1.22] tracking-[-0.025em] text-[var(--mob-ink-primary)] break-words drop-shadow-xs">
 				{title}
 			</h1>
 			<p class="mt-1.5 text-[14px] font-medium text-[var(--mob-ink-secondary)]">
@@ -464,31 +410,3 @@
 		</div>
 	</div>
 </div>
-
-<style>
-	.mob-hero-bottom-melt {
-		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 78%, rgba(0, 0, 0, 0.5) 90%, transparent 100%);
-		mask-image: linear-gradient(180deg, #000 0%, #000 78%, rgba(0, 0, 0, 0.5) 90%, transparent 100%);
-	}
-	.mob-wallpaper-mask {
-		-webkit-mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
-		mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
-	}
-	@keyframes mobAmbientDrift {
-		0% {
-			transform: translate3d(-2%, -1.5%, 0) scale(1.32);
-		}
-		100% {
-			transform: translate3d(2.5%, 2%, 0) scale(1.4);
-		}
-	}
-	.mob-ambient-drift {
-		animation: mobAmbientDrift 22s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.mob-ambient-drift {
-			animation: none;
-		}
-	}
-</style>

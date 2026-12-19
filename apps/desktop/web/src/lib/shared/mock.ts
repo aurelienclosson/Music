@@ -66,7 +66,7 @@ export type Plan = 'free' | 'premium' | 'ultra';
 export const planLabel: Record<Plan, string | null> = { free: null, premium: 'Premium', ultra: 'ULTRA' };
 
 /** Signed out in the app until sign-in exists; the demo account stands in for it in a browser. */
-export const account: { name: string; plan: Plan } = inTauri ? { name: '', plan: 'free' } : { name: 'Seaow', plan: 'premium' };
+export const account: { name: string; plan: Plan } = inTauri ? { name: '', plan: 'free' } : { name: 'Aurélien', plan: 'premium' };
 
 export const slug = (s: string) =>
 	s
@@ -127,7 +127,7 @@ const likedCollection = register({ id: 'liked', kind: 'playlist', title: 'Titres
 registry.set('LM', { ...likedCollection, id: 'LM' });
 
 export const playlists: Collection[] = [
-	register({ id: 'on-repeat', kind: 'playlist', title: 'En boucle', artist: 'Seaow Music', hue: 345, count: 16, mosaic: mosaic(345) }),
+	register({ id: 'on-repeat', kind: 'playlist', title: 'En boucle', artist: account.name, hue: 345, count: 16, mosaic: mosaic(345) }),
 	likedCollection,
 	register({ id: 'pl-1', kind: 'playlist', title: 'Nuits blanches', artist: account.name, hue: 220, count: 16, mosaic: mosaic(200) }),
 	register({ id: 'pl-2', kind: 'playlist', title: 'Route 66', artist: account.name, hue: 28, count: 16, mosaic: mosaic(30) }),
@@ -206,7 +206,7 @@ export function albumIdOf(track: Track): string | undefined {
 
 export function collection(id: string): Collection {
 	const norm = id.startsWith('VL') ? id.slice(2) : id;
-	return registry.get(norm) ?? registry.get(id) ?? register({ id: norm, kind: 'playlist', title: 'Sans titre', artist: 'Seaow Music', hue: 220, count: 16 });
+	return registry.get(norm) ?? registry.get(id) ?? register({ id: norm, kind: 'playlist', title: 'Sans titre', artist: account.name, hue: 220, count: 16 });
 }
 
 /** An empty playlist owned by the user (demo: kept in memory only). */

@@ -64,7 +64,7 @@
 	>
 		{#if isHome}
 			<!-- Validated Penpot Screen D01/N01 Accueil: Bold 28px greeting left + circular avatar only on right -->
-			<h1 class="min-w-0 flex-1 truncate text-[28px] font-bold leading-tight tracking-[-0.025em] text-[var(--mob-ink-primary)]">
+			<h1 class="min-w-0 flex-1 truncate pb-[0.04em] text-[28px] font-bold leading-[1.24] tracking-[-0.025em] text-[var(--mob-ink-primary)]">
 				{homeLabel}
 			</h1>
 			<div class="flex shrink-0 items-center">

@@ -240,12 +240,12 @@
 						<div class="flex items-end justify-between gap-3">
 							<div class="min-w-0 flex-1">
 								{#if topLink}
-									<a href={topLink} class="block truncate text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-on-surface after:absolute after:inset-0 after:rounded-[18px]">{top.title}</a>
+									<a href={topLink} class="block truncate pb-[0.04em] text-[22px] leading-[1.24] font-extrabold tracking-[-0.025em] text-on-surface after:absolute after:inset-0 after:rounded-[18px]">{top.title}</a>
 								{:else}
 									<button
 										type="button"
 										onclick={() => void playTile(top)}
-										class="block w-full truncate text-left text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-on-surface after:absolute after:inset-0 after:rounded-[18px] cursor-pointer"
+										class="block w-full truncate pb-[0.04em] text-left text-[22px] leading-[1.24] font-extrabold tracking-[-0.025em] text-on-surface after:absolute after:inset-0 after:rounded-[18px] cursor-pointer"
 									>
 										{top.title}
 									</button>

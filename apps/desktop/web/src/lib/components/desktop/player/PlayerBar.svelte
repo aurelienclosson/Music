@@ -1,9 +1,9 @@
 <!--
   Desktop Floating Levitating Dock Player.
-  Centered capsule dock (`max-width: 1140px`, `border-radius: 22px`):
+  Centered capsule dock (`max-width: 1320px`, `border-radius: 22px`):
   - Left: 46px rounded cover, bold track title, inline green `download-done` badge + artist, `[ ♥ ] [ ≣✓ / ≣+ ]`
-  - Center: mathematically centered transport row (`🔀 ⏮ ▶/⏸ ⏭ 🔁`) stacked above the living PixelWave scrubber
-  - Right: spacious cluster (`Paroles`, `File d'attente`, `• <Hostname>`, inline `88px` volume slider with zero overlap, `⤢`)
+  - Center: mathematically centered transport row (`🔀 ⏮ ▶/⏸ ⏭ 🔁`) stacked above the 120 Hz PixelWave scrubber
+  - Right: collision-proof cluster (`Paroles`, `File d'attente`, `• <Hostname>`, separated speaker + inline `84px` volume slider, `⤢`)
 -->
 <script lang="ts">
 	import {
@@ -57,10 +57,10 @@
 
 <footer
 	data-desktop-playerbar
-	class="@container/player seaow-desktop-flex relative z-30 mx-auto w-full max-w-[1140px] min-w-0 shrink-0 items-center rounded-[22px] border border-[var(--seaow-v3-dock-border)] bg-[var(--seaow-v3-dock-bg)] px-4 py-2.5 backdrop-blur-2xl [box-shadow:var(--seaow-v3-dock-shadow),var(--seaow-glass-inset)]"
+	class="@container/player seaow-desktop-flex relative z-30 mx-auto w-full max-w-[1320px] min-w-0 shrink-0 items-center rounded-[22px] border border-[var(--seaow-v3-dock-border)] bg-[var(--seaow-v3-dock-bg)] px-5 py-2.5 backdrop-blur-2xl [box-shadow:var(--seaow-v3-dock-shadow),var(--seaow-glass-inset)]"
 	aria-label={t('player.label')}
 >
-	<div class="dock-grid grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,460px)_minmax(0,1fr)] items-center gap-4">
+	<div class="dock-grid grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(240px,400px)_minmax(auto,1fr)] items-center gap-5">
 		<!-- Left: 46px Cover + Track Title + inline ↓✓ Artist + [ ♥ ] [ ≣✓ / ≣+ ] -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
@@ -225,50 +225,52 @@
 			</div>
 		</div>
 
-		<!-- Right: Paroles · File d'attente · • <Hostname> · Volume Slider · Expand (⤢) -->
-		<div class="dock-extras flex min-w-0 items-center justify-end gap-2">
-			<!-- Microphone (Paroles) -->
-			<button
-				type="button"
-				onclick={() => ui.togglePanel('lyrics')}
-				disabled={!cur && ui.panel !== 'lyrics'}
-				aria-label={t('player.lyrics')}
-				title={t('player.lyrics')}
-				aria-pressed={ui.panel === 'lyrics'}
-				class={[
-					utilBtn,
-					ui.panel === 'lyrics' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
-				]}
-			>
-				<MicVocal size={15} />
-			</button>
+		<!-- Right: Paroles · File d'attente · • <Hostname> · Speaker + Inline Volume · Expand (⤢) -->
+		<div class="dock-extras flex shrink-0 items-center justify-end gap-2.5">
+			<div class="flex shrink-0 items-center gap-1">
+				<!-- Microphone (Paroles) -->
+				<button
+					type="button"
+					onclick={() => ui.togglePanel('lyrics')}
+					disabled={!cur && ui.panel !== 'lyrics'}
+					aria-label={t('player.lyrics')}
+					title={t('player.lyrics')}
+					aria-pressed={ui.panel === 'lyrics'}
+					class={[
+						utilBtn,
+						ui.panel === 'lyrics' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
+					]}
+				>
+					<MicVocal size={15} />
+				</button>
 
-			<!-- Queue (File d'attente) -->
-			<button
-				type="button"
-				onclick={() => ui.togglePanel('queue')}
-				aria-label={t('player.queue')}
-				title={t('player.queue')}
-				aria-pressed={ui.panel === 'queue'}
-				class={[
-					utilBtn,
-					ui.panel === 'queue' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
-				]}
-			>
-				<ListMusic size={15} />
-			</button>
+				<!-- Queue (File d'attente) -->
+				<button
+					type="button"
+					onclick={() => ui.togglePanel('queue')}
+					aria-label={t('player.queue')}
+					title={t('player.queue')}
+					aria-pressed={ui.panel === 'queue'}
+					class={[
+						utilBtn,
+						ui.panel === 'queue' ? 'bg-primary/14 text-primary' : 'text-on-surface-variant hover:text-on-surface'
+					]}
+				>
+					<ListMusic size={15} />
+				</button>
+			</div>
 
-			<!-- Output Indicator (`• <Hostname>` with status dot) -->
+			<!-- Output Indicator (`• <Hostname>` pill above 800px; compact device icon below 800px) -->
 			<button
 				type="button"
 				data-desktop-output-pill
 				data-desktop-devices-trigger
 				onclick={toggleDevicesPopover}
 				aria-label={t('desktop.rail.devices')}
-				title={t('desktop.rail.devices')}
+				title="{t('desktop.rail.devices')} · {connect.activeOutputLabel}"
 				aria-expanded={ui.desktopDevicesOpen}
 				class={[
-					'state hidden @[720px]/player:inline-flex h-7.5 max-w-[156px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] leading-none font-medium transition-colors cursor-pointer',
+					'state hidden @[800px]/player:inline-flex h-7.5 max-w-[136px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] leading-snug font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
 						? 'bg-primary/12 text-primary'
 						: 'text-on-surface-variant hover:bg-on-surface/[0.06] hover:text-on-surface'
@@ -281,8 +283,26 @@
 				<span class="truncate">{connect.activeOutputLabel}</span>
 			</button>
 
-			<!-- Volume Speaker + Inline Slider (Tailwind v4 `translate: none` reset above 820px) -->
-			<div class="group/volume relative flex shrink-0 items-center gap-1.5">
+			<button
+				type="button"
+				data-desktop-devices-trigger
+				onclick={toggleDevicesPopover}
+				aria-label={t('desktop.rail.devices')}
+				title="{t('desktop.rail.devices')} · {connect.activeOutputLabel}"
+				aria-expanded={ui.desktopDevicesOpen}
+				class={[
+					utilBtn,
+					'@[800px]/player:hidden',
+					ui.desktopDevicesOpen || connect.isRemoteMode
+						? 'bg-primary/14 text-primary'
+						: 'text-on-surface-variant hover:text-on-surface'
+				]}
+			>
+				<PhosphorIcon name={connect.activeOutputIcon} size={15} />
+			</button>
+
+			<!-- Volume Speaker + Strictly Separated Static Inline Slider (>= 940px) / Hover Popover (< 940px) -->
+			<div class="group/volume relative flex shrink-0 items-center gap-2">
 				<button
 					type="button"
 					aria-label={player.muted ? t('player.unmute') : t('player.mute')}
@@ -297,7 +317,29 @@
 					{#if vol === 0}<VolumeX size={15} />{:else if vol < 50}<Volume1 size={15} />{:else}<Volume2 size={15} />{/if}
 				</button>
 
-				<div class="dock-volume-panel invisible pointer-events-none absolute bottom-[calc(100%+12px)] left-1/2 z-50 w-36 -translate-x-1/2 rounded-2xl border border-outline-variant/75 bg-surface-container-high p-3 opacity-0 shadow-elevation-3 transition-opacity group-hover/volume:visible group-hover/volume:pointer-events-auto group-hover/volume:opacity-100 group-focus-within/volume:visible group-focus-within/volume:pointer-events-auto group-focus-within/volume:opacity-100 before:absolute before:inset-x-0 before:top-full before:h-3">
+				<!-- Static inline volume track (>= 940px): zero absolute positioning, zero translate, impossible to overlap speaker -->
+				<div data-dock-volume-inline class="hidden @[940px]/player:flex w-[84px] shrink-0 items-center pr-0.5">
+					<Slider
+						class="w-full"
+						label={t('player.volume')}
+						value={vol}
+						max={100}
+						oninput={(v) => {
+							player.volume = v;
+							player.muted = v === 0;
+						}}
+						onchange={(v) => {
+							player.volume = v;
+							player.muted = v === 0;
+						}}
+					/>
+				</div>
+
+				<!-- Compact-window hover popover (< 940px only) -->
+				<div
+					data-dock-volume-popover
+					class="@[940px]/player:hidden invisible pointer-events-none absolute bottom-[calc(100%+12px)] left-1/2 z-50 w-36 -translate-x-1/2 rounded-2xl border border-outline-variant/75 bg-surface-container-high p-3 opacity-0 shadow-elevation-3 transition-opacity group-hover/volume:visible group-hover/volume:pointer-events-auto group-hover/volume:opacity-100 group-focus-within/volume:visible group-focus-within/volume:pointer-events-auto group-focus-within/volume:opacity-100 before:absolute before:inset-x-0 before:top-full before:h-3"
+				>
 					<Slider
 						class="w-full"
 						label={t('player.volume')}
@@ -360,29 +402,6 @@
 		.dock-center {
 			grid-column: 1 / -1;
 			grid-row: 2;
-		}
-	}
-
-	@container player (min-width: 820px) {
-		.dock-volume-panel {
-			position: static;
-			left: auto;
-			bottom: auto;
-			visibility: visible;
-			pointer-events: auto;
-			width: 88px;
-			margin-right: 2px;
-			padding: 0;
-			border: 0;
-			border-radius: 0;
-			background: transparent;
-			box-shadow: none;
-			opacity: 1;
-			translate: none;
-			transform: none;
-		}
-		.dock-volume-panel::before {
-			display: none;
 		}
 	}
 </style>

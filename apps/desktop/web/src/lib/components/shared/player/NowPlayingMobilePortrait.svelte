@@ -1,21 +1,23 @@
 <!--
-  Mobile Portrait Immersive Player (Penpot Screens 05 Now Playing, 07 Paroles, 08 File d'attente, 24 Clip).
-  Renders 100% uncropped 1200x1200 HD focal artwork with an organic breathing aura melting into
-  NowPlayingBackdrop, PixelWave scrubber, audio output pill, and persistent fused 3-tab bottom capsule.
+  Mobile Portrait Immersive Player (Screens 05 Now Playing, 07 Paroles, 08 File d'attente, 24 Clip).
+  Renders a true full-bleed edge-to-edge living animated cover wallpaper (`ImmersiveCoverStage`,
+  zero boxed card, zero cropped subjects) melting seamlessly into the cover-extracted RGB controls
+  canvas, paired with the 120 Hz PixelWave scrubber, audio output pill, and fused 3-tab bottom capsule.
 -->
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
-	import { classifyArtworkRatio, type ArtworkShape } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
 	import QueueList from '#lib/components/shared/tracks/QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import NowPlayingMobileClipStage from './NowPlayingMobileClipStage.svelte';
 	import type { MobilePillCapsule } from './nowPlayingLayout.ts';
+	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
@@ -85,40 +87,40 @@
 	} = $props();
 
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
-	let coverFailed = $state(false);
-	let coverShape = $state<ArtworkShape>('square');
-
-	$effect(() => {
-		void hdCover;
-		coverFailed = false;
-		coverShape = 'square';
-	});
-
-	function syncCoverAspect(img: HTMLImageElement) {
-		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-			coverShape = classifyArtworkRatio(img.naturalWidth, img.naturalHeight).shape;
-		}
-	}
-
-	function observeCoverImg(node: HTMLImageElement) {
-		if (node.complete && node.naturalWidth > 0) syncCoverAspect(node);
-	}
+	const activelyPlaying = $derived(player.playing && !waiting);
 </script>
 
 <!-- Mobile Portrait Immersive Player (Screens 05 Now Playing, 07 Paroles, 08 File d'attente) -->
 <div class="relative z-10 flex h-full w-full flex-col overflow-hidden text-[var(--mob-ink-primary)] select-none">
 	{#if mobileView === 'player'}
-		<div in:fade={{ duration: 180 }} class="flex min-h-0 flex-1 flex-col">
-			<!-- Validated Penpot Screen 05 & 24 Header: [⌄] [Titre | Clip] [↓✓] [···] -->
-			<header class="grid h-[52px] shrink-0 grid-cols-[88px_minmax(0,1fr)_88px] items-center gap-1 px-3 mt-[env(safe-area-inset-top,0px)]">
+		<div in:fade={{ duration: 180 }} class="relative flex min-h-0 flex-1 flex-col">
+			<!-- Full-Bleed Edge-to-Edge Animated Cover Wallpaper Stage (top 0, left 0, right 0, zero rounded box) -->
+			{#if !docked}
+				<div class="pointer-events-none absolute inset-x-0 top-0 z-0 h-[min(64dvh,calc(100vw+96px))]">
+					<ImmersiveCoverStage
+						variant="mobilePlayer"
+						src={hdCover}
+						hue={cur.hue}
+						alt={cur.title}
+						dark={mobileDark.dark}
+						playing={activelyPlaying}
+						dragX={coverDragX}
+						snapping={coverSnapping}
+						class="size-full"
+					/>
+				</div>
+			{/if}
+
+			<!-- Header Floating Cleanly Over Full-Bleed Cover Wallpaper: [⌄] [Titre | Clip] [↓✓] [···] -->
+			<header class="relative z-20 grid h-[52px] shrink-0 grid-cols-[96px_minmax(0,1fr)_96px] items-center gap-1 px-3 mt-[env(safe-area-inset-top,0px)]">
 				<div class="flex items-center justify-start">
 					<button
 						type="button"
 						onclick={() => ui.setExpanded(false)}
 						aria-label={t('common.close')}
-						class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
+						class="mob-glass-pill grid size-10 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
 					>
-						<PhosphorIcon name="caret-down-bold" size={22} />
+						<PhosphorIcon name="caret-down-bold" size={20} />
 					</button>
 				</div>
 
@@ -151,28 +153,28 @@
 					{/if}
 				</div>
 
-				<div class="flex shrink-0 items-center justify-end gap-0.5">
+				<div class="flex shrink-0 items-center justify-end gap-1.5">
 					<button
 						type="button"
 						onclick={() => void offline.toggleTrack(cur)}
 						aria-label={isAndroid ? curDownloadButtonLabel : curDownloaded ? t('offline.remove') : t('offline.download')}
 						data-mobile-np-download
-						class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
+						class="mob-glass-pill grid size-10 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
 					>
 						{#if isAndroid && curDownload}
 							{#if curDownload.state === 'downloaded'}
-								<MobileStatusIcon kind="download-done" size={21} />
+								<MobileStatusIcon kind="download-done" size={20} />
 							{:else if curDownload.state === 'queued' || curDownload.state === 'downloading'}
-								<ProgressRing size={21} percent={curDownload.percent} queued={curDownload.state === 'queued'} class={curDownload.state === 'queued' ? 'text-[var(--mob-ink-muted)]' : 'text-[var(--mob-accent-success)]'} />
+								<ProgressRing size={20} percent={curDownload.percent} queued={curDownload.state === 'queued'} class={curDownload.state === 'queued' ? 'text-[var(--mob-ink-muted)]' : 'text-[var(--mob-accent-success)]'} />
 							{:else}
-								<MobileStatusIcon kind="download-idle" size={21} />
+								<MobileStatusIcon kind="download-idle" size={20} />
 							{/if}
 						{:else if curDownloading}
 							<span class="size-4.5 rounded-full border-2 border-[var(--mob-accent-success)]/35 border-t-[var(--mob-accent-success)] animate-spin"></span>
 						{:else if curDownloaded}
-							<MobileStatusIcon kind="download-done" size={21} />
+							<MobileStatusIcon kind="download-done" size={20} />
 						{:else}
-							<MobileStatusIcon kind="download-idle" size={21} />
+							<MobileStatusIcon kind="download-idle" size={20} />
 						{/if}
 					</button>
 					<button
@@ -180,81 +182,37 @@
 						onclick={() => ui.openMobileTrackActions(cur)}
 						aria-label={t('common.moreOptions')}
 						data-mobile-np-more
-						class="grid size-11 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
+						class="mob-glass-pill grid size-10 shrink-0 place-items-center rounded-full text-[var(--mob-ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson)]"
 					>
-						<PhosphorIcon name="dots-three-bold" size={20} />
+						<PhosphorIcon name="dots-three-bold" size={19} />
 					</button>
 				</div>
 			</header>
 
-			<!-- Uncropped 1200x1200 HD Artwork Stage (or Docked 16:9 Clip — Penpot D24/N24) -->
+			<!-- Interactive Full-Bleed Artwork Gesture Zone (or Docked 16:9 Clip — Penpot D24/N24) -->
 			{#if docked}
-				<NowPlayingMobileClipStage
-					bind:dockedStage
-					bind:dockedQualityOpen
-					bind:mobileClipBadgesVisible
-				/>
+				<div class="relative z-10 flex min-h-0 flex-1 flex-col">
+					<NowPlayingMobileClipStage
+						bind:dockedStage
+						bind:dockedQualityOpen
+						bind:mobileClipBadgesVisible
+					/>
+				</div>
 			{:else}
 				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					data-no-swipe
-					data-mobile-np-uncropped-stage={coverShape}
+					data-mobile-np-uncropped-stage="full-bleed"
 					ontouchstart={oncovertouchstart}
 					ontouchmove={oncovertouchmove}
 					ontouchend={oncovertouchend}
 					ontouchcancel={oncovertouchcancel}
-					class="relative flex min-h-0 flex-1 w-full items-center justify-center px-6 py-2"
-				>
-					<div
-						class="relative flex max-h-full max-w-full items-center justify-center"
-						style:transform={coverDragX !== 0 || coverSnapping ? `translate3d(${coverDragX.toFixed(1)}px, 0, 0)` : undefined}
-						style:opacity={coverDragX !== 0 ? Math.max(0.45, 1 - Math.abs(coverDragX) / 220) : undefined}
-						style:transition={coverSnapping ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease' : undefined}
-					>
-						{#if hdCover && !coverFailed}
-							<!-- Organic subtle breathing aura melting seamlessly into NowPlayingBackdrop -->
-							<div
-								aria-hidden="true"
-								data-playing={player.playing ? 'true' : 'false'}
-								class="np-portrait-cover-aura pointer-events-none absolute -inset-5 -z-10 opacity-55 blur-[36px] saturate-[1.55]"
-							>
-								<img src={hdCover} alt="" draggable="false" class="size-full rounded-[32px] object-cover" />
-							</div>
-
-							{#key cur.id}
-								<img
-									src={hdCover}
-									alt=""
-									decoding="async"
-									draggable="false"
-									use:observeCoverImg
-									onload={(e) => syncCoverAspect(e.currentTarget as HTMLImageElement)}
-									onerror={() => (coverFailed = true)}
-									class={[
-										'mob-cover-in block rounded-[24px] shadow-[0_22px_52px_-14px_rgba(0,0,0,0.46)] transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-										player.playing ? 'scale-100' : 'scale-[0.955]',
-										coverShape === 'wide'
-											? 'h-auto w-[min(86vw,352px)] max-h-[38dvh] object-contain'
-											: coverShape === 'portrait'
-												? 'h-[min(41dvh,332px)] w-auto max-w-[84vw] object-contain'
-												: 'aspect-square w-[min(82vw,328px,41dvh)] object-cover'
-									]}
-								/>
-							{/key}
-						{:else}
-							<Cover
-								hue={cur.hue}
-								src={undefined}
-								px={512}
-								class="aspect-square w-[min(78vw,308px,39dvh)] !rounded-[24px] shadow-[0_20px_46px_-14px_rgba(0,0,0,0.42)]"
-							/>
-						{/if}
-					</div>
-				</div>
+					class="relative z-10 min-h-0 flex-1 w-full"
+				></div>
 			{/if}
 
-			<!-- Screen 05 Lower Controls Stack -->
-			<div data-no-swipe class="flex shrink-0 flex-col gap-4 px-6 pb-3">
+			<!-- Lower Controls Stack Floating Directly Inside the Dissolved Living Cover Canvas -->
+			<div data-no-swipe class="relative z-20 flex shrink-0 flex-col gap-3.5 px-6 pb-2.5">
 				<!-- Title, Artist & Centered [Heart · Add to Playlist] Quick Actions -->
 				<div
 					class="flex flex-col items-center text-center"
@@ -262,9 +220,9 @@
 					style:opacity={coverDragX !== 0 ? Math.max(0.45, 1 - Math.abs(coverDragX) / 220) : undefined}
 					style:transition={coverSnapping ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease' : undefined}
 				>
-					<p class="max-w-full truncate text-[28px] leading-[1.15] font-bold tracking-[-0.025em] text-[var(--mob-ink-primary)]">{cur.title}</p>
+					<p class="max-w-full truncate pb-[0.04em] text-[28px] leading-[1.22] font-bold tracking-[-0.025em] text-[var(--mob-ink-primary)] drop-shadow-xs">{cur.title}</p>
 
-					<p class={['mt-1 max-w-full truncate text-[14px] font-medium text-[var(--mob-ink-secondary)]', ui.carMode && 'pointer-events-none']}>
+					<p class={['mt-0.5 max-w-full truncate text-[14px] leading-snug font-medium text-[var(--mob-ink-secondary)]', ui.carMode && 'pointer-events-none']}>
 						<ArtistLinks track={cur} onnavigate={() => { if (!ui.carMode) ui.setExpanded(false); }} />
 					</p>
 
@@ -305,7 +263,7 @@
 					label={t('player.position')}
 					value={player.elapsed}
 					max={player.length}
-					playing={player.playing}
+					playing={activelyPlaying}
 					onchange={(v) => player.seek(v)}
 				/>
 
@@ -416,8 +374,8 @@
 				>
 					<Cover hue={cur.hue} src={hdCover} px={256} class="size-[54px] shrink-0 rounded-[12px] shadow-md" />
 					<div class="min-w-0 flex-1">
-						<p class="truncate text-[17px] font-bold leading-tight text-[var(--mob-ink-primary)]">{cur.title}</p>
-						<p class="mt-0.5 truncate text-[12px] font-normal text-[var(--mob-ink-secondary)]">{cur.artist}</p>
+						<p class="truncate text-[17px] font-bold leading-snug text-[var(--mob-ink-primary)]">{cur.title}</p>
+						<p class="mt-0.5 truncate text-[12px] font-normal leading-snug text-[var(--mob-ink-secondary)]">{cur.artist}</p>
 					</div>
 				</button>
 				<div class="flex shrink-0 items-center gap-0.5">
@@ -466,7 +424,7 @@
 					label={t('player.position')}
 					value={player.elapsed}
 					max={player.length}
-					playing={player.playing}
+					playing={activelyPlaying}
 					onchange={(v) => player.seek(v)}
 				/>
 				<!-- Compact transport controls (Prev · Pause · Next + Share) -->
@@ -525,8 +483,8 @@
 				>
 					<Cover hue={cur.hue} src={hdCover} px={256} class="size-11 shrink-0 rounded-[10px] shadow-sm" />
 					<div class="min-w-0 flex-1">
-						<p class="truncate text-[15px] font-bold leading-tight text-[var(--mob-ink-primary)]">{cur.title}</p>
-						<p class="mt-0.5 truncate text-[12px] font-normal text-[var(--mob-accent-crimson)]">
+						<p class="truncate text-[15px] font-bold leading-snug text-[var(--mob-ink-primary)]">{cur.title}</p>
+						<p class="mt-0.5 truncate text-[12px] font-normal leading-snug text-[var(--mob-accent-crimson)]">
 							{t('mobile.nowPlayingBy', { artist: cur.artist })}
 						</p>
 					</div>
@@ -592,7 +550,7 @@
 				]}
 			>
 				<PhosphorIcon name="microphone-stage-fill" size={18} />
-				<span class={['max-w-full truncate px-1 text-[10px] leading-none', mobileView === 'lyrics' ? 'font-semibold' : 'font-medium']}>{t('player.lyrics')}</span>
+				<span class={['max-w-full truncate px-1 text-[10px] leading-[1.2]', mobileView === 'lyrics' ? 'font-semibold' : 'font-medium']}>{t('player.lyrics')}</span>
 			</button>
 
 			<button
@@ -608,7 +566,7 @@
 				]}
 			>
 				<PhosphorIcon name="crosshair-fill" size={18} />
-				<span class={['max-w-full truncate px-1 text-[10px] leading-none', ui.focusMode ? 'font-semibold' : 'font-medium']}>{t('mobile.focus')}</span>
+				<span class={['max-w-full truncate px-1 text-[10px] leading-[1.2]', ui.focusMode ? 'font-semibold' : 'font-medium']}>{t('mobile.focus')}</span>
 			</button>
 
 			<button
@@ -621,31 +579,8 @@
 				]}
 			>
 				<PhosphorIcon name="queue-fill" size={18} />
-				<span class={['max-w-full truncate px-1 text-[10px] leading-none', mobileView === 'next' ? 'font-semibold' : 'font-medium']}>{t('mobile.queueTab')}</span>
+				<span class={['max-w-full truncate px-1 text-[10px] leading-[1.2]', mobileView === 'next' ? 'font-semibold' : 'font-medium']}>{t('mobile.queueTab')}</span>
 			</button>
 		</div>
 	</div>
 </div>
-
-<style>
-	@keyframes npPortraitCoverAura {
-		0% {
-			transform: translate3d(-2%, -2%, 0) scale(0.98);
-		}
-		100% {
-			transform: translate3d(2%, 2%, 0) scale(1.07);
-		}
-	}
-	.np-portrait-cover-aura {
-		animation: npPortraitCoverAura 18s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-	.np-portrait-cover-aura[data-playing='false'] {
-		animation-play-state: paused;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.np-portrait-cover-aura {
-			animation: none;
-		}
-	}
-</style>

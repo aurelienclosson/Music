@@ -33,6 +33,7 @@ async function load(name, exports, overrides = {}, globals = {}) {
     '$app/navigation': { goto: (path) => navigated.push(path) },
     '$app/state': { page: { url: { pathname: '/playlist/one' } } },
     '#lib/icons/index.ts': { RotateCcw: () => {}, Upload: () => {} },
+    '#lib/mobile/darkMode.svelte.ts': { mobileDark: { dark: true } },
     ...overrides
   };
   const context = vm.createContext({ console, setTimeout, clearTimeout, DOMException, ...globals });
@@ -42,7 +43,9 @@ async function load(name, exports, overrides = {}, globals = {}) {
     if (linkCache.has(depName)) return linkCache.get(depName);
     if (
       !mocks[depName] &&
-      (depName === '#lib/shared/catalog.ts' || depName === '#lib/components/desktop/views/immersiveArtwork.ts')
+      (depName === '#lib/shared/catalog.ts' ||
+        depName === '#lib/shared/coverPalette.ts' ||
+        depName === '#lib/components/desktop/views/immersiveArtwork.ts')
     ) {
       const depUrl = new URL(`../src/lib/${depName.slice(5)}`, import.meta.url);
       const depSrc = await readFile(depUrl, 'utf8');

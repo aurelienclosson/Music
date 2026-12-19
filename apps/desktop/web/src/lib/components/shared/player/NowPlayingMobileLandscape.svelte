@@ -1,18 +1,18 @@
 <!--
-  Mobile Landscape Now Playing layout (2-column immersive backdrop + uncropped 1200x1200 HD cover
-  with organic breathing aura + PixelWave scrubber + Focus / Lyrics / Queue fused 3-tab pill).
+  Mobile Landscape Now Playing layout (full-bleed edge-to-edge living animated cover wallpaper
+  across the left stage + 120 Hz PixelWave scrubber + Focus / Lyrics / Queue fused 3-tab pill).
 -->
 <script lang="ts">
 	import MobileStatusIcon from '#lib/components/mobile/ui/MobileStatusIcon.svelte';
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
-	import { classifyArtworkRatio, type ArtworkShape } from '#lib/components/desktop/views/immersiveArtwork.ts';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
-	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
 	import QueueList from '#lib/components/shared/tracks/QueueList.svelte';
 	import LyricsView from './LyricsView.svelte';
 	import type { MobilePillCapsule } from './nowPlayingLayout.ts';
+	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 	import type { Track } from '#lib/shared/mock.ts';
@@ -63,33 +63,30 @@
 	} = $props();
 
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
-	let coverFailed = $state(false);
-	let coverShape = $state<ArtworkShape>('square');
-
-	$effect(() => {
-		void hdCover;
-		coverFailed = false;
-		coverShape = 'square';
-	});
-
-	function syncCoverAspect(img: HTMLImageElement) {
-		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-			coverShape = classifyArtworkRatio(img.naturalWidth, img.naturalHeight).shape;
-		}
-	}
-
-	function observeCoverImg(node: HTMLImageElement) {
-		if (node.complete && node.naturalWidth > 0) syncCoverAspect(node);
-	}
+	const activelyPlaying = $derived(player.playing && !waiting);
 </script>
 
-<!-- Mobile Landscape Layout — Immersive backdrop + Pixel wave + Focus / Lyrics / Up Next -->
+<!-- Mobile Landscape Layout — Full-bleed left living cover wallpaper + Pixel wave + Focus / Lyrics / Up Next -->
 <div
 	data-no-swipe
 	class="relative z-10 grid h-full w-full grid-cols-[minmax(240px,48%)_minmax(0,1fr)] gap-5 [@media(max-height:420px)]:gap-3 overflow-hidden px-[max(1.25rem,env(safe-area-inset-left,0px))] pr-[max(1.25rem,env(safe-area-inset-right,0px))] pt-[max(0.6rem,env(safe-area-inset-top,0px))] pb-[max(0.7rem,env(safe-area-inset-bottom,0px))] [@media(max-height:420px)]:pt-[max(0.35rem,env(safe-area-inset-top,0px))] [@media(max-height:420px)]:pb-[max(0.45rem,env(safe-area-inset-bottom,0px))] text-[var(--mob-ink-primary)] select-none"
 >
-	<!-- Left Column: Header + Cover/Video + Track Title/Artist + Pixel Wave + Transport Controls -->
-	<div class="flex min-h-0 min-w-0 flex-col justify-between gap-2 [@media(max-height:420px)]:gap-1">
+	{#if !docked}
+		<div class="pointer-events-none absolute inset-y-0 left-0 z-0 w-[56%]">
+			<ImmersiveCoverStage
+				variant="desktopPlayer"
+				src={hdCover}
+				hue={cur.hue}
+				alt={cur.title}
+				dark={mobileDark.dark}
+				playing={activelyPlaying}
+				class="size-full"
+			/>
+		</div>
+	{/if}
+
+	<!-- Left Column: Header + Full-Bleed Cover Space / Docked Video + Track Title/Artist + Pixel Wave + Transport Controls -->
+	<div class="relative z-10 flex min-h-0 min-w-0 flex-col justify-between gap-2 [@media(max-height:420px)]:gap-1">
 		<div class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 shrink-0">
 			<div class="flex items-center justify-start">
 				<button
@@ -166,68 +163,32 @@
 			</div>
 		</div>
 
-		<!-- Uncropped 1200x1200 HD Artwork / Docked Clip + Title & Artist Row -->
-		<div class="flex min-h-0 flex-1 items-center gap-3.5 [@media(max-height:420px)]:gap-2.5">
+		<!-- Full-Bleed Living Cover Gesture Area / Docked Clip + Title & Artist Row -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			ontouchstart={oncovertouchstart}
+			ontouchend={oncovertouchend}
+			ontouchcancel={oncovertouchcancel}
+			class="flex min-h-0 flex-1 items-end gap-3.5 [@media(max-height:420px)]:gap-2.5"
+		>
 			{#if docked}
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					bind:this={dockedStage}
 					onclick={() => void player.fullscreenVideo(true)}
 					class="aspect-video w-[52%] max-h-[min(38dvh,136px)] [@media(max-height:420px)]:max-h-[min(34dvh,112px)] shrink-0 overflow-hidden rounded-[18px] bg-black/75 shadow-lg cursor-pointer"
 				></div>
-			{:else}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<div
-					data-mobile-np-landscape-cover={coverShape}
-					ontouchstart={oncovertouchstart}
-					ontouchend={oncovertouchend}
-					ontouchcancel={oncovertouchcancel}
-					class="relative flex h-full shrink-0 items-center"
-				>
-					{#if hdCover && !coverFailed}
-						<div
-							aria-hidden="true"
-							data-playing={player.playing ? 'true' : 'false'}
-							class="np-landscape-cover-aura pointer-events-none absolute -inset-3 -z-10 opacity-55 blur-[26px] saturate-[1.5]"
-						>
-							<img src={hdCover} alt="" draggable="false" class="size-full rounded-[24px] object-cover" />
-						</div>
-						<img
-							src={hdCover}
-							alt=""
-							decoding="async"
-							draggable="false"
-							use:observeCoverImg
-							onload={(e) => syncCoverAspect(e.currentTarget as HTMLImageElement)}
-							onerror={() => (coverFailed = true)}
-							class={[
-								'block shrink-0 rounded-[20px] shadow-[0_16px_38px_-10px_rgba(0,0,0,0.45)]',
-								coverShape === 'wide'
-									? 'h-auto w-[min(46dvh,172px)] max-h-[min(40dvh,140px)] [@media(max-height:420px)]:w-[min(42dvh,144px)] [@media(max-height:420px)]:max-h-[min(34dvh,108px)] object-contain'
-									: coverShape === 'portrait'
-										? 'h-[min(42dvh,144px)] [@media(max-height:420px)]:h-[min(34dvh,108px)] w-auto object-contain'
-										: 'aspect-square h-[min(42dvh,144px)] w-[min(42dvh,144px)] [@media(max-height:420px)]:h-[min(34dvh,108px)] [@media(max-height:420px)]:w-[min(34dvh,108px)] object-cover'
-							]}
-						/>
-					{:else}
-						<Cover
-							hue={cur.hue}
-							src={undefined}
-							px={512}
-							class="aspect-square h-[min(42dvh,144px)] w-[min(42dvh,144px)] [@media(max-height:420px)]:h-[min(34dvh,108px)] [@media(max-height:420px)]:w-[min(34dvh,108px)] shrink-0 !rounded-[20px] shadow-lg"
-						/>
-					{/if}
-				</div>
 			{/if}
-			<div class="flex min-w-0 flex-1 flex-col justify-center gap-1 [@media(max-height:420px)]:gap-0.5">
-				<h2 class="line-clamp-2 text-[20px] [@media(max-height:420px)]:text-[17px] font-bold leading-tight tracking-[-0.02em] text-[var(--mob-ink-primary)]">
-					{cur.title}
-				</h2>
-				<p class={['truncate text-[14px] [@media(max-height:420px)]:text-[12.5px] font-medium text-[var(--mob-ink-secondary)]', ui.carMode && 'pointer-events-none']}>
-					<ArtistLinks track={cur} onnavigate={() => { if (!ui.carMode) ui.setExpanded(false); }} />
-				</p>
-				<div class="mt-0.5 flex items-center gap-1">
+			<div class="flex min-w-0 flex-1 items-end justify-between gap-2 pb-1">
+				<div class="min-w-0 flex-1">
+					<h2 class="line-clamp-2 pb-[0.04em] text-[21px] [@media(max-height:420px)]:text-[18px] font-bold leading-[1.22] tracking-[-0.02em] text-[var(--mob-ink-primary)] drop-shadow-xs">
+						{cur.title}
+					</h2>
+					<p class={['mt-0.5 truncate text-[14px] [@media(max-height:420px)]:text-[12.5px] leading-snug font-medium text-[var(--mob-ink-secondary)]', ui.carMode && 'pointer-events-none']}>
+						<ArtistLinks track={cur} onnavigate={() => { if (!ui.carMode) ui.setExpanded(false); }} />
+					</p>
+				</div>
+				<div class="flex shrink-0 items-center gap-1">
 					<button
 						type="button"
 						onclick={() => ui.toggleLike(cur)}
@@ -262,7 +223,7 @@
 				label={t('player.position')}
 				value={player.elapsed}
 				max={player.length}
-				playing={player.playing}
+				playing={activelyPlaying}
 				onchange={(v) => player.seek(v)}
 			/>
 			<div class="flex items-center justify-between px-1">
@@ -333,7 +294,7 @@
 	</div>
 
 	<!-- Right Column: Unified 3-tab Liquid Glass Pill with Animated Fused Capsule (Paroles · Focus · File d'attente) + Panel -->
-	<div class="flex min-h-0 min-w-0 flex-col gap-2.5">
+	<div class="relative z-10 flex min-h-0 min-w-0 flex-col gap-2.5">
 		<div class="mob-glass-pill relative grid shrink-0 grid-cols-3 items-center overflow-hidden rounded-full p-1" data-mobile-np-tabs>
 			<div
 				aria-hidden="true"
@@ -412,26 +373,3 @@
 		</div>
 	</div>
 </div>
-
-<style>
-	@keyframes npLandscapeCoverAura {
-		0% {
-			transform: translate3d(-2%, -2%, 0) scale(0.98);
-		}
-		100% {
-			transform: translate3d(2%, 2%, 0) scale(1.07);
-		}
-	}
-	.np-landscape-cover-aura {
-		animation: npLandscapeCoverAura 18s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-	.np-landscape-cover-aura[data-playing='false'] {
-		animation-play-state: paused;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.np-landscape-cover-aura {
-			animation: none;
-		}
-	}
-</style>

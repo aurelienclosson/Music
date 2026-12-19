@@ -44,7 +44,13 @@ function boundaries(status, api = {}, toggleCollection = async () => {}) {
     '#lib/shared/player.svelte.ts': { player: {}, shuffle: (tracks) => tracks },
     '#lib/shared/settings.ts': { inTauri: true, isAndroid: false },
     '#lib/shared/toast.svelte.ts': { toast: { show() {} } },
-    '#lib/shared/ui.svelte.ts': { ui: {} }
+    '#lib/shared/ui.svelte.ts': { ui: {} },
+    '#lib/mobile/darkMode.svelte.ts': { mobileDark: { dark: true } },
+    '#lib/components/shared/ui/ImmersiveCoverStage.svelte': { default: () => {} },
+    '#lib/components/shared/ui/ProgressRing.svelte': { default: () => {} },
+    '#lib/components/shared/ui/Button.svelte': { default: () => {} },
+    '#lib/components/shared/cards/Cover.svelte': { default: () => {} },
+    '#lib/icons/index.ts': Object.fromEntries(['ArrowDown', 'CircleCheck', 'Ellipsis', 'Pencil', 'Play', 'Shuffle', 'Heart', 'ListMusic', 'MicVocal', 'Search', 'X', 'Plus'].map((name) => [name, () => {}]))
   };
 }
 
@@ -59,6 +65,7 @@ async function evaluate(code, mocks, globals = {}) {
         (name === '#lib/shared/libraryData.ts' ||
           name === '#lib/shared/libraryDrag.ts' ||
           name === '#lib/shared/catalog.ts' ||
+          name === '#lib/shared/coverPalette.ts' ||
           name === '#lib/components/desktop/views/immersiveArtwork.ts')
       ) {
         const depUrl = new URL(`../src/lib/${name.slice(5)}`, import.meta.url);
@@ -90,7 +97,7 @@ async function renderedHeader(status, overrides = {}) {
   const icons = [], rings = [];
   const mocks = boundaries(status);
   mocks['#lib/icons/index.ts'] = Object.fromEntries(['ArrowDown', 'CircleCheck', 'Ellipsis', 'Pencil', 'Play', 'Shuffle'].map((name) => [name, () => icons.push(name)]));
-  for (const component of ['Button', 'Cover', 'ProgressRing']) {
+  for (const component of ['Button', 'Cover', 'ImmersiveCoverStage', 'ProgressRing']) {
     const folder = component === 'Cover' ? 'cards' : 'ui';
     mocks[`#lib/components/shared/${folder}/${component}.svelte`] = {
       default: (_renderer, value) => { if (component === 'ProgressRing') rings.push(value); }

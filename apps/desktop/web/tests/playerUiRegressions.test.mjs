@@ -277,3 +277,91 @@ test('a late lyrics response cannot replace another track or its error state', a
   assert.equal(control.state().failed, false);
   control.destroy();
 });
+
+test('PixelWaveProgress glides monotonically across 120 Hz frames without resetting its anchor every frame', async () => {
+  const waveSrc = await readFile(new URL('../mobile/ui/PixelWaveProgress.svelte', root), 'utf8');
+  const script = waveSrc
+    .match(/<script[^>]*>([\s\S]*?)<\/script>/)[1]
+    .replace(/\$props\(\)/g, 'testProps')
+    .replace(/\$props\.id\(\)/g, '"clip-test"');
+  const plain = ts.transpileModule(
+    script + '\nexport function readCurrent() { return current; }',
+    { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }
+  ).outputText;
+  const code = compileModule(plain, { filename: 'PixelWaveProgress.svelte.ts', generate: 'client' }).js.code;
+
+  let perfMs = 1000;
+  const rafQueue = [];
+  const propsState = proxy({ value: 11, max: 151, playing: true });
+  const context = vm.createContext({
+    console,
+    testProps: propsState,
+    performance: { now: () => perfMs },
+    requestAnimationFrame: (cb) => { rafQueue.push(cb); return rafQueue.length; },
+    cancelAnimationFrame: () => {}
+  });
+  const mod = new vm.SourceTextModule(code, { context });
+  await mod.link(async (spec) => {
+    const exportsMap =
+      spec === 'svelte'
+        ? { onDestroy: () => {}, untrack: (fn) => fn() }
+        : spec.startsWith('svelte/')
+          ? await import(spec)
+          : spec === '#lib/shared/mock.ts'
+            ? { fmt: (n) => `${Math.floor(n)}` }
+            : null;
+    assert.ok(exportsMap, `Unexpected import: ${spec}`);
+    return new vm.SyntheticModule(Object.keys(exportsMap), function () {
+      for (const [k, v] of Object.entries(exportsMap)) this.setExport(k, v);
+    }, { context });
+  });
+
+  let evaluated;
+  const stop = effect_root(() => { evaluated = mod.evaluate(); });
+  await evaluated;
+  flush();
+
+  const samples = [mod.namespace.readCurrent()];
+  for (let frame = 1; frame <= 30; frame++) {
+    perfMs += 16.6667; // 60 fps across 0.5s with NO new prop tick yet
+    const nextCb = rafQueue.shift();
+    assert.ok(nextCb, `Expected rAF callback on frame ${frame}`);
+    nextCb(perfMs);
+    flush();
+    samples.push(mod.namespace.readCurrent());
+  }
+
+  for (let i = 1; i < samples.length; i++) {
+    assert.ok(
+      samples[i] > samples[i - 1] + 0.01,
+      `Frame ${i} froze or stepped backwards: ${samples[i - 1]} -> ${samples[i]}`
+    );
+  }
+  assert.ok(
+    Math.abs(samples[samples.length - 1] - 11.5) < 0.08,
+    `Expected ~11.5s after 30 frames (500ms), got ${samples[samples.length - 1]}`
+  );
+  stop();
+});
+
+test('PlayerBar separates static inline volume from narrow-window popover and prevents descender clipping on immersive views', async () => {
+  const playerBarSrc = await readFile(new URL('../desktop/player/PlayerBar.svelte', root), 'utf8');
+  assert.match(playerBarSrc, /data-dock-volume-inline/);
+  assert.match(playerBarSrc, /data-dock-volume-popover/);
+  assert.match(playerBarSrc, /minmax\(auto,1fr\)/);
+  assert.doesNotMatch(playerBarSrc, /dock-volume-panel/);
+
+  for (const rel of [
+    'navigation/CollectionHeader.svelte',
+    'navigation/Hero.svelte',
+    'player/NowPlayingDesktopSplit.svelte',
+    'player/NowPlayingMobilePortrait.svelte',
+    '../mobile/views/MobileCollectionView.svelte',
+    '../mobile/views/MobileArtistView.svelte',
+    '../mobile/views/MobileHomeView.svelte'
+  ]) {
+    const src = await readFile(new URL(rel, root), 'utf8');
+    assert.match(src, /ImmersiveCoverStage/, `${rel} must mount ImmersiveCoverStage`);
+    assert.doesNotMatch(src, /leading-\[1\.0[0-9]\]/, `${rel} must not use descender-clipping leading-[1.0x]`);
+  }
+});

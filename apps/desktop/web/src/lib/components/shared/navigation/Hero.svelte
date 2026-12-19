@@ -1,11 +1,12 @@
 <!--
-  Desktop v3 immersive photographic Hero spotlight card (Penpot N01 v3 Nocturne & D01 v3 Daylight).
-  Blends a 100% uncropped 1:1 1200x1200 HD focal cover over a living 24s GPU-animated cover-aura
-  backdrop so square album and playlist covers never slice faces inside wide spotlight cards.
+  Desktop v3 immersive full-bleed animated Hero spotlight card.
+  Renders `ImmersiveCoverStage` (`variant="heroCard"`) across the entire spotlight canvas so the
+  sharp `1200x1200` HD cover becomes a living borderless wallpaper melting into its extracted RGB
+  color field, with zero pasted square cover box, zero cropped faces, and descender-safe typography.
 -->
 <script lang="ts">
 	import { Play, Shuffle } from '#lib/icons/index.ts';
-	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
 
@@ -39,53 +40,67 @@
 
 	const cleanSubtitle = $derived(subtitle.replace(/\s*•\s*/g, '  ·  '));
 	const hdCover = $derived(hiResCover(cover, 1200) ?? cover ?? undefined);
+
+	let parallaxX = $state(0);
+	let parallaxY = $state(0);
+
+	function handlePointerMove(e: PointerEvent) {
+		const el = e.currentTarget as HTMLElement;
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return;
+		parallaxX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
+		parallaxY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
+	}
+
+	function handlePointerLeave() {
+		parallaxX = 0;
+		parallaxY = 0;
+	}
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
 	data-desktop-hero
-	class="@container rise relative isolate flex min-h-[268px] lg:min-h-[308px] h-full overflow-hidden rounded-[20px] bg-[#121218] text-white ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)]"
-	style="background-image: linear-gradient(132deg, hsl({hue} 64% 26%) 0%, hsl({(hue + 34) % 360} 54% 16%) 58%, #0c0c12 100%)"
+	onpointermove={handlePointerMove}
+	onpointerleave={handlePointerLeave}
+	class="@container rise relative isolate flex min-h-[268px] lg:min-h-[312px] h-full overflow-hidden rounded-[22px] bg-[#0c0c12] text-white ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)]"
 >
-	{#if hdCover || (mosaic && mosaic.length > 0)}
-		<div class="pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
-			<div class="hero-aura-drift size-full">
-				<Cover
-					{hue}
-					{mosaic}
-					src={hdCover}
-					px={1024}
-					class="size-full !rounded-none object-cover scale-[1.28] blur-[44px] saturate-[1.55] opacity-85"
-				/>
-			</div>
-		</div>
-	{/if}
+	<!-- Full-Bleed Borderless Living Animated Cover Wallpaper Stage across the spotlight card -->
+	<div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
+		<ImmersiveCoverStage
+			variant="heroCard"
+			src={hdCover}
+			{hue}
+			{mosaic}
+			alt={title}
+			dark={true}
+			playing={true}
+			{parallaxX}
+			{parallaxY}
+			class="size-full"
+		/>
+	</div>
 
-	<div
-		aria-hidden="true"
-		class="pointer-events-none absolute inset-0 -z-10"
-		style="background: linear-gradient(180deg, rgba(10, 10, 14, 0.14) 0%, rgba(10, 10, 14, 0.34) 46%, rgba(10, 10, 14, 0.82) 100%), linear-gradient(98deg, rgba(10, 10, 14, 0.72) 0%, rgba(10, 10, 14, 0.36) 58%, rgba(10, 10, 14, 0.16) 100%)"
-	></div>
-
-	<div class="flex w-full items-end justify-between gap-5 p-6 md:p-7 lg:p-8">
-		<div class="flex min-w-0 flex-1 flex-col justify-end">
-			<p class="mb-2 text-[11px] leading-none font-bold uppercase tracking-[0.14em] text-white/80">
+	<div class="relative z-10 flex w-full items-end justify-between gap-5 p-6 md:p-7 lg:p-8">
+		<div class="flex min-w-0 max-w-[68%] flex-1 flex-col justify-end">
+			<p class="mb-2 text-[11px] leading-snug font-bold uppercase tracking-[0.14em] text-white/80">
 				{kicker ?? t('mobile.home.forYouTonight')}
 			</p>
 
 			{#if href}
-				<h2 title={title} class="line-clamp-2 text-[28px] md:text-[34px] lg:text-[38px] leading-[1.08] font-extrabold tracking-[-0.03em] text-white drop-shadow-xs">
+				<h2 title={title} class="line-clamp-2 pb-[0.05em] text-[28px] md:text-[34px] lg:text-[38px] leading-[1.2] font-extrabold tracking-[-0.03em] text-white drop-shadow-xs">
 					<a {href} class="outline-none hover:underline focus-visible:underline decoration-white/60 underline-offset-4">
 						{title}
 					</a>
 				</h2>
 			{:else}
-				<h2 title={title} class="line-clamp-2 text-[28px] md:text-[34px] lg:text-[38px] leading-[1.08] font-extrabold tracking-[-0.03em] text-white drop-shadow-xs">
+				<h2 title={title} class="line-clamp-2 pb-[0.05em] text-[28px] md:text-[34px] lg:text-[38px] leading-[1.2] font-extrabold tracking-[-0.03em] text-white drop-shadow-xs">
 					{title}
 				</h2>
 			{/if}
 
 			{#if cleanSubtitle}
-				<p class="mt-2 truncate md:whitespace-normal md:line-clamp-1 text-[13.5px] font-medium text-white/82">
+				<p class="mt-1.5 truncate md:whitespace-normal md:line-clamp-1 text-[13.5px] leading-snug font-medium text-white/84">
 					{cleanSubtitle}
 				</p>
 			{/if}
@@ -121,62 +136,22 @@
 			</div>
 		</div>
 
-		<!-- Uncropped 1:1 High-Res Focal Artwork + Slide Indicators -->
-		<div class="flex shrink-0 flex-col items-end justify-between self-stretch">
-			{#if hdCover || (mosaic && mosaic.length > 0)}
-				<div
-					data-hero-uncropped-cover
-					class="hidden @[440px]:block size-[124px] @[540px]:size-[148px] @[640px]:size-[164px] shrink-0 overflow-hidden rounded-[18px] shadow-[0_18px_40px_-10px_rgba(0,0,0,0.55)] ring-1 ring-white/14"
-				>
-					<Cover
-						{hue}
-						{mosaic}
-						src={hdCover}
-						px={1024}
-						class="size-full !rounded-[18px] object-cover"
-					/>
-				</div>
-			{:else}
-				<span aria-hidden="true"></span>
-			{/if}
-
-			{#if slideCount > 1}
-				<div class="mt-auto flex shrink-0 items-center gap-1.5 pt-3 pb-0.5">
-					{#each Array.from({ length: slideCount }, (_, idx) => idx) as idx (idx)}
-						{@const current = idx === activeSlide}
-						<button
-							type="button"
-							aria-label="{idx + 1} / {slideCount}"
-							aria-current={current ? 'true' : undefined}
-							onclick={() => onslide?.(idx)}
-							class={[
-								'h-[5px] rounded-full transition-all duration-200 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-white',
-								current ? 'w-5 bg-white' : 'w-[5px] bg-white/38 hover:bg-white/70'
-							]}
-						></button>
-					{/each}
-				</div>
-			{/if}
-		</div>
+		{#if slideCount > 1}
+			<div class="mt-auto flex shrink-0 items-center gap-1.5 pt-3 pb-0.5">
+				{#each Array.from({ length: slideCount }, (_, idx) => idx) as idx (idx)}
+					{@const current = idx === activeSlide}
+					<button
+						type="button"
+						aria-label="{idx + 1} / {slideCount}"
+						aria-current={current ? 'true' : undefined}
+						onclick={() => onslide?.(idx)}
+						class={[
+							'h-[5px] rounded-full transition-all duration-200 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-white',
+							current ? 'w-5 bg-white' : 'w-[5px] bg-white/38 hover:bg-white/70'
+						]}
+					></button>
+				{/each}
+			</div>
+		{/if}
 	</div>
 </section>
-
-<style>
-	@keyframes heroAuraDrift {
-		0% {
-			transform: translate3d(-2%, -1.5%, 0) scale(1);
-		}
-		100% {
-			transform: translate3d(2%, 2%, 0) scale(1.06);
-		}
-	}
-	.hero-aura-drift {
-		animation: heroAuraDrift 24s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.hero-aura-drift {
-			animation: none;
-		}
-	}
-</style>

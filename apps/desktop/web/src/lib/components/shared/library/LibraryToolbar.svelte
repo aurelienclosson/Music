@@ -50,7 +50,7 @@
 	} = $props();
 </script>
 
-<h1 class="rise mb-4 truncate text-[28px] leading-tight font-extrabold tracking-[-0.03em] text-on-surface md:text-[30px]">
+<h1 class="rise mb-4 truncate pb-[0.04em] text-[28px] leading-[1.24] font-extrabold tracking-[-0.03em] text-on-surface md:text-[30px]">
 	{t('library.title')}
 </h1>
 

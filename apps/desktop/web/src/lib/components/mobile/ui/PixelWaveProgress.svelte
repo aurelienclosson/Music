@@ -5,7 +5,7 @@
 	 * so the wave clip, remaining track, and vertical pill thumb glide seamlessly without 250ms/1s steps,
 	 * and provides continuous sub-pixel scrubbing (`0.001s` resolution) during drag.
 	 */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { fmt } from '#lib/shared/mock.ts';
 
 	let {
@@ -48,6 +48,9 @@
 
 	let anchorValue = 0;
 	let anchorPerf = 0;
+	let lastAnchoredProp = -1;
+	let lastAnchoredMax = -1;
+	let wasPlaying = false;
 	let rafId: number | null = null;
 
 	const safeMax = $derived(Number.isFinite(max) && max > 0 ? max : 0);
@@ -60,19 +63,38 @@
 		rafId = null;
 	}
 
-	// Re-anchor interpolation whenever the upstream playhead prop or track duration updates.
+	// Re-anchor interpolation ONLY when upstream playhead/duration/playing props change.
+	// Never track `smoothValue` reactively here, otherwise every rAF frame re-triggers this effect!
 	$effect(() => {
 		const incoming = safeMax > 0 ? Math.min(safeMax, safePropValue) : 0;
-		const perf = nowPerf();
+		const isPlaying = playing;
+		const isDragging = dragging;
+		const curSmooth = untrack(() => smoothValue);
+
+		const propChanged =
+			Math.abs(incoming - lastAnchoredProp) > 1e-4 || Math.abs(safeMax - lastAnchoredMax) > 1e-4;
+		const playToggled = isPlaying !== wasPlaying;
+		lastAnchoredProp = incoming;
+		lastAnchoredMax = safeMax;
+		wasPlaying = isPlaying;
+
+		if (!propChanged && !playToggled && !isDragging) return;
+
 		anchorValue = incoming;
-		anchorPerf = perf;
-		// Preserve forward monotonicity against tiny (<0.35s) IPC jitter while snapping instantly on seeks/resets.
-		if (!playing || dragging || incoming <= 0.25 || incoming >= smoothValue || smoothValue - incoming > 0.35) {
+		anchorPerf = nowPerf();
+
+		if (!isPlaying || isDragging || incoming <= 0.1 || !Number.isFinite(curSmooth)) {
 			smoothValue = incoming;
+		} else {
+			const drift = incoming - curSmooth;
+			// Snap immediately on real seeks/track resets; otherwise let the 120 Hz PLL converge seamlessly.
+			if (Math.abs(drift) > 0.85 || drift < -0.45) {
+				smoothValue = incoming;
+			}
 		}
 	});
 
-	// Drive 60/120/144 Hz display-rate playhead interpolation while actively playing and not scrubbing.
+	// Drive continuous 60/120/144 Hz display-rate playhead glide via a 1st-order phase-locked loop.
 	$effect(() => {
 		const shouldAnimate =
 			playing && !dragging && preview === null && safeMax > 0 && typeof requestAnimationFrame === 'function';
@@ -80,15 +102,26 @@
 			stopRaf();
 			return;
 		}
+		let lastFramePerf = nowPerf();
 		const tickFrame = () => {
 			if (!playing || dragging || preview !== null || safeMax <= 0) {
 				rafId = null;
 				return;
 			}
-			const dtSec = Math.min(1.5, Math.max(0, (nowPerf() - anchorPerf) / 1000));
-			const next = Math.min(safeMax, anchorValue + dtSec);
-			if (next > smoothValue) {
-				smoothValue = next;
+			const now = nowPerf();
+			const dtFrame = Math.min(0.1, Math.max(0, (now - lastFramePerf) / 1000));
+			lastFramePerf = now;
+
+			const elapsedSinceAnchor = Math.min(2.6, Math.max(0, (now - anchorPerf) / 1000));
+			const target = Math.min(safeMax, anchorValue + elapsedSinceAnchor);
+			const curSmooth = untrack(() => smoothValue);
+			const err = target - curSmooth;
+
+			if (Math.abs(err) > 0.9) {
+				smoothValue = target;
+			} else if (dtFrame > 0) {
+				const rate = Math.max(0.84, Math.min(1.18, 1 + err * 2.4));
+				smoothValue = Math.min(safeMax, Math.max(curSmooth, curSmooth + dtFrame * rate));
 			}
 			rafId = requestAnimationFrame(tickFrame);
 		};
@@ -174,6 +207,7 @@
 		if (!dragging || e.pointerId !== pointerId) return;
 		e.stopPropagation();
 		const finalVal = valueAt(e.clientX);
+		lastAnchoredProp = finalVal;
 		anchorValue = finalVal;
 		anchorPerf = nowPerf();
 		smoothValue = finalVal;
@@ -191,6 +225,7 @@
 		else if (e.key === 'End') next = safeMax;
 		if (next !== null) {
 			e.preventDefault();
+			lastAnchoredProp = next;
 			anchorValue = next;
 			anchorPerf = nowPerf();
 			smoothValue = next;
@@ -211,8 +246,8 @@
 		aria-hidden="true"
 	>
 		<div
-			class="absolute right-0 top-1/2 h-[2.2px] -translate-y-1/2 rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))]"
-			style:left="{Math.min(100, pct + 0.5)}%"
+			class="absolute inset-x-0 top-1/2 h-[2.2px] origin-right -translate-y-1/2 rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))] will-change-transform"
+			style:transform="translateY(-50%) scaleX({Math.max(0, 1 - (pct + 0.5) / 100).toFixed(5)})"
 		></div>
 		<svg
 			class="block h-[10px] w-full overflow-visible text-[var(--mob-ink-primary,var(--fg,#f5f5f7))]"
@@ -262,11 +297,11 @@
 				unavailable ? 'opacity-45' : 'cursor-pointer'
 			]}
 		>
-			<!-- Remaining straight track -->
+			<!-- Remaining straight track (GPU sub-pixel scaleX, zero layout thrash) -->
 			<div
-				class="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))]"
+				class="pointer-events-none absolute inset-x-0 top-1/2 origin-right rounded-full bg-[var(--mob-wave-track,color-mix(in_srgb,var(--fg,#f5f5f7)_18%,transparent))] will-change-transform"
 				style:height="{slim ? 2.2 : compact ? 2.6 : 3.2}px"
-				style:left="calc({pct}% + 5px)"
+				style:transform="translateY(-50%) scaleX({Math.max(0, 1 - pct / 100 - 5 / waveWidth).toFixed(5)})"
 			></div>
 
 			<!-- Played Pixel wave -->
@@ -294,15 +329,19 @@
 				</g>
 			</svg>
 
-			<!-- Vertical Pixel pill thumb -->
+			<!-- Vertical Pixel pill thumb (outer wrapper translates at 120 Hz on GPU with zero CSS transition lag) -->
 			<div
-				class={[
-					'pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--mob-ink-primary,var(--fg,#f5f5f7))] transition-transform duration-150',
-					slim ? 'h-[11px] w-[3px]' : compact ? 'h-[12px] w-[3px]' : 'h-[16px] w-[4px]',
-					dragging && 'scale-y-125'
-				]}
-				style:left="{pct}%"
-			></div>
+				class="pointer-events-none absolute inset-x-0 top-1/2 h-0 will-change-transform"
+				style:transform="translate3d({pct.toFixed(4)}%, 0, 0)"
+			>
+				<span
+					class={[
+						'block -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--mob-ink-primary,var(--fg,#f5f5f7))] transition-transform duration-150',
+						slim ? 'h-[11px] w-[3px]' : compact ? 'h-[12px] w-[3px]' : 'h-[16px] w-[4px]',
+						dragging && 'scale-y-125'
+					]}
+				></span>
+			</div>
 		</div>
 
 		{#if showTimes}

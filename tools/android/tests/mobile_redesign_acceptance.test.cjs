@@ -387,14 +387,17 @@ test('Review regressions: Together invite integrity, NowPlaying Back/reset/icons
 	assert.match(homeSrc, /browse\('charts'/);
 	assert.match(homeSrc, /membership\.last/);
 
-	// 7. MobileCollectionView & MobileArtistView: heroFailed onerror fallback & playTile on track tiles
+	// 7. MobileCollectionView & MobileArtistView: ImmersiveCoverStage with handleImgError fallback & playTile on track tiles
+	const immersiveStageSrc = readRepo('apps/desktop/web/src/lib/components/shared/ui/ImmersiveCoverStage.svelte');
+	assert.ok(parse(immersiveStageSrc).html, 'ImmersiveCoverStage.svelte failed Svelte AST parse');
+	assert.match(immersiveStageSrc, /onerror=\{handleImgError\}/);
 	const colSrc = readRepo('apps/desktop/web/src/lib/components/mobile/views/MobileCollectionView.svelte');
 	assert.ok(parse(colSrc).html, 'MobileCollectionView.svelte failed Svelte AST parse');
-	assert.match(colSrc, /onerror=\{\(\) => \(heroFailed = true\)\}/);
+	assert.match(colSrc, /<ImmersiveCoverStage/);
 	assert.match(colSrc, /playTile\(tile\)/);
 	const artSrc = readRepo('apps/desktop/web/src/lib/components/mobile/views/MobileArtistView.svelte');
 	assert.ok(parse(artSrc).html, 'MobileArtistView.svelte failed Svelte AST parse');
-	assert.match(artSrc, /onerror=\{\(\) => \(heroFailed = true\)\}/);
+	assert.match(artSrc, /<ImmersiveCoverStage/);
 
 	// 8. v1.0.5 Real-device fixes & Penpot fidelity invariants:
 	// - MobileSelectionBar mounted once at viewport root (+layout.svelte), never trapped inside .gpu-scroll views
@@ -630,19 +633,26 @@ test('Desktop v3 & Mobile Penpot invariants: zero AI/API-key fields, PC-only che
 		.replace(/--seaow-[\w-]+/g, '');
 	assert.equal(/Seaow/i.test(mobDevTemplate), false, 'MobileDevicesSheet must render zero "Seaow" chrome text');
 
-	// Zero-cropping 1200x1200 HD cover upscaling (hiResCover) & living animated wallpapers across Desktop & Mobile views
+	// Zero-cropping 1200x1200 HD cover upscaling (hiResCover) & full-bleed animated ImmersiveCoverStage wallpapers across Desktop & Mobile views
+	const stageCheckSrc = readRepo('apps/desktop/web/src/lib/components/shared/ui/ImmersiveCoverStage.svelte');
+	assert.ok(parse(stageCheckSrc).html, 'ImmersiveCoverStage.svelte failed Svelte AST parse');
+	assert.match(stageCheckSrc, /data-immersive-cover-stage/);
+	assert.match(stageCheckSrc, /extractCoverPalette/);
+
 	for (const [rel, hook] of [
-		['apps/desktop/web/src/lib/components/shared/navigation/CollectionHeader.svelte', /data-collection-uncropped-cover/],
-		['apps/desktop/web/src/lib/components/mobile/views/MobileCollectionView.svelte', /data-mobile-uncropped-stage/],
-		['apps/desktop/web/src/lib/components/mobile/views/MobileArtistView.svelte', /data-mobile-uncropped-stage/],
-		['apps/desktop/web/src/lib/components/shared/navigation/Hero.svelte', /data-hero-uncropped-cover/],
+		['apps/desktop/web/src/lib/components/shared/navigation/CollectionHeader.svelte', /<ImmersiveCoverStage[\s\S]*?variant="desktopHeader"/],
+		['apps/desktop/web/src/lib/components/mobile/views/MobileCollectionView.svelte', /<ImmersiveCoverStage[\s\S]*?variant="mobileHeader"/],
+		['apps/desktop/web/src/lib/components/mobile/views/MobileArtistView.svelte', /<ImmersiveCoverStage[\s\S]*?variant="mobileHeader"/],
+		['apps/desktop/web/src/lib/components/shared/navigation/Hero.svelte', /<ImmersiveCoverStage[\s\S]*?variant="heroCard"/],
 		['apps/desktop/web/src/lib/components/shared/player/NowPlayingBackdrop.svelte', /data-nowplaying-wallpaper/],
-		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobilePortrait.svelte', /data-mobile-np-uncropped-stage/],
-		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobileLandscape.svelte', /data-mobile-np-landscape-cover/]
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingDesktopSplit.svelte', /<ImmersiveCoverStage[\s\S]*?variant="desktopPlayer"/],
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobilePortrait.svelte', /<ImmersiveCoverStage[\s\S]*?variant="mobilePlayer"/],
+		['apps/desktop/web/src/lib/components/shared/player/NowPlayingMobileLandscape.svelte', /<ImmersiveCoverStage[\s\S]*?variant="desktopPlayer"/]
 	]) {
 		const viewSrc = readRepo(rel);
 		assert.ok(parse(viewSrc).html, `${rel} failed Svelte AST parse`);
 		assert.match(viewSrc, /hiResCover/, `${rel} must upscale artwork with hiResCover`);
-		assert.match(viewSrc, hook, `${rel} must expose uncropped stage/wallpaper hook`);
+		assert.match(viewSrc, hook, `${rel} must mount full-bleed animated ImmersiveCoverStage`);
+		assert.equal(/size-\[200px\]/.test(viewSrc), false, `${rel} must not trap cover art inside a 200px square box`);
 	}
 });

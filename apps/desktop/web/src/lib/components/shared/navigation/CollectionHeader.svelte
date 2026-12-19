@@ -1,19 +1,22 @@
 <!--
-  Desktop v3 zero-cropping immersive collection & artist header (Playlist, Album, Podcast & Artist).
-  Renders a multi-layer 24s GPU-animated cover wallpaper bleeding edge-to-edge behind TopBar and
-  dissolving deep behind the tracklist with zero horizontal cut line, paired with a 100% uncropped
-  1200x1200 HD floating focal cover, monumental typography, and optical [ 🔀 ] [ ▶ Écouter ] [ + ] triptych.
+  Desktop v3 zero-cropping full-bleed animated cover wallpaper header (Playlist, Album, Podcast & Artist).
+  Eliminates boxed square thumbnails: renders a borderless `1200x1200` HD animated cover wallpaper
+  (`ImmersiveCoverStage` with live RGB palette extraction, 3D cursor parallax, mirrored lateral wings,
+  and specular light sheen) bleeding behind TopBar and melting deep behind the tracklist, paired with
+  descender-safe monumental typography and the optical `[ 🔀 ] [ ▶ Écouter ] [ + ]` triptych.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { ArrowDown, CircleCheck, Ellipsis, Pencil, Play, Shuffle } from '#lib/icons/index.ts';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import ProgressRing from '#lib/components/shared/ui/ProgressRing.svelte';
-	import Cover from '#lib/components/shared/cards/Cover.svelte';
-	import {
-		classifyArtworkRatio,
-		type ArtworkShape
-	} from '#lib/components/desktop/views/immersiveArtwork.ts';
+	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
+	import {
+		fallbackCoverPalette,
+		rgbCss,
+		type CoverPalette
+	} from '#lib/shared/coverPalette.ts';
 	import { api } from '#lib/shared/api.ts';
 	import { auth } from '#lib/shared/auth.svelte.ts';
 	import { t, tn } from '#lib/shared/i18n.svelte.ts';
@@ -113,28 +116,27 @@
 	);
 	const hdCover = $derived(hiResCover(effectiveCover, 1200) ?? effectiveCover ?? undefined);
 
-	let focalFailed = $state(false);
-	let focalRatio = $state(1);
-	let focalShape = $state<ArtworkShape>('square');
+	let extractedPalette = $state<CoverPalette | null>(null);
+	const palette = $derived(extractedPalette ?? fallbackCoverPalette(hue));
+	let parallaxX = $state(0);
+	let parallaxY = $state(0);
 
-	$effect(() => {
-		void hdCover;
-		focalFailed = false;
-		focalRatio = 1;
-		focalShape = 'square';
-	});
-
-	function syncFocalAspect(img: HTMLImageElement) {
-		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-			const res = classifyArtworkRatio(img.naturalWidth, img.naturalHeight);
-			focalRatio = res.ratio;
-			focalShape = res.shape;
-		}
+	function handlePointerMove(e: PointerEvent) {
+		const el = e.currentTarget as HTMLElement;
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return;
+		parallaxX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
+		parallaxY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
 	}
 
-	function observeFocalImg(node: HTMLImageElement) {
-		if (node.complete && node.naturalWidth > 0) syncFocalAspect(node);
+	function handlePointerLeave() {
+		parallaxX = 0;
+		parallaxY = 0;
 	}
+
+	const deepTailGradient = $derived(
+		`radial-gradient(85% 95% at 50% 0%, ${rgbCss(palette.bottomRgb, mobileDark.dark ? 0.34 : 0.2)}, ${rgbCss(palette.vibrantRgb, mobileDark.dark ? 0.14 : 0.08)} 52%, transparent 100%)`
+	);
 
 	const formattedDuration = $derived.by(() => {
 		const mins = Math.max(1, Math.round(total / 60));
@@ -328,46 +330,51 @@
 <header
 	data-desktop-collection-header
 	oncontextmenu={(e) => menu.openAt(buildMenu(), e)}
-	class="relative isolate -mx-3 md:-mx-5 -mt-2 mb-4 overflow-visible px-5 pt-5 pb-7 text-on-surface md:px-8 md:pt-7 md:pb-8"
+	onpointermove={handlePointerMove}
+	onpointerleave={handlePointerLeave}
+	class="relative isolate -mx-3 md:-mx-5 -mt-2 mb-4 flex min-h-[388px] flex-col justify-end overflow-visible px-5 pt-16 pb-7 text-on-surface md:min-h-[432px] md:px-8 md:pt-20 md:pb-8"
 >
-	<!-- Layer 1: Full-Canvas Living Animated Wallpaper bleeding behind TopBar and melting deep behind tracklist -->
+	<!-- Deep atmospheric color tail melting seamlessly behind the tracklist with zero horizontal seam -->
+	<div
+		aria-hidden="true"
+		class="pointer-events-none absolute -inset-x-6 top-[62%] -bottom-[280px] -z-20 transition-[background] duration-700"
+		style:background={deepTailGradient}
+	></div>
+
+	<!-- Full-Bleed Borderless Living Animated Cover Wallpaper Stage (bleeds behind TopBar, zero boxed card) -->
 	<div
 		aria-hidden="true"
 		data-collection-living-wallpaper
-		class="collection-wallpaper-melt pointer-events-none absolute -inset-x-6 top-0 -bottom-[320px] -z-20 overflow-hidden"
+		class="pointer-events-none absolute -inset-x-6 inset-y-0 -z-10 overflow-hidden"
 	>
-		{#if hdCover || (mosaic && mosaic.length > 0)}
-			<div class="collection-aura-primary absolute inset-0">
-				<Cover
-					{hue}
-					{mosaic}
-					src={hdCover}
-					px={1024}
-					class="size-full !rounded-none object-cover scale-[1.34] blur-[60px] saturate-[1.55] opacity-38 dark:opacity-62"
-				/>
-			</div>
-			<div
-				class="collection-aura-orb absolute -top-[14%] left-[18%] h-[78%] w-[64%] rounded-full blur-[78px] opacity-30 dark:opacity-45"
-				style="background: radial-gradient(circle, hsl({hue} 78% 54% / 0.55) 0%, hsl({(hue + 38) % 360} 70% 42% / 0.24) 58%, transparent 100%)"
-			></div>
-		{:else}
-			<div
-				class="collection-aura-primary size-full opacity-45 dark:opacity-65"
-				style="background: radial-gradient(72% 90% at 50% 16%, hsl({hue} 72% 46% / 0.56) 0%, hsl({(hue + 38) % 360} 64% 34% / 0.26) 56%, transparent 100%)"
-			></div>
-		{/if}
-		<div
-			class="absolute inset-0 dark:hidden"
-			style="background: linear-gradient(180deg, rgba(248, 248, 250, 0.14) 0%, rgba(248, 248, 250, 0.58) 54%, var(--seaow-color-background) 100%)"
-		></div>
-		<div
-			class="absolute inset-0 hidden dark:block"
-			style="background: linear-gradient(180deg, rgba(9, 9, 11, 0.12) 0%, rgba(9, 9, 11, 0.52) 56%, var(--seaow-color-background) 100%)"
-		></div>
+		<ImmersiveCoverStage
+			variant="desktopHeader"
+			src={hdCover}
+			{hue}
+			{mosaic}
+			alt={title}
+			dark={mobileDark.dark}
+			playing={true}
+			{parallaxX}
+			{parallaxY}
+			onpalette={(p) => (extractedPalette = p)}
+			class="size-full"
+		/>
 	</div>
 
-	<!-- Top-right circular [ ↓✓ / ↓ ] offline download & [ ••• ] overflow controls (clears TopBar at top: 60px right-6) -->
+	<!-- Top-right circular [ ✎ ] [ ↓✓ / ↓ ] & [ ••• ] controls (clears TopBar at top: 60px right-6) -->
 	<div class="absolute top-4 right-5 z-20 flex items-center gap-2.5 md:right-6">
+		{#if canEditCover}
+			<button
+				type="button"
+				onclick={() => ui.openCoverDialog(id, title, tracks, description ?? '')}
+				aria-label={t('library.editPlaylist')}
+				title={t('library.editPlaylist')}
+				class="state grid size-10 place-items-center rounded-full border border-on-surface/12 bg-on-surface/[0.08] text-on-surface backdrop-blur-md transition-colors hover:bg-on-surface/[0.14] dark:border-white/14 dark:bg-black/42 dark:text-white dark:hover:bg-black/56 cursor-pointer"
+			>
+				<Pencil size={17} />
+			</button>
+		{/if}
 		{#if !round && inTauri && (tracks.length > 0 || dlProgress.registered)}
 			{#if dlProgress.downloading && dlProgress.transferStarted && dlProgress.transferTotalCount > 0}
 				<span
@@ -440,80 +447,8 @@
 		</button>
 	</div>
 
-	<!-- Layer 2: 100% Uncropped High-Res Focal Artwork + Centered Monumental Editorial Stage -->
-	<div class="rise relative z-10 mx-auto flex max-w-3xl flex-col items-center pt-2 text-center md:pt-3">
-		<div class="relative mb-5 flex items-center justify-center">
-			{#if hdCover && !focalFailed}
-				<div
-					aria-hidden="true"
-					class="pointer-events-none absolute -inset-3 -z-10 opacity-45 blur-[26px] saturate-[1.4] dark:opacity-65"
-				>
-					<img src={hdCover} alt="" draggable="false" class="size-full rounded-[26px] object-cover" />
-				</div>
-			{/if}
-
-			{#if canEditCover}
-				<button
-					type="button"
-					onclick={() => ui.openCoverDialog(id, title, tracks, description ?? '')}
-					title={t('library.editPlaylist')}
-					aria-label="{title} — {t('library.editPlaylist')}"
-					data-collection-uncropped-cover={focalShape}
-					class="group/cover relative overflow-hidden rounded-[22px] shadow-[0_22px_50px_-12px_rgba(0,0,0,0.42)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-[1.02] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
-				>
-					{#if hdCover && !focalFailed}
-						<img
-							src={hdCover}
-							alt=""
-							draggable="false"
-							use:observeFocalImg
-							onload={(e) => syncFocalAspect(e.currentTarget as HTMLImageElement)}
-							onerror={() => (focalFailed = true)}
-							class={[
-								'block rounded-[22px]',
-								focalShape === 'wide'
-									? 'h-auto w-[280px] md:w-[328px] max-h-[224px] object-contain'
-									: focalShape === 'portrait'
-										? 'h-[208px] md:h-[224px] w-auto object-contain'
-										: 'size-[200px] md:size-[220px] object-cover'
-							]}
-						/>
-					{:else}
-						<Cover {hue} {mosaic} src={undefined} px={512} class="size-[200px] md:size-[220px] !rounded-[22px]" />
-					{/if}
-					<span class="pointer-events-none absolute inset-0 grid place-items-center rounded-[22px] bg-black/38 text-white opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100">
-						<Pencil size={20} />
-					</span>
-				</button>
-			{:else}
-				<div
-					data-collection-uncropped-cover={focalShape}
-					class="relative overflow-hidden rounded-[22px] shadow-[0_22px_50px_-12px_rgba(0,0,0,0.42)]"
-				>
-					{#if hdCover && !focalFailed}
-						<img
-							src={hdCover}
-							alt=""
-							draggable="false"
-							use:observeFocalImg
-							onload={(e) => syncFocalAspect(e.currentTarget as HTMLImageElement)}
-							onerror={() => (focalFailed = true)}
-							class={[
-								'block rounded-[22px]',
-								focalShape === 'wide'
-									? 'h-auto w-[280px] md:w-[332px] max-h-[224px] object-contain'
-									: focalShape === 'portrait'
-										? 'h-[208px] md:h-[224px] w-auto object-contain'
-										: 'size-[200px] md:size-[220px] object-cover'
-							]}
-						/>
-					{:else}
-						<Cover {hue} {mosaic} src={undefined} px={512} class="size-[200px] md:size-[220px] !rounded-[22px]" />
-					{/if}
-				</div>
-			{/if}
-		</div>
-
+	<!-- Monumental Editorial Typography & Action Triptych Floating Inside the Dissolved Living Cover Wallpaper -->
+	<div class="rise relative z-10 mx-auto flex max-w-3xl flex-col items-center pt-28 text-center md:pt-36">
 		{#if canEditCover}
 			<button
 				type="button"
@@ -522,7 +457,7 @@
 				aria-label="{title} — {t('library.editPlaylist')}"
 				class="group/title relative inline-flex max-w-full items-center justify-center gap-2.5 rounded-xl px-2 text-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary"
 			>
-				<h1 class="line-clamp-2 text-[32px] md:text-[42px] lg:text-[46px] leading-[1.07] font-extrabold tracking-[-0.035em] text-on-surface transition-colors group-hover/title:text-primary">
+				<h1 class="line-clamp-2 pb-[0.06em] text-[34px] md:text-[44px] lg:text-[48px] leading-[1.2] font-extrabold tracking-[-0.035em] text-on-surface drop-shadow-xs transition-colors group-hover/title:text-primary">
 					{title}
 				</h1>
 				<span class="hidden md:grid size-8 shrink-0 place-items-center rounded-full bg-on-surface/10 text-on-surface-variant opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100">
@@ -532,7 +467,7 @@
 		{:else}
 			<h1
 				title={title}
-				class="line-clamp-2 text-[32px] md:text-[42px] lg:text-[46px] leading-[1.07] font-extrabold tracking-[-0.035em] text-on-surface"
+				class="line-clamp-2 pb-[0.06em] text-[34px] md:text-[44px] lg:text-[48px] leading-[1.2] font-extrabold tracking-[-0.035em] text-on-surface drop-shadow-xs"
 			>
 				{title}
 			</h1>
@@ -615,59 +550,3 @@
 		{/if}
 	</div>
 </header>
-
-<style>
-	.collection-wallpaper-melt {
-		-webkit-mask-image: linear-gradient(
-			180deg,
-			#000 0%,
-			#000 44%,
-			rgba(0, 0, 0, 0.54) 70%,
-			rgba(0, 0, 0, 0.16) 88%,
-			transparent 100%
-		);
-		mask-image: linear-gradient(
-			180deg,
-			#000 0%,
-			#000 44%,
-			rgba(0, 0, 0, 0.54) 70%,
-			rgba(0, 0, 0, 0.16) 88%,
-			transparent 100%
-		);
-	}
-
-	@keyframes collectionAuraDrift {
-		0% {
-			transform: translate3d(-1.8%, -1.2%, 0) scale(1);
-		}
-		100% {
-			transform: translate3d(2%, 1.8%, 0) scale(1.06);
-		}
-	}
-
-	@keyframes collectionOrbDrift {
-		0% {
-			transform: translate3d(-6%, -3%, 0) scale(0.96);
-		}
-		100% {
-			transform: translate3d(8%, 5%, 0) scale(1.08);
-		}
-	}
-
-	.collection-aura-primary {
-		animation: collectionAuraDrift 24s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-
-	.collection-aura-orb {
-		animation: collectionOrbDrift 30s ease-in-out infinite alternate;
-		will-change: transform;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.collection-aura-primary,
-		.collection-aura-orb {
-			animation: none;
-		}
-	}
-</style>

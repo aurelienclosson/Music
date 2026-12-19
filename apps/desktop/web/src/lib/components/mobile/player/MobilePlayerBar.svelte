@@ -207,14 +207,14 @@
 			>
 				<Cover hue={cur.hue} src={curCover} px={96} class="size-11 rounded-[12px] shadow-sm transition-transform duration-150 group-active:scale-95" />
 				<div class="min-w-0 flex-1">
-					<p class="truncate text-[14px] font-semibold leading-tight text-[var(--mob-ink-primary)]">{cur.title}</p>
+					<p class="truncate text-[14px] font-semibold leading-snug text-[var(--mob-ink-primary)]">{cur.title}</p>
 					{#if connect.isRemoteMode}
-						<p class="flex items-center gap-1 truncate text-[11.5px] font-medium leading-tight text-[var(--mob-accent-crimson)]">
+						<p class="flex items-center gap-1 truncate text-[11.5px] font-medium leading-snug text-[var(--mob-accent-crimson)]">
 							<PhosphorIcon name={connect.activeOutputIcon} size={11} class="shrink-0" />
 							<span class="truncate">{connect.activeOutputLabel}</span>
 						</p>
 					{:else}
-						<p class="truncate text-[12px] font-normal leading-tight text-[var(--mob-ink-secondary)]">{cur.artist}</p>
+						<p class="truncate text-[12px] font-normal leading-snug text-[var(--mob-ink-secondary)]">{cur.artist}</p>
 					{/if}
 				</div>
 			</button>
@@ -267,7 +267,7 @@
 				variant="mini"
 				value={player.elapsed}
 				max={player.length}
-				playing={player.playing}
+				playing={player.playing && !waiting}
 			/>
 		</div>
 	</footer>

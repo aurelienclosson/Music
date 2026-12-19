@@ -3,9 +3,9 @@
   - Header (`52px`): separated from stage padding (`pl-4` left, `pr-[132px]` right with zero double padding)
     so collapse `⌄` sits at `16px`, `Titre | Clip` (`grid-cols-2`) sits at the exact `50%` mathematical center
     of the window, and `• <Hostname>` + PiP/Mini sit cleanly `8px` before the `|` & `- □ ×` window controls.
-  - Stage: borderless 100% uncropped `1200x1200` HD focal artwork (`aspect-square` `1:1` for square covers,
-    `object-contain` for non-square video thumbnails) melting via soft ambient aura into the living wallpaper,
-    paired with open editorial karaoke lyrics or queue.
+  - Stage: true full-bleed edge-to-edge living animated cover wallpaper (`ImmersiveCoverStage`, zero boxed card,
+    zero cropped subjects, 3D cursor parallax + specular light sheen) spanning the left canvas from `top: 0`
+    and dissolving seamlessly behind the lower-left transport controls and right-side karaoke lyrics / queue.
   - Bottom center: symmetric 2-tab `50% / 50%` capsule (`Paroles · File d'attente`).
 -->
 <script lang="ts">
@@ -13,7 +13,6 @@
 		ChevronDown,
 		Heart,
 		MonitorPlay,
-		Music2,
 		Pause,
 		PictureInPicture2,
 		Play,
@@ -31,6 +30,7 @@
 	import PhosphorIcon from '#lib/components/mobile/ui/PhosphorIcon.svelte';
 	import PixelWaveProgress from '#lib/components/mobile/ui/PixelWaveProgress.svelte';
 	import ArtistLinks from '#lib/components/shared/ui/ArtistLinks.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import QueueList from '#lib/components/shared/tracks/QueueList.svelte';
 	import Slider from '#lib/components/shared/ui/Slider.svelte';
 	import LyricsView from './LyricsView.svelte';
@@ -38,6 +38,7 @@
 	import { toggleMini } from '#lib/desktop/mini.ts';
 	import { playerReveal } from '#lib/desktop/playerMotion.ts';
 	import { appWindow } from '#lib/desktop/window.ts';
+	import { mobileDark } from '#lib/mobile/darkMode.svelte.ts';
 	import { hiResCover } from '#lib/shared/catalog.ts';
 	import { connect } from '#lib/shared/connect.svelte.ts';
 	import { t } from '#lib/shared/i18n.svelte.ts';
@@ -92,35 +93,22 @@
 	const clipActive = $derived(Boolean(player.videoShown || player.video));
 	const desktopVolLevel = $derived(player.muted ? 0 : player.volume);
 	const hdCover = $derived(hiResCover(curCover, 1200) ?? curCover);
+	const activelyPlaying = $derived(player.playing && !waiting);
 
-	let coverFallback = $state(false);
-	let coverBroken = $state(false);
-	let nonSquareCover = $state(false);
+	let parallaxX = $state(0);
+	let parallaxY = $state(0);
 
-	const activeCoverSrc = $derived(coverFallback ? curCover : hdCover);
-
-	$effect(() => {
-		void hdCover;
-		void cur.id;
-		coverFallback = false;
-		coverBroken = false;
-		nonSquareCover = false;
-	});
-
-	function handleCoverLoad(e: Event) {
-		const img = e.currentTarget as HTMLImageElement;
-		if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-			const ratio = img.naturalWidth / img.naturalHeight;
-			nonSquareCover = Math.abs(ratio - 1) > 0.12;
-		}
+	function handlePointerMove(e: PointerEvent) {
+		const el = e.currentTarget as HTMLElement;
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return;
+		parallaxX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
+		parallaxY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
 	}
 
-	function handleCoverError() {
-		if (!coverFallback && curCover && hdCover && curCover !== hdCover) {
-			coverFallback = true;
-		} else {
-			coverBroken = true;
-		}
+	function handlePointerLeave() {
+		parallaxX = 0;
+		parallaxY = 0;
 	}
 
 	function toggleDesktopMute() {
@@ -137,12 +125,34 @@
 	}
 </script>
 
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="relative z-10 flex h-full w-full flex-col justify-between overflow-hidden pb-5 select-none"
 	data-tauri-drag-region
+	onpointermove={handlePointerMove}
+	onpointerleave={handlePointerLeave}
 >
+	<!-- Full-Bleed Edge-to-Edge Living Animated Cover Wallpaper Stage across the entire Expanded Player window (zero vertical split seam) -->
+	{#if !docked}
+		<div
+			data-desktop-focal-artwork="full-bleed"
+			class="pointer-events-none absolute inset-0 z-0"
+		>
+			<ImmersiveCoverStage
+				variant="desktopPlayer"
+				src={hdCover}
+				hue={cur.hue}
+				alt={cur.title}
+				dark={mobileDark.dark}
+				playing={activelyPlaying}
+				{parallaxX}
+				{parallaxY}
+				class="size-full"
+			/>
+		</div>
+	{/if}
+
 	<!-- Top Bar: Symmetric 3-Column Grid (`pl-4` left, `50%` mathematical center `Titre | Clip`, `pr-[132px]` right) -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header
 		data-tauri-drag-region
 		ondblclick={(e) => {
@@ -150,7 +160,7 @@
 				appWindow.toggleMaximize();
 			}
 		}}
-		class="grid h-[52px] w-full shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
+		class="relative z-20 grid h-[52px] w-full shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
 	>
 		<div class="flex items-center pl-4">
 			<button
@@ -159,7 +169,7 @@
 				aria-label={t('player.hidePlayer')}
 				title={t('player.hidePlayer')}
 				onclick={() => (ui.expanded = false)}
-				class="state grid size-9 shrink-0 place-items-center rounded-full text-on-surface-variant transition-colors hover:bg-on-surface/[0.07] hover:text-on-surface cursor-pointer"
+				class="state grid size-9 shrink-0 place-items-center rounded-full border border-on-surface/10 bg-surface-container/55 text-on-surface backdrop-blur-md transition-colors hover:bg-surface-container/80 cursor-pointer"
 			>
 				<ChevronDown size={19} />
 			</button>
@@ -258,11 +268,11 @@
 	</header>
 
 	<!-- Sanctuary Two-Column Stage (`px-6 md:px-12` isolated below `<header>`) -->
-	<div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-1 items-center gap-8 px-6 py-2 md:grid-cols-[minmax(280px,380px)_minmax(0,1fr)] md:px-12 lg:grid-cols-[minmax(360px,424px)_minmax(0,1fr)] lg:gap-16">
-		<!-- Left Column: Uncropped 1:1 HD Focal Artwork + Metadata/Actions + PixelWave + Transport + Volume -->
-		<div id="expanded-player-stage" class="mx-auto flex w-full max-w-[424px] flex-col gap-3.5">
-			<div class="flex w-full items-center justify-center">
-				{#if docked}
+	<div class="relative z-10 mx-auto grid min-h-0 w-full max-w-[1320px] flex-1 grid-cols-1 items-stretch gap-8 px-6 py-2 md:grid-cols-[minmax(320px,460px)_minmax(0,1fr)] md:px-12 lg:grid-cols-[minmax(380px,480px)_minmax(0,1fr)] lg:gap-16">
+		<!-- Left Column: Open Full-Bleed Animated Cover Viewpoint Above + Controls Dissolved cleanly at Bottom-Left -->
+		<div id="expanded-player-stage" class="mx-auto flex h-full w-full max-w-[460px] flex-col justify-end gap-3.5 pb-2">
+			{#if docked}
+				<div class="my-auto flex w-full items-center justify-center">
 					<!-- svelte-ignore a11y_click_events_have_key_events -->
 					<!-- svelte-ignore a11y_no_static_element_interactions -->
 					<div
@@ -310,64 +320,14 @@
 							onfullscreen={() => player.fullscreenVideo(true)}
 						/>
 					</div>
-				{:else}
-					<div
-						data-desktop-focal-artwork
-						class="relative aspect-square w-[clamp(210px,calc(100dvh-386px),420px)] max-w-full shrink-0"
-					>
-						<!-- Soft borderless ambient aura melting focal cover into the living wallpaper -->
-						{#if activeCoverSrc && !coverBroken}
-							<img
-								src={activeCoverSrc}
-								alt=""
-								aria-hidden="true"
-								decoding="async"
-								draggable="false"
-								class="pointer-events-none absolute -inset-3 size-[calc(100%+24px)] max-w-none rounded-[32px] object-cover opacity-38 blur-2xl saturate-150 dark:opacity-52"
-							/>
-						{/if}
-
-						<div
-							class="relative size-full overflow-hidden rounded-[24px] shadow-[0_26px_64px_-14px_rgba(0,0,0,0.48)]"
-							style:background={`radial-gradient(circle at 28% 22%, hsl(${cur.hue} 54% 54% / 0.72), transparent 60%), radial-gradient(circle at 82% 88%, hsl(${(cur.hue + 38) % 360} 48% 40% / 0.58), transparent 64%), var(--surface-2)`}
-						>
-							{#if activeCoverSrc && !coverBroken}
-								{#if nonSquareCover}
-									<img
-										src={activeCoverSrc}
-										alt=""
-										aria-hidden="true"
-										decoding="async"
-										draggable="false"
-										class="pointer-events-none absolute inset-0 size-full scale-115 object-cover opacity-55 blur-2xl saturate-140"
-									/>
-								{/if}
-								<img
-									src={activeCoverSrc}
-									alt={cur.title}
-									loading="eager"
-									fetchpriority="high"
-									decoding="async"
-									draggable="false"
-									onload={handleCoverLoad}
-									onerror={handleCoverError}
-									class={[
-										'relative z-10 size-full transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-										nonSquareCover ? 'object-contain' : 'object-cover'
-									]}
-								/>
-							{:else}
-								<div class="grid size-full place-items-center text-on-surface-variant/45">
-									<Music2 size={44} />
-								</div>
-							{/if}
-						</div>
-					</div>
-				{/if}
-			</div>
+				</div>
+			{:else}
+				<!-- Open unobstructed viewport window over the upper full-bleed animated cover wallpaper -->
+				<div aria-hidden="true" class="min-h-[180px] flex-1"></div>
+			{/if}
 
 			{#if player.videoFloating}
-				<div class="flex items-center justify-between gap-2 rounded-full border border-outline-variant/65 bg-surface-container-low/85 px-3.5 py-1.5 text-[12px] text-on-surface-variant">
+				<div class="flex items-center justify-between gap-2 rounded-full border border-outline-variant/65 bg-surface-container-low/85 px-3.5 py-1.5 text-[12px] text-on-surface-variant backdrop-blur-md">
 					<span class="truncate">{t('video.floating')}</span>
 					<button
 						type="button"
@@ -383,10 +343,10 @@
 			<!-- Title + `↓✓ Artist` paired horizontally with uniform `[ ♥ ] [ ≣✓ / ≣+ ] [ ⋮ ]` -->
 			<div class="flex w-full items-center justify-between gap-3 pt-1">
 				<div class="min-w-0 flex-1">
-					<h2 class="truncate text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-on-surface" title={cur.title}>
+					<h2 class="truncate pb-[0.04em] text-[24px] leading-[1.24] font-extrabold tracking-[-0.025em] text-on-surface drop-shadow-xs" title={cur.title}>
 						{cur.title}
 					</h2>
-					<div class="mt-1 flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-on-surface-variant">
+					<div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[14px] leading-snug font-medium text-on-surface-variant">
 						{#if curDownloaded}
 							<MobileStatusIcon kind="download-done" size={13} class="shrink-0" />
 						{/if}
@@ -437,7 +397,7 @@
 				</div>
 			</div>
 
-			<!-- Living PixelWave Scrubber -->
+			<!-- Living 120 Hz PixelWave Scrubber -->
 			<div class="w-full">
 				<PixelWaveProgress
 					variant="scrubber"
@@ -445,7 +405,7 @@
 					label={t('player.position')}
 					value={player.elapsed}
 					max={player.length}
-					playing={player.playing}
+					playing={activelyPlaying}
 					onchange={(v) => player.seek(v)}
 				/>
 			</div>
@@ -581,7 +541,7 @@
 		<!-- Right Column: Open Editorial Karaoke Lyrics (`LyricsView`) or Queue (`QueueList`) -->
 		<div
 			data-no-swipe
-			class="@container/queue relative hidden h-full max-h-[640px] min-h-0 min-w-0 flex-col md:flex"
+			class="@container/queue relative my-auto hidden h-full max-h-[640px] min-h-0 min-w-0 flex-col md:flex"
 		>
 			{#if tab === 'lyrics'}
 				<div
@@ -629,7 +589,7 @@
 	</div>
 
 	<!-- Bottom Center: Symmetric 2-Tab `50% / 50%` Capsule (`Paroles · File d'attente`) -->
-	<div class="flex shrink-0 justify-center px-6 pt-1">
+	<div class="relative z-20 flex shrink-0 justify-center px-6 pt-1">
 		<DesktopSanctuaryPill {tab} onselecttab={onselectdesktoptab} />
 	</div>
 </div>

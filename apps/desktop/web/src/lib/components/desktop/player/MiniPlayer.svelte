@@ -59,7 +59,7 @@
 		<!-- Header: Title, Artist and Close -->
 		<div data-tauri-drag-region class="flex items-start gap-1">
 			<div data-tauri-drag-region class="min-w-0 flex-1 pr-1">
-				<p data-tauri-drag-region class="truncate text-[14px] font-bold leading-tight text-on-surface" title={cur.title || undefined}>
+				<p data-tauri-drag-region class="truncate text-[14px] font-bold leading-snug text-on-surface" title={cur.title || undefined}>
 					{cur.title || t('player.nothing')}
 				</p>
 				<p data-tauri-drag-region role={cur.busy ? 'status' : undefined} class="mt-0.5 truncate text-[12px] text-on-surface-variant" title={cur.artist || undefined}>
@@ -118,7 +118,7 @@
 						label={t('player.position')}
 						value={cur.position}
 						max={cur.length}
-						playing={cur.playing && hasTrack}
+						playing={cur.playing && !cur.busy && hasTrack}
 						onpreview={(v) => (preview = v)}
 						onchange={seek}
 					/>

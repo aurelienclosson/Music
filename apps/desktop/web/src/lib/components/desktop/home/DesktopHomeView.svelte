@@ -361,7 +361,7 @@
 
 <div class="min-w-0 space-y-9 pb-24">
 	<header class="rise flex flex-wrap items-baseline justify-between gap-x-8 gap-y-3 pt-1">
-		<h1 class="min-w-0 truncate text-[30px] lg:text-[32px] leading-[1.12] font-extrabold tracking-[-0.03em] text-on-surface">
+		<h1 class="min-w-0 truncate pb-[0.05em] text-[30px] lg:text-[32px] leading-[1.22] font-extrabold tracking-[-0.03em] text-on-surface">
 			{greetingFirstName ? `${greeting}, ${greetingFirstName}` : greeting}
 		</h1>
 
@@ -396,7 +396,7 @@
 					{#if rotationRows.length > 0}
 						<section class="rise flex min-w-0 flex-col">
 							<div class="mb-3 flex h-7 items-center justify-between gap-3 px-1">
-								<h2 class="truncate text-[20px] leading-none font-bold tracking-[-0.02em] text-on-surface">
+								<h2 class="truncate text-[20px] leading-[1.25] font-bold tracking-[-0.02em] text-on-surface">
 									{rotationLabel}
 								</h2>
 								{#if rotationPool.length > 4}

@@ -11,6 +11,7 @@
 	import DesktopEditorialTrackRow from '#lib/components/desktop/views/DesktopEditorialTrackRow.svelte';
 	import DesktopMoodTabs, { type DesktopTabItem } from '#lib/components/desktop/views/DesktopMoodTabs.svelte';
 	import Cover from '#lib/components/shared/cards/Cover.svelte';
+	import ImmersiveCoverStage from '#lib/components/shared/ui/ImmersiveCoverStage.svelte';
 	import PageState from '#lib/components/shared/layout/PageState.svelte';
 	import Button from '#lib/components/shared/ui/Button.svelte';
 	import InfiniteScroll from '#lib/components/shared/ui/InfiniteScroll.svelte';
@@ -330,7 +331,7 @@
 
 <div class="min-w-0 space-y-9 pb-24">
 	<header class="rise flex flex-wrap items-baseline justify-between gap-x-8 gap-y-3 pt-1">
-		<h1 class="text-[30px] lg:text-[32px] leading-[1.12] font-extrabold tracking-[-0.03em] text-on-surface">
+		<h1 class="pb-[0.05em] text-[30px] lg:text-[32px] leading-[1.22] font-extrabold tracking-[-0.03em] text-on-surface">
 			{t('nav.explore')}
 		</h1>
 
@@ -343,7 +344,7 @@
 	</header>
 
 	{#if activeTab === 'featured'}
-		<!-- 3 Wide Photographic Editorial Banners with Uncropped 1:1 HD Focal Artwork (Penpot N02 v3) -->
+		<!-- 3 Wide Photographic Editorial Banners with Full-Bleed Animated Cover Wallpaper -->
 		<div class="rise grid grid-cols-1 gap-5 md:grid-cols-3">
 			{#each editorialBanners as banner (banner.id)}
 				{@const bannerHdCover = hiResCover(banner.cover, 1200) ?? banner.cover}
@@ -355,52 +356,33 @@
 							activeTab = banner.selectTab;
 						}
 					}}
-					class="group relative block min-h-[164px] lg:min-h-[178px] overflow-hidden rounded-[18px] bg-[#121218] ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)] outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
-					style="background-image: linear-gradient(132deg, hsl({banner.hue} 62% 26%) 0%, hsl({(banner.hue + 34) % 360} 52% 15%) 100%)"
+					class="group relative isolate block min-h-[168px] lg:min-h-[184px] overflow-hidden rounded-[20px] bg-[#0c0c12] ring-1 ring-on-surface/[0.08] [box-shadow:var(--seaow-shadow-floating)] outline-none transition-transform duration-200 hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
 				>
-					<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-						<Cover
+					<div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
+						<ImmersiveCoverStage
+							variant="heroCard"
+							src={bannerHdCover}
 							hue={banner.hue}
 							mosaic={banner.mosaic}
-							src={bannerHdCover}
-							px={1024}
-							class="size-full !rounded-none object-cover scale-[1.28] blur-[38px] saturate-[1.5] opacity-85 transition-transform duration-500 ease-out group-hover:scale-[1.33]"
+							alt={banner.title}
+							dark={true}
+							playing={true}
+							class="size-full"
 						/>
 					</div>
-					<span
-						aria-hidden="true"
-						class="pointer-events-none absolute inset-0"
-						style="background: linear-gradient(180deg, rgba(9, 9, 12, 0.14) 0%, rgba(9, 9, 12, 0.36) 48%, rgba(9, 9, 12, 0.84) 100%)"
-					></span>
 
-					<div class="relative z-10 flex h-full min-h-[164px] lg:min-h-[178px] items-center justify-between gap-3.5 p-5 lg:p-6 text-left">
-						<div class="flex h-full min-w-0 flex-1 flex-col justify-end self-stretch">
-							<span class="block truncate text-[21px] lg:text-[22px] leading-tight font-extrabold tracking-[-0.025em] text-white drop-shadow-xs">
+					<div class="relative z-10 flex h-full min-h-[168px] lg:min-h-[184px] items-end justify-between gap-3.5 p-5 lg:p-6 text-left">
+						<div class="flex min-w-0 max-w-[76%] flex-1 flex-col justify-end">
+							<span class="block truncate pb-[0.04em] text-[21px] lg:text-[22px] leading-[1.22] font-extrabold tracking-[-0.025em] text-white drop-shadow-xs">
 								{banner.title}
 							</span>
-							<span class="mt-1 block truncate text-[13px] font-medium text-white/82">
+							<span class="mt-1 block truncate text-[13px] leading-snug font-medium text-white/84">
 								{banner.subtitle}
 							</span>
 						</div>
-						<div class="flex shrink-0 items-center gap-2.5">
-							{#if bannerHdCover || (banner.mosaic && banner.mosaic.length > 0)}
-								<div
-									data-explore-banner-uncropped
-									class="size-[78px] lg:size-[90px] shrink-0 overflow-hidden rounded-[14px] shadow-[0_14px_28px_-8px_rgba(0,0,0,0.52)] ring-1 ring-white/15"
-								>
-									<Cover
-										hue={banner.hue}
-										mosaic={banner.mosaic}
-										src={bannerHdCover}
-										px={544}
-										class="size-full !rounded-[14px] object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-									/>
-								</div>
-							{/if}
-							<span class="grid size-8 shrink-0 place-items-center rounded-full border border-white/15 bg-black/42 text-white backdrop-blur-md transition-transform duration-200 group-hover:translate-x-0.5 group-hover:bg-white/20">
-								<ChevronRight size={15} />
-							</span>
-						</div>
+						<span class="grid size-8.5 shrink-0 place-items-center rounded-full border border-white/16 bg-black/38 text-white backdrop-blur-md transition-transform duration-200 group-hover:translate-x-0.5 group-hover:bg-white/20">
+							<ChevronRight size={15} />
+						</span>
 					</div>
 				</a>
 			{/each}
@@ -605,19 +587,16 @@
 									hue={mood.hue}
 									src={moodHdCover}
 									px={544}
-									class="size-full !rounded-none object-cover scale-[1.22] blur-[22px] saturate-[1.4] opacity-80 transition-transform duration-500 ease-out group-hover:scale-125"
+									class="size-full !rounded-none object-cover object-[center_22%] transition-transform duration-500 ease-out group-hover:scale-[1.07]"
 								/>
-							</div>
-							<div class="pointer-events-none absolute top-2.5 right-2.5 z-10 size-12 overflow-hidden rounded-[10px] shadow-md ring-1 ring-white/14">
-								<Cover hue={mood.hue} src={moodHdCover} px={256} class="size-full !rounded-[10px] object-cover" />
 							</div>
 						{/if}
 						<span
 							aria-hidden="true"
 							class="pointer-events-none absolute inset-0"
-							style="background: linear-gradient(180deg, rgba(10, 10, 14, 0.18) 0%, rgba(10, 10, 14, 0.84) 100%)"
+							style="background: linear-gradient(180deg, rgba(10, 10, 14, 0.12) 0%, rgba(10, 10, 14, 0.42) 52%, rgba(10, 10, 14, 0.88) 100%)"
 						></span>
-						<span class="relative z-10 truncate text-[15px] font-bold tracking-[-0.015em] text-white">
+						<span class="relative z-10 truncate pb-[0.04em] text-[15px] leading-[1.22] font-bold tracking-[-0.015em] text-white drop-shadow-xs">
 							{mood.label}
 						</span>
 					</a>
