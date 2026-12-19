@@ -1,5 +1,5 @@
 {
-  "install": "(command -v pnpm >/dev/null 2>&1 || (command -v corepack >/dev/null 2>&1 && corepack enable) || npm install -g pnpm) && pnpm --dir apps/desktop/web install --frozen-lockfile && npm --prefix services/api ci && npm --prefix services/together install --no-audit --no-fund --no-package-lock && npm --prefix services/together run build && mkdir -p apps/desktop/shell/playback && touch apps/desktop/shell/playback/yt-dlp apps/desktop/shell/playback/deno",
+  "install": "(command -v pnpm >/dev/null 2>&1 || (command -v corepack >/dev/null 2>&1 && corepack enable) || npm install -g pnpm) && pnpm --dir apps/desktop/web install --frozen-lockfile && npm --prefix services/api ci && npm --prefix services/together install --no-audit --no-fund --no-package-lock && npm --prefix services/together run build && mkdir -p apps/desktop/shell/playback && ([ -e apps/desktop/shell/playback/yt-dlp ] || : > apps/desktop/shell/playback/yt-dlp) && ([ -e apps/desktop/shell/playback/deno ] || : > apps/desktop/shell/playback/deno)",
   "terminals": [
     {
       "name": "web-dev",

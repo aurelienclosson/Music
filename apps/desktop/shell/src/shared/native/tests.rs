@@ -221,7 +221,13 @@ fn web_solver_bundle_sandboxes_global_location_for_webview() {
 
     let deno_bin = if cfg!(windows) { "deno.exe" } else { "deno" };
     let deno_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("playback").join(deno_bin);
-    if deno_path.is_file() {
+    let has_real_deno = std::fs::metadata(&deno_path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let has_node = !has_real_deno
+        && Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+    if has_real_deno || has_node {
         let test_js = format!(
             "{bundle}\n{}",
             r#"
@@ -243,13 +249,20 @@ fn web_solver_bundle_sandboxes_global_location_for_webview() {
         );
         let tmp = std::env::temp_dir().join("seaow-web-solver-test.js");
         std::fs::write(&tmp, test_js).expect("write test js");
-        let status = Command::new(&deno_path)
-            .args(["run", "--quiet", "--no-prompt", "--no-lock", "--no-config", "--no-remote", "--no-npm"])
-            .arg(&tmp)
-            .status()
-            .expect("run deno");
+        let status = if has_real_deno {
+            Command::new(&deno_path)
+                .args(["run", "--quiet", "--no-prompt", "--no-lock", "--no-config", "--no-remote", "--no-npm"])
+                .arg(&tmp)
+                .status()
+                .expect("run deno")
+        } else {
+            Command::new("node")
+                .arg(&tmp)
+                .status()
+                .expect("run node")
+        };
         let _ = std::fs::remove_file(&tmp);
-        assert!(status.success(), "web_solver_bundle execution in Deno failed");
+        assert!(status.success(), "web_solver_bundle execution in JS runtime failed");
     }
 }
 
