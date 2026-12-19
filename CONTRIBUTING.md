@@ -98,13 +98,14 @@ If you are an AI agent (or a human prompting an AI agent) working in this reposi
    - Maintain strict parity between **Nocturne** (dark) and **Daylight** (light, WCAG AA contrast) themes using design tokens—never hardcode ad-hoc colors when a token exists.
 3. **Design Invariants (Non-Negotiable)**:
    - **Minimalist, premium craft**: Clean, atmospheric, zero visual clutter, and zero generic template chrome (no gratuitous neon borders, arbitrary glowing gradients, or SaaS dashboard cards).
-   - **Typography**: `Inter` everywhere (never `Inter Tight`), with optical centering on buttons and pills.
+   - **Zero App Name in Main Chrome**: Never display `"Seaow"` or `"Seaow Music"` text in the sidebar, top bar, or main screens (keep the emblem logo only; text branding belongs exclusively in Settings → About).
+   - **Typography**: `Inter` everywhere (never `Inter Tight`), with optical centering on buttons/pills and descender-safe line-heights (`leading-[1.2..1.25]`).
    - **Zero AI UI & Zero User API Key Fields**: Never add AI chat widgets, AI-labeled UI badges, or user-facing API key inputs (Gemini, Last.fm, Discord, etc.).
    - **Unified Icon Language**:
      - Completed offline download: `download-done` (green solid badge + white check).
      - Track in playlist vs add to playlist: `playlist-done` (green solid badge + white check) vs neutral `list-plus`.
      - Uniform track row actions: `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`.
-     - Player bottom mode pill: `Paroles · Focus · File d'attente` with symmetrical tabs and `Focus` optically centered under `Pause`.
+     - Player mode tabs: `Lyrics · Focus · Queue` on Mobile (symmetrical tabs, `Focus` optically centered under `Pause`) and `Lyrics · Queue` on Desktop (no Focus mode or Sleep Timer on PC).
 4. **Platform & Audio Invariants**:
    - Respect offline `.seao` v2 encryption (ChaCha20-Poly1305 64 KB chunks, HKDF-SHA256, RAM-only decryption, `0600`/`0700` permissions, atomic purge on sign-out).
    - Respect Listen Together E2E security (AES-256-GCM with room-bound AAD, monotonic anti-replay `seq`).

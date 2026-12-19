@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -13,7 +14,17 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const BUILD_DIR = path.resolve(__dirname, '../../build');
-export const CHROME_BIN = process.env.SEAOW_CHROME_BIN || '/usr/bin/google-chrome';
+const DEFAULT_CHROME_CANDIDATES = [
+	'/usr/bin/google-chrome',
+	'/usr/bin/google-chrome-stable',
+	'/usr/bin/chromium',
+	'/usr/bin/chromium-browser',
+	'/snap/bin/chromium'
+];
+export const CHROME_BIN =
+	process.env.SEAOW_CHROME_BIN ||
+	DEFAULT_CHROME_CANDIDATES.find((candidate) => existsSync(candidate)) ||
+	'/usr/bin/google-chrome';
 
 export const DESKTOP_VIEWPORTS = [
 	{ name: 'desktop-1440', width: 1440, height: 900, mobile: false },

@@ -31,4 +31,5 @@ services/together/build/
 .idea/
 *.iml
 .gemini/
-.agents/
+.agents/*
+!.agents/environment.json
