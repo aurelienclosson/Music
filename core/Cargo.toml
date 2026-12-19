@@ -1,6 +1,6 @@
 [package]
 name = "seaowcore"
-version = "1.0.9"
+version = "1.0.10"
 description = "Seaow Music pure Rust domain core"
 authors = ["Seaow"]
 edition = "2021"
