@@ -1,5 +1,5 @@
 {
-  "install": "(command -v pnpm >/dev/null 2>&1 || (command -v corepack >/dev/null 2>&1 && corepack enable) || npm install -g pnpm) && pnpm --dir apps/desktop/web install --frozen-lockfile && npm --prefix services/api ci && npm --prefix services/together ci",
+  "install": "(command -v pnpm >/dev/null 2>&1 || (command -v corepack >/dev/null 2>&1 && corepack enable) || npm install -g pnpm) && pnpm --dir apps/desktop/web install --frozen-lockfile && npm --prefix services/api ci && npm --prefix services/together install --no-audit --no-fund --no-package-lock",
   "terminals": [
     {
       "name": "web-dev",
