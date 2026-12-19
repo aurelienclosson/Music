@@ -118,13 +118,13 @@ trap 'rm -rf -- "${BUILD_TEMP}"' EXIT
 
 # 1. Fetch standalone Linux x86_64 yt-dlp and deno into apps/desktop/shell/playback/
 mkdir -p "${PLAYBACK_DIR}"
-if [[ ! -f "${PLAYBACK_DIR}/yt-dlp" ]]; then
+if [[ ! -s "${PLAYBACK_DIR}/yt-dlp" ]]; then
   echo "==> Downloading latest yt-dlp (linux_x86_64)..."
   curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux" -o "${BUILD_TEMP}/yt-dlp"
   mv "${BUILD_TEMP}/yt-dlp" "${PLAYBACK_DIR}/yt-dlp"
 fi
 
-if [[ ! -f "${PLAYBACK_DIR}/deno" ]]; then
+if [[ ! -s "${PLAYBACK_DIR}/deno" ]]; then
   echo "==> Downloading latest deno (linux_x86_64)..."
   curl -fsSL "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip" -o "${BUILD_TEMP}/deno.zip"
   if command -v unzip >/dev/null 2>&1; then
