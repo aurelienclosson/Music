@@ -5,6 +5,8 @@
 //! directly to `seaowcore`'s pure Rust domain modules:
 //! - [`audio`]: 10-band EQ presets, band clamping, loudness normalization, and equal-power crossfade.
 //! - [`catalog`]: InnerTube JSON parsers for Home, Explore, Search, Album, Playlist, Artist, and Lyrics.
+//! - [`connect`]: Listen Together E2E (`AES-256-GCM` + `PBKDF2-SHA256` 210k + anti-replay `seq`),
+//!   Connect hostname sanitization, and atomic `AccountSessionGuard` bindings.
 //! - [`offline`]: Authenticated `.seao` v2 AEAD container encryption, 64 KiB range decryption, HTTP
 //!   byte-range parsing, and SSRF-safe media URL allowlists.
 //! - [`platform`]: Canonical `Seaow/Music` storage path resolution, Seaow Connect snapshot/command
@@ -12,6 +14,7 @@
 
 pub mod audio;
 pub mod catalog;
+pub mod connect;
 pub mod offline;
 pub mod platform;
 
@@ -20,6 +23,7 @@ mod tests;
 
 pub use audio::*;
 pub use catalog::*;
+pub use connect::*;
 pub use offline::*;
 pub use platform::*;
 

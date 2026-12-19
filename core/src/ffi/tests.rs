@@ -493,3 +493,70 @@ fn platform_storage_paths_connect_framing_and_lastfm_rfc1321_signatures() {
         Err(FfiError::InvalidArgument { .. })
     ));
 }
+
+#[test]
+fn ffi_together_e2e_connect_sanitization_and_account_guard_roundtrip() {
+    assert_eq!(
+        ffi_connect_sanitize_device_name("  \x07Pixel 9 Pro\n ".into()),
+        "Pixel 9 Pro"
+    );
+
+    let derived = ffi_together_derive_short_code("bn2g xfruk".into(), None, false).unwrap();
+    assert_eq!(derived.canonical_code, "BN2G-XFRUK");
+    let hkdf_key = ffi_together_derive_hkdf_key(
+        derived.room_key_base64url.clone(),
+        derived.room_id.clone(),
+    )
+    .unwrap();
+    assert_eq!(hkdf_key.len(), 43);
+
+    let leader = FfiTogetherRoomSession::new(
+        derived.room_id.clone(),
+        hkdf_key.clone(),
+        "leader_01".into(),
+        FfiTogetherSenderRole::Leader,
+    )
+    .unwrap();
+    let peer = FfiTogetherRoomSession::new(
+        derived.room_id,
+        hkdf_key,
+        "peer_02".into(),
+        FfiTogetherSenderRole::Peer,
+    )
+    .unwrap();
+
+    let wire = leader.seal_wire_frame(b"sync-payload".to_vec()).unwrap();
+    assert_eq!(leader.outgoing_seq(), 1);
+    assert_eq!(peer.open_wire_frame(wire.clone()).unwrap(), b"sync-payload");
+    // Replay of identical wire frame must fail with FfiError::Crypto
+    assert!(matches!(peer.open_wire_frame(wire), Err(FfiError::Crypto { .. })));
+
+    let guard = FfiAccountSessionGuard::in_memory();
+    assert_eq!(guard.session_epoch(), 0);
+    let menu_a = json!({
+        "activeAccountHeaderRenderer": {
+            "accountName": { "runs": [{ "text": "Alice" }] },
+            "channelId": "UCalice01234567890123456"
+        },
+        "paid": "https://www.youtube.com/paid_memberships"
+    })
+    .to_string();
+    let commit_a = guard
+        .commit_verified_account_menu("SAPISID=sap_a".into(), "0".into(), None, 1, menu_a.clone())
+        .unwrap();
+    assert_eq!(commit_a.session_epoch, 1);
+    assert!(!commit_a.purge_offline_vault);
+
+    // Same-account refresh keeps epoch=1 and purge_offline_vault=false
+    let refresh_a = guard
+        .commit_verified_account_menu("SAPISID=sap_a2".into(), "0".into(), None, 1, menu_a)
+        .unwrap();
+    assert_eq!(refresh_a.session_epoch, 1);
+    assert!(!refresh_a.purge_offline_vault);
+
+    // Sign-out increments epoch and signals offline vault purge
+    let out = guard.sign_out().unwrap();
+    assert_eq!(out.session_epoch, 2);
+    assert!(out.purge_offline_vault);
+    assert!(guard.active_account_id().is_none());
+}
