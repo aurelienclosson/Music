@@ -14,7 +14,7 @@ const code = compileModule(ts.transpileModule(source, {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const tracks = (...ids) => ids.map(id => ({ id, title: id }));
 
-async function fixture(invokeResult = () => undefined, { android = false, mini = true } = {}) {
+async function fixture(invokeResult = () => undefined, { android = false, mini = true, initWebAudioEngine = () => {} } = {}) {
   const calls = [];
   const listeners = new Map();
   const auth = { allowed: true, epoch: 0, gate: null };
@@ -34,7 +34,7 @@ async function fixture(invokeResult = () => undefined, { android = false, mini =
     '#lib/shared/toast.svelte.ts': { toast: { show() {} } },
     '#lib/shared/ui.svelte.ts': { ui: {} },
     '#lib/shared/events.ts': { listen: async (name, cb) => { const list = listeners.get(name) ?? []; list.push(cb); listeners.set(name, list); return () => {}; } },
-    '#lib/mobile/webAudioEngine.ts': { initWebAudioEngine() {}, webAudioHasTrack: () => true },
+    '#lib/mobile/webAudioEngine.ts': { initWebAudioEngine, webAudioHasTrack: () => true },
     '@tauri-apps/api/core': { invoke(command, args) { calls.push({ command, args }); return invokeResult(calls.length, command, args); } }
   };
   const modules = new Map();
@@ -357,4 +357,16 @@ test('playTile guards against account switches and preserves duplicate tracks du
   await pendingPlay;
   assert.equal(queueVersion, prevVersion, 'account switch during page load must cancel playTile');
   void resolveSecond;
+});
+
+test('player.warm awaits initWebAudioEngine listener registration before invoking player_warm', async () => {
+  let resolveInit;
+  const initPromise = new Promise(resolve => { resolveInit = resolve; });
+  const h = await fixture(() => Promise.resolve(), { initWebAudioEngine: () => initPromise });
+  h.player.warm();
+  await settle();
+  assert.equal(h.calls.filter(c => c.command === 'player_warm').length, 0, 'player_warm must wait for solver listener readiness');
+  resolveInit();
+  await settle();
+  assert.equal(h.calls.filter(c => c.command === 'player_warm').length, 1, 'player_warm must run once initWebAudioEngine resolves');
 });

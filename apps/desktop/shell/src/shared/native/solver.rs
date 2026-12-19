@@ -1,12 +1,14 @@
 //! Sandboxed JavaScript challenge solver for YouTube player scripts (`sig` and `n` parameters).
 //!
 //! Orchestrates three isolated execution tiers (zero external child processes in normal runtime):
-//! - Primary pure-Rust in-process `seaowcore::resolver::JsChallengeSolver` (`boa_engine`) executing
-//!   strictly in RAM with zero OS/FS/network capabilities — works headless and before WebView boot.
-//! - Secondary in-app WebWorker bundle (`web_solver_bundle`) with a shadowed `location` sandbox
-//!   preventing mutation of the WebView's real `globalThis.location`.
-//! - Last-resort zero-permission Deno worker (`vendor/solver_worker.js` + `vendor/ytdlpejs`) with
+//! - Primary isolated in-app WebWorker JIT bundle (`web_solver_bundle`) with a shadowed `location`
+//!   sandbox preventing mutation of the WebView's real `globalThis.location` (zero `deno`
+//!   subprocesses, zero disk cache).
+//! - Secondary zero-permission Deno worker (`vendor/solver_worker.js` + `vendor/ytdlpejs`) with
 //!   `DENO_DIR` strictly confined inside `Seaow/<channel>/native/deno_cache`.
+//! - Headless zero-WebView zero-Deno fallback: timeout-bounded pure-Rust in-process
+//!   `seaowcore::resolver::JsChallengeSolver` (`boa_engine`) executing strictly in RAM with zero
+//!   OS/FS/network capabilities.
 
 use std::{
     io::{BufRead, BufReader, Write},

@@ -447,7 +447,7 @@ class Player {
 		this.prefetchFollowing();
 	}
 
-	warm() { if (inTauri && auth.allowed) void engine('player_warm').catch(() => undefined); }
+	warm() { if (inTauri && auth.allowed) void Promise.resolve(initWebAudioEngine()).catch(() => undefined).then(() => engine('player_warm').catch(() => undefined)); }
 	prefetch(tracks: Track[]) { if (inTauri && auth.allowed) this.prefetcher.prefetch(tracks, `${auth.epoch}:${audio.quality}`); }
 
 	setRepeatMode(mode: RepeatMode) {

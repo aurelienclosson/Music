@@ -2,9 +2,10 @@
 //!
 //! Resolves audio and video streams directly against InnerTube (`WEB_REMIX` and `ANDROID_VR`)
 //! in a fraction of a second while keeping `resolve.rs` able to fall back to `yt-dlp`:
-//! - [`solver`]: Primary pure-Rust in-process `seaowcore::resolver::JsChallengeSolver` (`boa_engine`,
-//!   zero child processes, zero disk cache), sandboxed WebView WebWorker fallback bundle, and
-//!   confined last-resort Deno worker.
+//! - [`solver`]: Primary isolated in-app WebView WebWorker JIT bundle (zero `deno` subprocesses,
+//!   zero disk cache), confined zero-permission Deno fallback worker, and timeout-bounded
+//!   in-process `seaowcore::resolver::JsChallengeSolver` (`boa_engine`) strictly for headless
+//!   zero-WebView zero-Deno contexts.
 //! - [`formats`]: Client selection policy, playability error sanitization, HTML/iframe config
 //!   extraction, URL helpers, and audio/video format selection.
 //! - [`innertube`]: `Native` session lifecycle, InnerTube HTTP calls, challenge solving, stream

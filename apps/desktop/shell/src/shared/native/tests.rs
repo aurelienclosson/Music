@@ -502,7 +502,6 @@ fn solver_priority_uses_in_app_web_solver_first_without_spawning_deno() {
 
 #[test]
 fn native_solves_player_challenges_in_process_via_boa_without_webview_or_deno() {
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Instant;
     use crate::resolve::Tools;
@@ -521,13 +520,8 @@ fn native_solves_player_challenges_in_process_via_boa_without_webview_or_deno() 
     let native_dir = isolated_dir.join("native");
     let native = Native::new(crate::auth::Auth::new(isolated_dir.clone()), native_dir.clone());
 
-    // Point `tools.deno` to a poisoned path and leave `app_handle()` as `None`:
-    // if `deno` were ever spawned, `load_player_script` / `solve` would fail immediately.
-    let tools = Tools {
-        ytdlp: None,
-        deno: Some(PathBuf::from("/nonexistent/deno-must-never-spawn")),
-        cookies: None,
-    };
+    // Headless zero-WebView zero-Deno mode: `app_handle()` is `None` and `tools.deno` is `None`.
+    let tools = Tools { ytdlp: None, deno: None, cookies: None };
     let session = Session {
         client_version: "1.20261201.01.00".into(),
         visitor_data: String::new(),
@@ -542,7 +536,7 @@ fn native_solves_player_challenges_in_process_via_boa_without_webview_or_deno() 
         native
             .load_player_script(&tools, "5203c085", &sample_player)
             .await
-            .expect("in-process boa_engine load must succeed without WebView or Deno");
+            .expect("in-process boa_engine load must succeed in headless mode without WebView or Deno");
         assert_eq!(native.inprocess_solver.cached_player_count(), 1);
         assert!(!native_dir.join("solver.js").exists(), "Deno worker script must never be written");
         assert!(!native_dir.join("deno_cache").exists(), "Deno cache dir must never be created");
@@ -565,4 +559,80 @@ fn native_solves_player_challenges_in_process_via_boa_without_webview_or_deno() 
     });
 
     let _ = std::fs::remove_dir_all(&isolated_dir);
+}
+
+#[test]
+fn native_prioritizes_jit_runtimes_over_boa_and_csp_allows_isolated_worker_eval() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Instant;
+    use crate::resolve::Tools;
+    use super::Session;
+
+    let sample_player = Arc::new(
+        r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){if(window.location.hostname==="www.youtube.com"){this.m.s=this.m.s?this.m.s.split("").reverse().join(""):null;this.m.n=this.m.n?"ok_"+this.m.n:null}};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#
+            .to_owned(),
+    );
+    let isolated_dir = std::env::temp_dir().join(format!(
+        "seaow-jit-priority-native-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&isolated_dir);
+    let native = Native::new(
+        crate::auth::Auth::new(isolated_dir.clone()),
+        isolated_dir.join("native"),
+    );
+    // When a JIT runtime (`has_app` or `tools.deno`) is configured, `boa_engine` must never run ahead of it.
+    let tools = Tools {
+        ytdlp: None,
+        deno: Some(PathBuf::from("/nonexistent/deno-priority-check")),
+        cookies: None,
+    };
+    let session = Session {
+        client_version: "1.20261201.01.00".into(),
+        visitor_data: String::new(),
+        player_id: "5203c085".into(),
+        sts: 20732,
+        code: sample_player.clone(),
+        at: Instant::now(),
+        epoch: 0,
+    };
+
+    tauri::async_runtime::block_on(async {
+        assert!(
+            native.load_player_script(&tools, "5203c085", &sample_player).await.is_err(),
+            "missing deno binary must error rather than blocking on boa_engine"
+        );
+        assert_eq!(native.inprocess_solver.cached_player_count(), 0);
+        assert!(
+            native.solve(&tools, &session, Some("abcd".into()), Some("123".into())).await.is_err(),
+            "solve must not fall into boa_engine when a JIT runtime is configured"
+        );
+        assert_eq!(native.inprocess_solver.cached_player_count(), 0);
+    });
+    let _ = std::fs::remove_dir_all(&isolated_dir);
+
+    for config_name in ["tauri.conf.json", "tauri.android.conf.json"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(config_name);
+        let raw = std::fs::read_to_string(&path).expect("read tauri config");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("parse tauri config");
+        let csp = parsed
+            .pointer("/app/security/csp")
+            .and_then(serde_json::Value::as_str)
+            .expect("csp string");
+        let script_src = csp
+            .split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with("script-src "))
+            .expect("script-src directive");
+        assert!(script_src.contains("'self'"), "{config_name} script-src must include 'self'");
+        assert!(
+            script_src.contains("'unsafe-eval'"),
+            "{config_name} script-src must allow 'unsafe-eval' for isolated solver.worker.ts"
+        );
+        assert!(
+            !script_src.contains("'unsafe-inline'"),
+            "{config_name} script-src must forbid 'unsafe-inline'"
+        );
+    }
 }

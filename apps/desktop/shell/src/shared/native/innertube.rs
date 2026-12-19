@@ -29,16 +29,19 @@ const ORIGIN: &str = "https://music.youtube.com";
 const PLAYER_API: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
 /// The page and player script are read again after this long.
 const SESSION_TTL: Duration = Duration::from_secs(20 * 60);
+/// Upper bound for the headless pure-Rust `boa_engine` fallback so `self.session` can never stall.
+const INPROCESS_SOLVER_TIMEOUT: Duration = Duration::from_secs(8);
 
 impl Native {
     fn has_js_runtime(&self, tools: &Tools) -> bool {
-        seaowcore::resolver::JsChallengeSolver::is_available()
-            || self.app_handle().is_some()
+        self.app_handle().is_some()
             || tools.deno.is_some()
+            || seaowcore::resolver::JsChallengeSolver::is_available()
     }
 
-    /// Reads the page and the player script, and prepares the script in the primary pure-Rust
-    /// in-process `boa_engine` solver (with WebWorker / confined Deno fallback).
+    /// Reads the page and the player script, and prepares the script in the primary isolated
+    /// in-app WebWorker JIT solver (with confined Deno fallback, and timeout-bounded in-process
+    /// `boa_engine` strictly for headless zero-WebView zero-Deno contexts).
     async fn make_session(&self, tools: &Tools, previous: Option<&Session>, epoch: u64) -> Result<Session, String> {
         let (cookie, _) = self.signed_headers()?;
         if !self.has_js_runtime(tools) {
@@ -149,33 +152,41 @@ impl Native {
     pub(super) async fn load_player_script(&self, tools: &Tools, id: &str, code: &Arc<String>) -> Result<(), String> {
         let has_app = self.app_handle().is_some();
         let deno = tools.deno.clone();
+        if has_app || deno.is_some() {
+            let (owned_id, owned_code) = (id.to_owned(), code.clone());
+            return load_with_priority(
+                has_app,
+                deno.is_some(),
+                || self.web_load(id, code),
+                move || async move {
+                    let deno = deno.ok_or_else(|| "no JavaScript runtime".to_owned())?;
+                    self.deno_load_player(deno, owned_id, owned_code).await
+                },
+            )
+            .await;
+        }
         if seaowcore::resolver::JsChallengeSolver::is_available() {
             let (inprocess, owned_id, owned_code) =
                 (self.inprocess_solver.clone(), id.to_owned(), code.clone());
-            match tauri::async_runtime::spawn_blocking(move || {
-                inprocess_load(&inprocess, &owned_id, &owned_code)
-            })
+            return match tokio::time::timeout(
+                INPROCESS_SOLVER_TIMEOUT,
+                tauri::async_runtime::spawn_blocking(move || {
+                    inprocess_load(&inprocess, &owned_id, &owned_code)
+                }),
+            )
             .await
-            .map_err(|e| e.to_string())?
             {
-                Ok(()) => return Ok(()),
-                Err(err) if !has_app && deno.is_none() => return Err(err),
-                Err(err) => {
-                    log::warn!("in-process boa solver load failed ({err}); falling back");
+                Ok(join) => join.map_err(|e| e.to_string())?,
+                Err(_) => {
+                    log::warn!(
+                        "in-process boa solver load timed out after {} s",
+                        INPROCESS_SOLVER_TIMEOUT.as_secs()
+                    );
+                    Err("in-process solver timed out".into())
                 }
-            }
+            };
         }
-        let (owned_id, owned_code) = (id.to_owned(), code.clone());
-        load_with_priority(
-            has_app,
-            deno.is_some(),
-            || self.web_load(id, code),
-            move || async move {
-                let deno = deno.ok_or_else(|| "no JavaScript runtime".to_owned())?;
-                self.deno_load_player(deno, owned_id, owned_code).await
-            },
-        )
-        .await
+        Err("no JavaScript runtime".to_owned())
     }
 
     async fn session(&self, tools: &Tools) -> Result<Session, String> {
@@ -367,9 +378,9 @@ impl Native {
         Ok(Stream::new(format.url, Some(MOBILE_USER_AGENT.to_owned()), expires_at, ping))
     }
 
-    /// Solves the signature and `n` of one address via the pure-Rust in-process `boa_engine`
-    /// solver first (zero external processes, even headless or pre-WebView), falling back to the
-    /// in-app WebWorker or confined Deno only on unexpected script shapes.
+    /// Solves the signature and `n` of one address via the isolated in-app WebWorker JIT first
+    /// (zero `deno` subprocesses), falling back to confined Deno when present, and using
+    /// timeout-bounded in-process `boa_engine` strictly in headless zero-WebView zero-Deno mode.
     pub(super) async fn solve(&self, tools: &Tools, session: &Session, signature: Option<String>, n: Option<String>) -> Result<(Option<String>, Option<String>), String> {
         let (sig_in, n_in): (Vec<String>, Vec<String>) = (signature.iter().cloned().collect(), n.iter().cloned().collect());
         if sig_in.is_empty() && n_in.is_empty() {
@@ -377,57 +388,65 @@ impl Native {
         }
         let has_app = self.app_handle().is_some();
         let deno_for_solve = tools.deno.clone();
+        if has_app || deno_for_solve.is_some() {
+            let deno_for_load = tools.deno.clone();
+            let (player_id, code) = (session.player_id.clone(), session.code.clone());
+            return solve_with_priority(
+                has_app,
+                deno_for_solve.is_some(),
+                &signature,
+                &n,
+                || self.web_solve(&session.player_id, &sig_in, &n_in),
+                || self.web_load(&session.player_id, &session.code),
+                || {
+                    let (solver, deno, player, sigs, ns) = (
+                        self.solver.clone(),
+                        deno_for_solve.clone(),
+                        session.player_id.clone(),
+                        sig_in.clone(),
+                        n_in.clone(),
+                    );
+                    async move {
+                        let deno = deno.ok_or_else(|| "no JavaScript runtime".to_owned())?;
+                        tauri::async_runtime::spawn_blocking(move || solver.solve(&deno, &player, &sigs, &ns))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    }
+                },
+                move || async move {
+                    let deno = deno_for_load.ok_or_else(|| "no JavaScript runtime".to_owned())?;
+                    self.deno_load_player(deno, player_id, code).await
+                },
+            )
+            .await;
+        }
         if seaowcore::resolver::JsChallengeSolver::is_available() {
             let (inprocess, player, code, sig_c, n_c) = (
                 self.inprocess_solver.clone(),
                 session.player_id.clone(),
                 session.code.clone(),
-                signature.clone(),
-                n.clone(),
+                signature,
+                n,
             );
-            match tauri::async_runtime::spawn_blocking(move || {
-                inprocess_solve_pair(&inprocess, &player, &code, sig_c.as_deref(), n_c.as_deref())
-            })
+            return match tokio::time::timeout(
+                INPROCESS_SOLVER_TIMEOUT,
+                tauri::async_runtime::spawn_blocking(move || {
+                    inprocess_solve_pair(&inprocess, &player, &code, sig_c.as_deref(), n_c.as_deref())
+                }),
+            )
             .await
-            .map_err(|e| e.to_string())?
             {
-                Ok(solved) => return Ok(solved),
-                Err(err) if !has_app && deno_for_solve.is_none() => return Err(err),
-                Err(err) => {
-                    log::warn!("in-process boa solver failed ({err}); falling back");
+                Ok(join) => join.map_err(|e| e.to_string())?,
+                Err(_) => {
+                    log::warn!(
+                        "in-process boa solver timed out after {} s",
+                        INPROCESS_SOLVER_TIMEOUT.as_secs()
+                    );
+                    Err("in-process solver timed out".into())
                 }
-            }
+            };
         }
-        let deno_for_load = tools.deno.clone();
-        let (player_id, code) = (session.player_id.clone(), session.code.clone());
-        solve_with_priority(
-            has_app,
-            deno_for_solve.is_some(),
-            &signature,
-            &n,
-            || self.web_solve(&session.player_id, &sig_in, &n_in),
-            || self.web_load(&session.player_id, &session.code),
-            || {
-                let (solver, deno, player, sigs, ns) = (
-                    self.solver.clone(),
-                    deno_for_solve.clone(),
-                    session.player_id.clone(),
-                    sig_in.clone(),
-                    n_in.clone(),
-                );
-                async move {
-                    let deno = deno.ok_or_else(|| "no JavaScript runtime".to_owned())?;
-                    tauri::async_runtime::spawn_blocking(move || solver.solve(&deno, &player, &sigs, &ns))
-                        .await
-                        .map_err(|e| e.to_string())?
-                }
-            },
-            move || async move {
-                let deno = deno_for_load.ok_or_else(|| "no JavaScript runtime".to_owned())?;
-                self.deno_load_player(deno, player_id, code).await
-            },
-        )
-        .await
+        Err("no JavaScript runtime".to_owned())
     }
 
     async fn resolve_web_remix(&self, id: &str, tools: &Tools, quality: Quality) -> Result<Stream, String> {
@@ -474,11 +493,11 @@ impl Native {
 
     /// The best audio stream of a track, with the address that registers a play in the history.
     ///
-    /// Whenever a JS challenge runtime (in-process `boa_engine`, sandboxed WebWorker, or confined
-    /// Deno fallback) is available, authenticated `WEB_REMIX` runs first to preserve 256 kbps
-    /// Premium streams and access to private/uploaded/age-restricted tracks. Unauthenticated
-    /// `ANDROID_VR` acts as a fast un-ciphered fallback for non-YTM videos, solver errors, or
-    /// mid-track playback failures (`note_playback_failure`).
+    /// Whenever a JS challenge runtime (isolated in-app WebWorker JIT primary, confined Deno
+    /// fallback, or timeout-bounded headless `boa_engine`) is available, authenticated `WEB_REMIX`
+    /// runs first to preserve 256 kbps Premium streams and access to private/uploaded/age-restricted
+    /// tracks. Unauthenticated `ANDROID_VR` acts as a fast un-ciphered fallback for non-YTM videos,
+    /// solver errors/timeouts, or mid-track playback failures (`note_playback_failure`).
     pub async fn resolve(&self, id: &str, tools: &Tools, quality: Quality) -> Result<Stream, String> {
         let state = self.client_prefs.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
         let has_js_runtime = self.has_js_runtime(tools);

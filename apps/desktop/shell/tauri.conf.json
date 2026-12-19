@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.googleusercontent.com https://*.ggpht.com https://*.ytimg.com http://127.0.0.1:* data: blob:; media-src 'self' http://127.0.0.1:* https://*.googlevideo.com blob:; connect-src 'self' wss://together.seaow.com https://cdn.seaow.com https://music.seaow.com https://api.seaow.com wss://api.seaow.com http://127.0.0.1:*; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.googleusercontent.com https://*.ggpht.com https://*.ytimg.com http://127.0.0.1:* data: blob:; media-src 'self' http://127.0.0.1:* https://*.googlevideo.com blob:; connect-src 'self' wss://together.seaow.com https://cdn.seaow.com https://music.seaow.com https://api.seaow.com wss://api.seaow.com http://127.0.0.1:*; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
     }
   },
   "plugins": {
