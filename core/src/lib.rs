@@ -7,6 +7,7 @@
 //! - [`connect`]: Seaow Connect & Listen Together protocol domain boundary.
 //! - [`library`]: Private owner-only filesystem helpers and cross-platform `Seaow/Music` paths.
 //! - [`offline`]: Authenticated `.seao` v2 AEAD offline container cryptography and byte-range access.
+//! - [`resolver`]: Pure-Rust in-process YouTube/InnerTube JS challenge solver and stream format selector.
 //! - [`sync`]: External account & scrobbling clients (Last.fm HTTPS API).
 //! - [`ffi`]: Zero-Tauri UniFFI bridge boundary for native Kotlin (Android) and Swift bindings.
 
@@ -18,4 +19,5 @@ pub mod connect;
 pub mod ffi;
 pub mod library;
 pub mod offline;
+pub mod resolver;
 pub mod sync;
