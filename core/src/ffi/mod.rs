@@ -11,13 +11,20 @@
 //!   byte-range parsing, and SSRF-safe media URL allowlists.
 //! - [`platform`]: Canonical `Seaow/Music` storage path resolution, Seaow Connect snapshot/command
 //!   JSON framing, and Last.fm parameter validation & RFC 1321 signature helpers.
+//! - [`runtime`]: Stateful [`FfiSeaowRuntime`] UniFFI object unifying auth, catalog, stream
+//!   resolution, `.seao` v2 offline downloads, Connect/Together WebSockets, and Last.fm scrobbling.
 
 pub mod audio;
 pub mod catalog;
 pub mod connect;
 pub mod offline;
 pub mod platform;
+pub mod runtime;
+pub mod runtime_types;
+mod runtime_ws;
 
+#[cfg(test)]
+mod runtime_tests;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +33,8 @@ pub use catalog::*;
 pub use connect::*;
 pub use offline::*;
 pub use platform::*;
+pub use runtime::*;
+pub use runtime_types::*;
 
 /// Unified FFI error boundary surfaced as `FfiException` in generated Kotlin bindings.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]

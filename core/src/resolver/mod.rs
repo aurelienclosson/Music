@@ -22,6 +22,7 @@ mod ast_extract;
 #[cfg(feature = "js_solver")]
 mod ast_match;
 pub mod formats;
+pub mod innertube;
 pub mod js_solver;
 #[cfg(feature = "js_solver")]
 mod sandbox;
@@ -36,6 +37,10 @@ mod tree_shake;
 mod tests;
 
 pub use formats::*;
+pub use innertube::{
+    stream_expiry_unix, InnerTubeStreamResolver, ResolvedAudioStream, ResolvedVideoStream,
+    StreamAuthProvider,
+};
 pub use js_solver::{
     JsChallengeSolver, SolvedChallenges, SolverError, DEFAULT_MAX_CACHED_PLAYERS,
 };

@@ -11,9 +11,15 @@ pub mod protocol;
 pub mod session;
 pub mod together_e2e;
 pub mod together_keys;
+pub mod transport;
 
 #[cfg(test)]
 mod tests;
 
 pub use protocol::*;
 pub use together_e2e::*;
+pub use transport::{
+    build_together_ws_url, ConnectClient, ConnectCredentials, ConnectDevicesResponse,
+    ConnectTransportError, ConnectWsEvent, ConnectWsHandle, PairClaimResult, PairCreateResult,
+    TogetherTransport, TogetherWsEvent,
+};
