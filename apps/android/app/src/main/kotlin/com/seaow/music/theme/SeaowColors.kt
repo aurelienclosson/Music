@@ -6,14 +6,16 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * Proprietary Seaow Nocturne (dark) and Seaow Daylight (light) color token palettes.
+ * Canonical **Espresso × Material 3 Expressive** color token palettes for Seaow Music Mobile (v2.1.0).
  *
- * Maintains strict token parity with `apps/desktop/web/src/lib/design/tokens.css` and the
- * validated `Seaow Music · Mobile UI` Penpot design system:
- * - **Seaow Nocturne**: `#09090B` canvas, `#121216` elevated surface, `#E11D48` crimson accent,
- *   `#10B981` `$accent-success` (`download-done` / `playlist-done`).
- * - **Seaow Daylight**: `#F8F8FA` alabaster canvas, `#FFFFFF` card surface, `#BE123C` WCAG AA
- *   crimson accent, `#059669` `$accent-success`.
+ * Maintains 100% WCAG 2.1 AA/AAA verified parity with Desktop (`tokens.css`) and Penpot
+ * (`Seaow Music · Mobile UI`):
+ * - **Espresso Dark** ([SeaowColors.Nocturne] / [SeaowColors.EspressoDark]): `#161210` surface,
+ *   `#221C19` container, `#F2B880` Caramel Crema primary, `#553F2F` Warm Cocoa secondaryContainer,
+ *   `#7CD69B` sage success (`download-done` / `playlist-done`).
+ * - **Crema Light** ([SeaowColors.Daylight] / [SeaowColors.CremaLight]): `#FFF8F4` warm crema
+ *   surface, `#F5EAE2` container, `#784922` Roasted Espresso primary, `#F9DEC9` Warm Oat
+ *   secondaryContainer (M3 Expressive Tone 30 on-container tokens), `#1F7A4C` forest success.
  *
  * Kept free of Android/Compose framework imports so JVM unit tests verify contrast and token
  * invariants identically on Windows and Linux.
@@ -31,39 +33,52 @@ enum class SeaowThemeMode(val id: String) {
 
     companion object {
         fun fromId(raw: String?): SeaowThemeMode = when (raw?.trim()?.lowercase(Locale.ROOT)) {
-            "dark", "nocturne" -> NOCTURNE
-            "light", "daylight" -> DAYLIGHT
+            "dark", "nocturne", "espresso" -> NOCTURNE
+            "light", "daylight", "crema" -> DAYLIGHT
             else -> SYSTEM
         }
     }
 }
 
 /**
- * Complete semantic color token set for a single Seaow theme mode, stored as ARGB `0xAARRGGBB`.
+ * Complete Material 3 Expressive semantic color token set for a single Seaow theme mode,
+ * stored as ARGB `0xAARRGGBB`.
  */
 data class SeaowColorPalette(
     val isDark: Boolean,
     val background: Long,
-    val surfaceElevated: Long,
-    val surfaceCard: Long,
+    val surface: Long,
     val surfaceDim: Long,
+    val surfaceBright: Long,
+    val surfaceContainerLowest: Long,
     val surfaceContainerLow: Long,
     val surfaceContainer: Long,
     val surfaceContainerHigh: Long,
     val surfaceContainerHighest: Long,
+    val surfaceElevated: Long,
+    val surfaceCard: Long,
     val inkPrimary: Long,
     val inkSecondary: Long,
     val inkMuted: Long,
-    val accentCrimson: Long,
-    val accentCrimsonSoft: Long,
-    val onAccentCrimson: Long,
+    val primary: Long,
+    val onPrimary: Long,
+    val primaryContainer: Long,
+    val onPrimaryContainer: Long,
+    val secondary: Long,
+    val onSecondary: Long,
+    val secondaryContainer: Long,
+    val onSecondaryContainer: Long,
+    val tertiary: Long,
+    val onTertiary: Long,
+    val tertiaryContainer: Long,
+    val onTertiaryContainer: Long,
     val accentHeart: Long,
     val accentSuccess: Long,
     val accentSuccessSoft: Long,
-    val secondary: Long,
-    val tertiary: Long,
     val error: Long,
     val onError: Long,
+    val errorContainer: Long,
+    val onErrorContainer: Long,
     val outline: Long,
     val outlineVariant: Long,
     val borderHairline: Long,
@@ -74,88 +89,140 @@ data class SeaowColorPalette(
     val navActivePill: Long,
     val waveTrack: Long,
     val modalScrim: Long
-)
+) {
+    /** Semantic primary accent alias (`primary`). */
+    val accentPrimary: Long get() = primary
+
+    /** Backwards-compatible accent alias pointing to Espresso `primary`. */
+    val accentCrimson: Long get() = primary
+
+    /** Backwards-compatible soft accent container alias pointing to `primaryContainer`. */
+    val accentCrimsonSoft: Long get() = primaryContainer
+
+    /** Backwards-compatible on-accent alias pointing to `onPrimary`. */
+    val onAccentCrimson: Long get() = onPrimary
+}
 
 object SeaowColors {
-    const val NOCTURNE_BG_HEX = "#09090B"
-    const val NOCTURNE_ELEVATED_HEX = "#121216"
-    const val NOCTURNE_CRIMSON_HEX = "#E11D48"
-    const val NOCTURNE_SUCCESS_HEX = "#10B981"
+    const val ESPRESSO_DARK_BG_HEX = "#161210"
+    const val ESPRESSO_DARK_CONTAINER_HEX = "#221C19"
+    const val ESPRESSO_DARK_PRIMARY_HEX = "#F2B880"
+    const val ESPRESSO_DARK_SUCCESS_HEX = "#7CD69B"
 
-    const val DAYLIGHT_BG_HEX = "#F8F8FA"
-    const val DAYLIGHT_CARD_HEX = "#FFFFFF"
-    const val DAYLIGHT_CRIMSON_HEX = "#BE123C"
-    const val DAYLIGHT_SUCCESS_HEX = "#059669"
+    const val CREMA_LIGHT_BG_HEX = "#FFF8F4"
+    const val CREMA_LIGHT_CONTAINER_HEX = "#F5EAE2"
+    const val CREMA_LIGHT_PRIMARY_HEX = "#784922"
+    const val CREMA_LIGHT_SUCCESS_HEX = "#1F7A4C"
 
+    // Legacy constant names preserved pointing to canonical Espresso / Crema tokens
+    const val NOCTURNE_BG_HEX = ESPRESSO_DARK_BG_HEX
+    const val NOCTURNE_ELEVATED_HEX = ESPRESSO_DARK_CONTAINER_HEX
+    const val NOCTURNE_CRIMSON_HEX = ESPRESSO_DARK_PRIMARY_HEX
+    const val NOCTURNE_SUCCESS_HEX = ESPRESSO_DARK_SUCCESS_HEX
+
+    const val DAYLIGHT_BG_HEX = CREMA_LIGHT_BG_HEX
+    const val DAYLIGHT_CARD_HEX = CREMA_LIGHT_CONTAINER_HEX
+    const val DAYLIGHT_CRIMSON_HEX = CREMA_LIGHT_PRIMARY_HEX
+    const val DAYLIGHT_SUCCESS_HEX = CREMA_LIGHT_SUCCESS_HEX
+
+    /** Espresso Dark (Sombre — default). */
     val Nocturne = SeaowColorPalette(
         isDark = true,
-        background = 0xFF09090BL,
-        surfaceElevated = 0xFF121216L,
-        surfaceCard = 0xFF141419L,
-        surfaceDim = 0xFF07070BL,
-        surfaceContainerLow = 0xFF101016L,
-        surfaceContainer = 0xFF13131BL,
-        surfaceContainerHigh = 0xFF181822L,
-        surfaceContainerHighest = 0xFF232330L,
-        inkPrimary = 0xFFF5F5F7L,
-        inkSecondary = 0xFFA1A1AEL,
-        inkMuted = 0xFF8E8E98L,
-        accentCrimson = 0xFFE11D48L,
-        accentCrimsonSoft = 0x24E11D48L,
-        onAccentCrimson = 0xFFFFFFFFL,
-        accentHeart = 0xFFFA2D48L,
-        accentSuccess = 0xFF10B981L,
-        accentSuccessSoft = 0x2410B981L,
-        secondary = 0xFFA78BFAL,
-        tertiary = 0xFF38BDF8L,
-        error = 0xFFFF453AL,
-        onError = 0xFFFFFFFFL,
-        outline = 0xFF787887L,
-        outlineVariant = 0xFF242432L,
-        borderHairline = 0x14FFFFFFL,
-        playCtaBackground = 0xFFF5F5F7L,
-        playCtaInk = 0xFF09090BL,
-        navCapsuleBackground = 0xEB0F0F14L,
-        navCapsuleRim = 0x36FFFFFFL,
-        navActivePill = 0x22FFFFFFL,
-        waveTrack = 0x28FFFFFFL,
-        modalScrim = 0x9E000000L
+        background = 0xFF161210L,
+        surface = 0xFF161210L,
+        surfaceDim = 0xFF110E0CL,
+        surfaceBright = 0xFF3D342EL,
+        surfaceContainerLowest = 0xFF100D0BL,
+        surfaceContainerLow = 0xFF1D1815L,
+        surfaceContainer = 0xFF221C19L,
+        surfaceContainerHigh = 0xFF2C2521L,
+        surfaceContainerHighest = 0xFF372F2AL,
+        surfaceElevated = 0xFF221C19L,
+        surfaceCard = 0xFF221C19L,
+        inkPrimary = 0xFFF4EAE2L,
+        inkSecondary = 0xFFCEBEB3L,
+        inkMuted = 0xFF9A8A7FL,
+        primary = 0xFFF2B880L,
+        onPrimary = 0xFF3A1D06L,
+        primaryContainer = 0xFF623B1BL,
+        onPrimaryContainer = 0xFFFFDFC2L,
+        secondary = 0xFFDCC1ADL,
+        onSecondary = 0xFF3E2C1EL,
+        secondaryContainer = 0xFF553F2FL,
+        onSecondaryContainer = 0xFFF9DEC9L,
+        tertiary = 0xFFC7CA95L,
+        onTertiary = 0xFF30330DL,
+        tertiaryContainer = 0xFF464920L,
+        onTertiaryContainer = 0xFFE3E6AFL,
+        accentHeart = 0xFFF2B880L,
+        accentSuccess = 0xFF7CD69BL,
+        accentSuccessSoft = 0x297CD69BL,
+        error = 0xFFFFB4ABL,
+        onError = 0xFF690005L,
+        errorContainer = 0xFF93000AL,
+        onErrorContainer = 0xFFFFDAD6L,
+        outline = 0xFF9A8A7FL,
+        outlineVariant = 0xFF4E423BL,
+        borderHairline = 0x24F4EAE2L,
+        playCtaBackground = 0xFFF2B880L,
+        playCtaInk = 0xFF3A1D06L,
+        navCapsuleBackground = 0xF2221C19L,
+        navCapsuleRim = 0x24F4EAE2L,
+        navActivePill = 0xFF553F2FL,
+        waveTrack = 0x33F4EAE2L,
+        modalScrim = 0xA60D0A08L
     )
 
+    /** Crema Light (Clair — M3 Expressive Tone 30 on-container tokens). */
     val Daylight = SeaowColorPalette(
         isDark = false,
-        background = 0xFFF8F8FAL,
-        surfaceElevated = 0xFFFFFFFFL,
-        surfaceCard = 0xFFFFFFFFL,
-        surfaceDim = 0xFFE8E8F0L,
-        surfaceContainerLow = 0xFFF7F7FBL,
-        surfaceContainer = 0xFFF4F4F9L,
-        surfaceContainerHigh = 0xFFEFEFF5L,
-        surfaceContainerHighest = 0xFFE4E4EEL,
-        inkPrimary = 0xFF111116L,
-        inkSecondary = 0xFF575762L,
-        inkMuted = 0xFF686873L,
-        accentCrimson = 0xFFBE123CL,
-        accentCrimsonSoft = 0x1CBE123CL,
-        onAccentCrimson = 0xFFFFFFFFL,
-        accentHeart = 0xFFBE123CL,
-        accentSuccess = 0xFF059669L,
-        accentSuccessSoft = 0x1F059669L,
-        secondary = 0xFF7C3AEDL,
-        tertiary = 0xFF0284C7L,
-        error = 0xFFDC2626L,
+        background = 0xFFFFF8F4L,
+        surface = 0xFFFFF8F4L,
+        surfaceDim = 0xFFE5D9D1L,
+        surfaceBright = 0xFFFFF8F4L,
+        surfaceContainerLowest = 0xFFFFFFFFL,
+        surfaceContainerLow = 0xFFFBF1EAL,
+        surfaceContainer = 0xFFF5EAE2L,
+        surfaceContainerHigh = 0xFFEFE3DAL,
+        surfaceContainerHighest = 0xFFE9DDD4L,
+        surfaceElevated = 0xFFF5EAE2L,
+        surfaceCard = 0xFFF5EAE2L,
+        inkPrimary = 0xFF211A16L,
+        inkSecondary = 0xFF53433AL,
+        inkMuted = 0xFF857369L,
+        primary = 0xFF784922L,
+        onPrimary = 0xFFFFFFFFL,
+        primaryContainer = 0xFFFFDFC2L,
+        onPrimaryContainer = 0xFF5B3411L,
+        secondary = 0xFF6F5746L,
+        onSecondary = 0xFFFFFFFFL,
+        secondaryContainer = 0xFFF9DEC9L,
+        onSecondaryContainer = 0xFF553F2FL,
+        tertiary = 0xFF5D6136L,
+        onTertiary = 0xFFFFFFFFL,
+        tertiaryContainer = 0xFFE3E6AFL,
+        onTertiaryContainer = 0xFF464920L,
+        accentHeart = 0xFF784922L,
+        accentSuccess = 0xFF1F7A4CL,
+        accentSuccessSoft = 0x241F7A4CL,
+        error = 0xFFBA1A1AL,
         onError = 0xFFFFFFFFL,
-        outline = 0xFF787886L,
-        outlineVariant = 0xFFE4E4ECL,
-        borderHairline = 0x14111116L,
-        playCtaBackground = 0xFF111116L,
+        errorContainer = 0xFFFFDAD6L,
+        onErrorContainer = 0xFF93000AL,
+        outline = 0xFF857369L,
+        outlineVariant = 0xFFD7C3B7L,
+        borderHairline = 0x1F211A16L,
+        playCtaBackground = 0xFF784922L,
         playCtaInk = 0xFFFFFFFFL,
-        navCapsuleBackground = 0xEBFFFFFFL,
-        navCapsuleRim = 0x1C111116L,
-        navActivePill = 0x12111116L,
-        waveTrack = 0x22111116L,
-        modalScrim = 0x5C0B0B0FL
+        navCapsuleBackground = 0xF5F5EAE2L,
+        navCapsuleRim = 0x1F211A16L,
+        navActivePill = 0xFFF9DEC9L,
+        waveTrack = 0x29211A16L,
+        modalScrim = 0x66161210L
     )
+
+    val EspressoDark: SeaowColorPalette = Nocturne
+    val CremaLight: SeaowColorPalette = Daylight
 
     fun paletteFor(mode: SeaowThemeMode, systemDark: Boolean = true): SeaowColorPalette =
         if (mode.resolveIsDark(systemDark)) Nocturne else Daylight

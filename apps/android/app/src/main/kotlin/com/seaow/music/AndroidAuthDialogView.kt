@@ -49,7 +49,7 @@ internal class AndroidAuthDialogView(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setBackgroundColor(Color.parseColor("#08080C"))
+        setBackgroundColor(Color.parseColor("#161210"))
     }
 
     private val headerBar = LinearLayout(activity).apply {
@@ -60,12 +60,12 @@ internal class AndroidAuthDialogView(
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
         setPadding(dp(14), dp(12), dp(14), dp(10))
-        setBackgroundColor(Color.parseColor("#0E0E14"))
+        setBackgroundColor(Color.parseColor("#1D1815"))
     }
 
     val closeBtn = TextView(activity).apply {
         text = copy.close
-        setTextColor(Color.parseColor("#D4D4E0"))
+        setTextColor(Color.parseColor("#F4EAE2"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         gravity = Gravity.CENTER
         minHeight = dp(40)
@@ -73,14 +73,14 @@ internal class AndroidAuthDialogView(
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#1C1C26"))
-            setStroke(dp(1), Color.parseColor("#2B2B38"))
+            setColor(Color.parseColor("#2C2521"))
+            setStroke(dp(1), Color.parseColor("#4E423B"))
         }
     }
 
     private val titleView = TextView(activity).apply {
         text = if (isSwitchFlow) copy.switchTitle else copy.loginTitle
-        setTextColor(Color.WHITE)
+        setTextColor(Color.parseColor("#F4EAE2"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
@@ -94,7 +94,7 @@ internal class AndroidAuthDialogView(
 
     val doneBtn = TextView(activity).apply {
         text = copy.continueButton
-        setTextColor(Color.WHITE)
+        setTextColor(Color.parseColor("#3A1D06"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         gravity = Gravity.CENTER
@@ -104,7 +104,7 @@ internal class AndroidAuthDialogView(
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#FF2D55"))
+            setColor(Color.parseColor("#F2B880"))
         }
     }
 
@@ -112,8 +112,8 @@ internal class AndroidAuthDialogView(
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3))
         max = 100
         progress = 15
-        progressTintList = ColorStateList.valueOf(Color.parseColor("#FF2D55"))
-        progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#1C1C26"))
+        progressTintList = ColorStateList.valueOf(Color.parseColor("#F2B880"))
+        progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#2C2521"))
     }
 
     val authWebView = WebView(activity).apply {
@@ -121,7 +121,7 @@ internal class AndroidAuthDialogView(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setBackgroundColor(Color.parseColor("#08080C"))
+        setBackgroundColor(Color.parseColor("#161210"))
         overScrollMode = View.OVER_SCROLL_NEVER
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -141,7 +141,7 @@ internal class AndroidAuthDialogView(
 
     private val finalizingTitleView = TextView(activity).apply {
         text = copy.finalizingMessage
-        setTextColor(Color.WHITE)
+        setTextColor(Color.parseColor("#F4EAE2"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
@@ -153,7 +153,7 @@ internal class AndroidAuthDialogView(
 
     private val finalizingSubView = TextView(activity).apply {
         text = copy.finalizingSubtitle
-        setTextColor(Color.parseColor("#A0A0B2"))
+        setTextColor(Color.parseColor("#CEBEB3"))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(
@@ -169,14 +169,14 @@ internal class AndroidAuthDialogView(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setBackgroundColor(Color.parseColor("#F208080C"))
+        setBackgroundColor(Color.parseColor("#F2161210"))
         setPadding(dp(28), dp(28), dp(28), dp(28))
         visibility = View.GONE
         isClickable = true
         isFocusable = true
 
         addView(ProgressBar(activity).apply {
-            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#FF2D55"))
+            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#F2B880"))
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
         })
         addView(finalizingTitleView)
@@ -199,7 +199,7 @@ internal class AndroidAuthDialogView(
                 0,
                 1f
             )
-            setBackgroundColor(Color.parseColor("#08080C"))
+            setBackgroundColor(Color.parseColor("#161210"))
             addView(authWebView)
             addView(finalizingOverlay)
         }
@@ -230,7 +230,7 @@ internal class AndroidAuthDialogView(
             @Suppress("DEPRECATION")
             win.statusBarColor = Color.TRANSPARENT
             @Suppress("DEPRECATION")
-            win.navigationBarColor = Color.parseColor("#08080C")
+            win.navigationBarColor = Color.parseColor("#161210")
             @Suppress("DEPRECATION")
             win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             WindowCompat.getInsetsController(win, rootLayout).apply {

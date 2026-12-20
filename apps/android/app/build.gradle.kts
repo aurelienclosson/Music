@@ -26,12 +26,12 @@ fun resolveSeaowAndroidVersion(projectDir: File): SeaowAndroidVersion {
         File(projectDir, "../../desktop/shell/tauri.android.conf.json")
     )
     val confFile = candidates.firstOrNull { it.isFile }
-        ?: return SeaowAndroidVersion("2.0.0", 2_000_000)
+        ?: return SeaowAndroidVersion("2.1.0", 2_010_000)
     val raw = confFile.readText(Charsets.UTF_8)
     val versionMatch = Regex(""""version"\s*:\s*"([^"]+)"""").find(raw)
     val codeMatch = Regex(""""versionCode"\s*:\s*(\d+)""").find(raw)
-    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "2.0.0"
-    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2_000_000
+    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "2.1.0"
+    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2_010_000
     return SeaowAndroidVersion(vName, vCode)
 }
 
@@ -356,7 +356,7 @@ if (!project.hasProperty("skipJniBuild")) {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -372,7 +372,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.1.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
 
-    // Jetpack Compose + Material 3 (Seaow Nocturne & Daylight tokens)
+    // Jetpack Compose + Material 3 Expressive 1.4.0 (Espresso Dark & Crema Light tokens)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")

@@ -1,30 +1,39 @@
 package com.seaow.music.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,23 +51,22 @@ import com.seaow.music.media.AudioOutputKind
 import com.seaow.music.media.ConnectRemoteDevice
 import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.SeaowTheme
-import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.seaowOpticalPillPadding
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.ConnectUiState
 import com.seaow.music.ui.components.SeaowIcons
 
 /**
- * Validated Penpot Screen 22 (`D22 / N22`) **`Appareils`** bottom sheet (`MobileDevicesSheet.svelte`).
+ * Validated **`Appareils`** M3 [ModalBottomSheet] (Espresso × Material 3 Expressive).
  *
  * Non-negotiable layout & audio invariants:
  * 1. **`SORTIE AUDIO`** section first: Bluetooth outputs prioritized ahead of wired headsets and
  *    `Ce téléphone` (`Haut-parleur`). **Zero software volume slider** — Android hardware volume
  *    buttons own `STREAM_MUSIC` 100%.
- * 2. Clean hairline separator (`1.dp`).
+ * 2. Clean M3 [HorizontalDivider] hairline separator.
  * 3. **`AUTRES APPAREILS`** section second: live Seaow Connect paired devices + pairing code
  *    generator/claimer + Listen Together E2E room controls.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesSheet(
     snapshot: SeaowPlayerSnapshot,
@@ -75,64 +81,48 @@ fun DevicesSheet(
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pairCodeInput by remember { mutableStateOf("") }
     var togetherCodeInput by remember { mutableStateOf("") }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.modalScrim.toComposeColor())
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = modifier,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = colorScheme.surfaceContainerHigh,
+        scrimColor = palette.modalScrim.toComposeColor()
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .clip(sheetShape)
-                .background(palette.surfaceElevated.toComposeColor())
-                .border(1.dp, palette.borderHairline.toComposeColor(), sheetShape)
-                .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
                 .navigationBarsPadding()
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 12.dp)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.inkMuted.toComposeColor().copy(alpha = 0.35f))
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Appareils",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary.toComposeColor()
+                    color = colorScheme.onSurface
                 )
-                Box(
-                    modifier = Modifier
-                        .sizeIn(
-                            minWidth = SeaowTypography.MIN_TOUCH_TARGET_DP.dp,
-                            minHeight = SeaowTypography.MIN_TOUCH_TARGET_DP.dp
-                        )
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onDismiss),
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colorScheme.surfaceContainerHighest,
+                        contentColor = colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    SeaowIcons.Close(size = 16.dp)
+                    SeaowIcons.Close(size = 16.dp, tint = colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -140,7 +130,7 @@ fun DevicesSheet(
             Text(
                 text = "SORTIE AUDIO",
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.inkMuted.toComposeColor(),
+                color = colorScheme.outline,
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
             )
 
@@ -156,30 +146,24 @@ fun DevicesSheet(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 20.dp)
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(palette.borderHairline.toComposeColor())
+            HorizontalDivider(
+                color = colorScheme.outlineVariant,
+                modifier = Modifier.padding(vertical = 20.dp)
             )
 
             // Section 2: AUTRES APPAREILS (Live Seaow Connect)
             Text(
                 text = "AUTRES APPAREILS",
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.inkMuted.toComposeColor(),
+                color = colorScheme.outline,
                 modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
             )
 
             if (snapshot.remoteDevices.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(palette.surfaceContainerLow.toComposeColor())
-                        .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(20.dp))
-                        .padding(16.dp)
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = if (connectState.paired) {
@@ -188,7 +172,8 @@ fun DevicesSheet(
                             "Associez un autre appareil avec un code à 6 caractères ou un lien QR."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkSecondary.toComposeColor()
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
                     )
                 }
             } else {
@@ -207,99 +192,93 @@ fun DevicesSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Pairing controls
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surfaceContainerLow.toComposeColor())
-                    .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Associer un appareil",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = palette.inkPrimary.toComposeColor()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.accentCrimsonSoft.toComposeColor())
-                            .clickable(enabled = !connectState.busy, role = Role.Button, onClick = onCreatePairingCode)
-                            .seaowOpticalPillPadding(horizontalDp = 12f, verticalDp = 7f),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Générer un code",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.accentCrimson.toComposeColor()
+                            text = "Associer un appareil",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colorScheme.onSurface
+                        )
+                        FilledTonalButton(
+                            enabled = !connectState.busy,
+                            onClick = onCreatePairingCode,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.primaryContainer,
+                                contentColor = colorScheme.onPrimaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(text = "Générer un code", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    if (!connectState.pairingCode.isNullOrBlank()) {
+                        val formatted = connectState.pairingCode.chunked(3).joinToString(" ")
+                        Text(
+                            text = "Code actif : $formatted",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.primary
                         )
                     }
-                }
 
-                if (!connectState.pairingCode.isNullOrBlank()) {
-                    val formatted = connectState.pairingCode.chunked(3).joinToString(" ")
-                    Text(
-                        text = "Code actif : $formatted",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.accentCrimson.toComposeColor()
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surfaceContainer.toComposeColor())
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.CenterStart
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (pairCodeInput.isEmpty()) {
-                            Text(
-                                text = "Code 6 caractères (ex: ABC123)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkMuted.toComposeColor()
-                            )
-                        }
-                        BasicTextField(
+                        OutlinedTextField(
                             value = pairCodeInput,
                             onValueChange = { pairCodeInput = it.uppercase() },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary.toComposeColor()),
-                            cursorBrush = SolidColor(palette.accentCrimson.toComposeColor()),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = MaterialTheme.shapes.medium,
+                            placeholder = {
+                                Text(
+                                    text = "Code 6 caractères (ex: ABC123)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colorScheme.surfaceContainerHighest,
+                                unfocusedContainerColor = colorScheme.surfaceContainerLow,
+                                focusedBorderColor = colorScheme.primary,
+                                unfocusedBorderColor = colorScheme.outlineVariant,
+                                cursorColor = colorScheme.primary
+                            ),
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.inkPrimary.toComposeColor())
-                            .clickable(enabled = pairCodeInput.isNotBlank() && !connectState.busy, role = Role.Button) {
+                        Button(
+                            enabled = pairCodeInput.isNotBlank() && !connectState.busy,
+                            onClick = {
                                 onClaimPairingCode(pairCodeInput)
                                 pairCodeInput = ""
-                            }
-                            .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 9f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Lier",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.background.toComposeColor()
-                        )
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(text = "Lier", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
@@ -310,118 +289,99 @@ fun DevicesSheet(
             Text(
                 text = "ÉCOUTE PARTAGÉE (CHIF. E2E)",
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.inkMuted.toComposeColor(),
+                color = colorScheme.outline,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surfaceContainerLow.toComposeColor())
-                    .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                if (connectState.togetherConnected) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Salon ${connectState.togetherRoomCode ?: ""}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = palette.accentSuccess.toComposeColor()
-                            )
-                            Text(
-                                text = "AES-256-GCM · ${connectState.togetherPeers.size + 1} participants",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkSecondary.toComposeColor()
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button, onClick = onLeaveTogetherRoom)
-                                .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                            contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (connectState.togetherConnected) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Quitter",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.error.toComposeColor()
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Salon ${connectState.togetherRoomCode ?: ""}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.accentSuccess.toComposeColor()
+                                )
+                                Text(
+                                    text = "AES-256-GCM · ${connectState.togetherPeers.size + 1} participants",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onLeaveTogetherRoom,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colorScheme.errorContainer,
+                                    contentColor = colorScheme.onErrorContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(text = "Quitter", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surfaceContainer.toComposeColor())
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (togetherCodeInput.isEmpty()) {
-                            Text(
-                                text = "Code salon (XXXX-XXXXX)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkMuted.toComposeColor()
-                            )
-                        }
-                        BasicTextField(
+                    } else {
+                        OutlinedTextField(
                             value = togetherCodeInput,
                             onValueChange = { togetherCodeInput = it.uppercase() },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary.toComposeColor()),
-                            cursorBrush = SolidColor(palette.accentCrimson.toComposeColor()),
+                            shape = MaterialTheme.shapes.medium,
+                            placeholder = {
+                                Text(
+                                    text = "Code salon (XXXX-XXXXX)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = colorScheme.surfaceContainerHighest,
+                                unfocusedContainerColor = colorScheme.surfaceContainerLow,
+                                focusedBorderColor = colorScheme.primary,
+                                unfocusedBorderColor = colorScheme.outlineVariant,
+                                cursorColor = colorScheme.primary
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.accentCrimson.toComposeColor())
-                                .clickable(enabled = togetherCodeInput.isNotBlank() && !connectState.busy, role = Role.Button) {
-                                    onStartTogetherRoom(togetherCodeInput, true)
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Héberger",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.onAccentCrimson.toComposeColor()
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(enabled = togetherCodeInput.isNotBlank() && !connectState.busy, role = Role.Button) {
-                                    onStartTogetherRoom(togetherCodeInput, false)
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Rejoindre",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkPrimary.toComposeColor()
-                            )
+                            Button(
+                                enabled = togetherCodeInput.isNotBlank() && !connectState.busy,
+                                onClick = { onStartTogetherRoom(togetherCodeInput, true) },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary
+                                ),
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                            ) {
+                                Text(text = "Héberger", style = MaterialTheme.typography.labelLarge)
+                            }
+                            FilledTonalButton(
+                                enabled = togetherCodeInput.isNotBlank() && !connectState.busy,
+                                onClick = { onStartTogetherRoom(togetherCodeInput, false) },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colorScheme.secondaryContainer,
+                                    contentColor = colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                            ) {
+                                Text(text = "Rejoindre", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -432,11 +392,9 @@ fun DevicesSheet(
                 Text(
                     text = connectState.error,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.error.toComposeColor()
+                    color = colorScheme.error
                 )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -448,12 +406,7 @@ private fun LocalAudioOutputRow(
     isRemoteMode: Boolean,
     onClick: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    val rowShape = RoundedCornerShape(20.dp)
-    val borderColor = if (isSelected) palette.accentCrimson.toComposeColor().copy(alpha = 0.45f)
-    else palette.borderHairline.toComposeColor()
-    val surfaceColor = if (isSelected) palette.surfaceContainer.toComposeColor()
-    else palette.surfaceContainerLow.toComposeColor()
+    val colorScheme = MaterialTheme.colorScheme
     val subtitle = when {
         isRemoteMode -> "Appuyer pour écouter ici"
         output.kind == AudioOutputKind.BLUETOOTH -> "Bluetooth"
@@ -461,53 +414,59 @@ private fun LocalAudioOutputRow(
         else -> "Haut-parleur"
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 62.dp)
-            .clip(rowShape)
-            .background(surfaceColor)
-            .border(1.dp, borderColor, rowShape)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceContainer
+        ),
+        border = if (isSelected) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)) else null,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isSelected) palette.accentCrimsonSoft.toComposeColor()
-                    else palette.surfaceContainerHigh.toComposeColor()
-                ),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SeaowIcons.DeviceGlyph(
-                kind = output.kind.wireKind,
-                size = 18.dp,
-                tint = if (isSelected) palette.accentCrimson.toComposeColor()
-                else palette.inkSecondary.toComposeColor()
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = output.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (isSelected) palette.accentCrimson.toComposeColor() else palette.inkPrimary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.inkSecondary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (isSelected) {
-            SeaowIcons.Check(size = 18.dp, tint = palette.accentCrimson.toComposeColor())
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) colorScheme.primaryContainer
+                        else colorScheme.surfaceContainerHighest
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                SeaowIcons.DeviceGlyph(
+                    kind = output.kind.wireKind,
+                    size = 18.dp,
+                    tint = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = output.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isSelected) colorScheme.onSecondaryContainer.copy(alpha = 0.84f)
+                    else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isSelected) {
+                SeaowIcons.Check(size = 18.dp, tint = colorScheme.primary)
+            }
         }
     }
 }
@@ -519,78 +478,84 @@ private fun RemoteConnectDeviceRow(
     onClick: () -> Unit
 ) {
     val palette = SeaowTheme.palette
-    val rowShape = RoundedCornerShape(20.dp)
-    val borderColor = if (isSelected) palette.accentCrimson.toComposeColor().copy(alpha = 0.45f)
-    else palette.borderHairline.toComposeColor()
+    val colorScheme = MaterialTheme.colorScheme
 
-    Row(
+    Card(
+        enabled = device.online,
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceContainer
+        ),
+        border = if (isSelected) BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
             .alpha(if (device.online) 1f else 0.55f)
-            .clip(rowShape)
-            .background(palette.surfaceContainerLow.toComposeColor())
-            .border(1.dp, borderColor, rowShape)
-            .clickable(enabled = device.online, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isSelected) palette.accentCrimsonSoft.toComposeColor()
-                    else palette.surfaceContainerHigh.toComposeColor()
-                ),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SeaowIcons.DeviceGlyph(
-                kind = device.platform,
-                size = 18.dp,
-                tint = if (isSelected) palette.accentCrimson.toComposeColor()
-                else palette.inkSecondary.toComposeColor()
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = device.deviceName,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (isSelected) palette.accentCrimson.toComposeColor() else palette.inkPrimary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) colorScheme.primaryContainer
+                        else colorScheme.surfaceContainerHighest
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (device.online) palette.accentSuccess.toComposeColor()
-                            else palette.inkMuted.toComposeColor()
-                        )
+                SeaowIcons.DeviceGlyph(
+                    kind = device.platform,
+                    size = 18.dp,
+                    tint = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
                 )
-                val statusLabel = when {
-                    isSelected && device.outputName.isNotBlank() -> "Lecture sur ${device.outputName}"
-                    isSelected -> "En écoute à distance"
-                    device.online -> "En ligne · Appuyer pour transférer"
-                    else -> "Hors ligne"
-                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.inkSecondary.toComposeColor(),
+                    text = device.deviceName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (device.online) palette.accentSuccess.toComposeColor()
+                                else colorScheme.outline
+                            )
+                    )
+                    val statusLabel = when {
+                        isSelected && device.outputName.isNotBlank() -> "Lecture sur ${device.outputName}"
+                        isSelected -> "En écoute à distance"
+                        device.online -> "En ligne · Appuyer pour transférer"
+                        else -> "Hors ligne"
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isSelected) colorScheme.onSecondaryContainer.copy(alpha = 0.84f)
+                        else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-        }
-        if (isSelected) {
-            SeaowIcons.Check(size = 18.dp, tint = palette.accentCrimson.toComposeColor())
+            if (isSelected) {
+                SeaowIcons.Check(size = 18.dp, tint = colorScheme.primary)
+            }
         }
     }
 }

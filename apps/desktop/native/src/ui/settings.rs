@@ -1,29 +1,33 @@
-//! Desktop Settings Modal (`Appearance`, `Sound`, `Connections`, `Window & System`, `Offline`, `About`).
+//! Desktop Settings Modal (`Appearance`, `Audio & Playback`, `Connections`, `System & Updates`,
+//! `Offline`, `About`) (`src/ui/settings.rs`).
 //!
 //! Enforces three non-negotiable product invariants:
 //! 1. `Settings -> About` is the **sole** surface in the application displaying `"Seaow Music"` text.
-//! 2. `Settings -> About` provides a dedicated `Check for updates` button and `"Install & Restart"`.
+//! 2. `Settings -> About` provides a dedicated update-check button and `"Install & Restart"`.
 //! 3. Zero AI UI widgets and zero user-facing API key input fields exist anywhere in Settings.
 
 use iced::widget::{
     button, column, container, horizontal_space, mouse_area, row, scrollable, slider, text,
-    toggler, Column, Row, Space,
+    Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use seaowcore::audio::{BANDS, QUALITIES};
 
+use super::icons::{icon_rgb, Icon};
 use super::settings_panes::{about_pane, connections_pane};
 #[cfg(test)]
-pub use super::settings_panes::{ABOUT_BRAND_TITLE, CHECK_FOR_UPDATES_LABEL};
+pub use super::settings_panes::ABOUT_BRAND_TITLE;
 use super::widgets::{
-    crimson_slider_style, floating_dock_style, ghost_button_style, primary_cta_button_style,
-    surface_card_style, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    m3_card_style, m3_dialog_style, m3_icon_button_style, m3_nav_item_style,
+    m3_outlined_button_style, m3_segmented_group_style, m3_segmented_item_style, m3_slider_style,
+    m3_switch_row, m3_switch_widget, m3_tonal_button_style, INTER_BOLD, INTER_MEDIUM,
+    INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_XL,
 };
 use crate::catalog::solver_status_label;
 use crate::state::navigation::SettingsSection;
 use crate::state::player::DensityMode;
 use crate::state::{AppState, Message};
-use crate::theme::{rgb_to_iced, ThemePreference};
+use crate::theme::{rgb_to_iced, DesignTokens, ThemePreference};
 
 pub(super) fn section_heading<'a>(
     state: &AppState,
@@ -45,71 +49,98 @@ pub(super) fn section_heading<'a>(
     .into()
 }
 
+fn segmented_group<'a>(
+    tokens: &'static DesignTokens,
+    items: Vec<(&'static str, bool, Message)>,
+) -> Element<'a, Message> {
+    let mut r = Row::new().spacing(4).align_y(Alignment::Center);
+    for (label, active, msg) in items {
+        let content: Element<'a, Message> = if active {
+            row![
+                icon_rgb(Icon::Check, 12.5, tokens.on_secondary_container),
+                text(label).size(12.5).font(INTER_BOLD),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(label).size(12.5).font(INTER_MEDIUM).into()
+        };
+        r = r.push(
+            button(container(content).width(Length::Fill).center_x(Length::Fill))
+                .on_press(msg)
+                .width(Length::FillPortion(1))
+                .padding([7, 14])
+                .style(move |_, status| m3_segmented_item_style(tokens, active, status)),
+        );
+    }
+    container(r)
+        .width(Length::Fill)
+        .padding(3)
+        .style(move |_| m3_segmented_group_style(tokens))
+        .into()
+}
+
 fn appearance_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
 
-    let mut theme_row = Row::new().spacing(8);
-    for pref in [
+    let theme_items = [
         ThemePreference::System,
         ThemePreference::Daylight,
         ThemePreference::Nocturne,
-    ] {
-        let active = state.theme_pref == pref;
-        theme_row = theme_row.push(
-            button(
-                text(pref.label())
-                    .size(12.5)
-                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
-            )
-            .on_press(Message::SetThemePreference(pref))
-            .padding([7, 16])
-            .style(move |_, status| {
-                if active {
-                    primary_cta_button_style(tokens, 14.0, status)
-                } else {
-                    ghost_button_style(tokens, false, 14.0, status)
-                }
-            }),
-        );
-    }
+    ]
+    .into_iter()
+    .map(|pref| {
+        let label = match pref {
+            ThemePreference::System => tr.theme_system,
+            ThemePreference::Daylight => {
+                let _ = pref.label();
+                tr.theme_daylight
+            }
+            ThemePreference::Nocturne => tr.theme_nocturne,
+        };
+        (label, state.theme_pref == pref, Message::SetThemePreference(pref))
+    })
+    .collect();
 
-    let mut density_row = Row::new().spacing(8);
-    for mode in [DensityMode::Comfortable, DensityMode::Compact] {
-        let active = state.density == mode;
-        density_row = density_row.push(
-            button(
-                text(mode.label())
-                    .size(12.5)
-                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
-            )
-            .on_press(Message::SetDensity(mode))
-            .padding([7, 16])
-            .style(move |_, status| {
-                if active {
-                    primary_cta_button_style(tokens, 14.0, status)
-                } else {
-                    ghost_button_style(tokens, false, 14.0, status)
-                }
-            }),
-        );
-    }
+    let density_items = [DensityMode::Comfortable, DensityMode::Compact]
+        .into_iter()
+        .map(|mode| (mode.label_for(tr), state.density == mode, Message::SetDensity(mode)))
+        .collect();
+
+    let lang_items = [
+        ("auto", tr.lang_auto),
+        ("fr", tr.lang_fr),
+        ("en", tr.lang_en),
+    ]
+    .into_iter()
+    .map(|(code, label)| {
+        (
+            label,
+            state.settings.language.eq_ignore_ascii_case(code),
+            Message::SetLanguage(code.to_owned()),
+        )
+    })
+    .collect();
 
     column![
-        section_heading(
-            state,
-            "Appearance",
-            "Switch seamlessly between Nocturne (dark) and Daylight (light) WCAG AA surfaces."
-        ),
-        text("Color Theme")
+        section_heading(state, tr.sec_appearance, tr.appearance_sub),
+        text(tr.appearance_theme)
             .size(13)
             .font(INTER_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        theme_row,
-        text("Interface Density")
+        segmented_group(tokens, theme_items),
+        text(tr.appearance_density)
             .size(13)
             .font(INTER_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        density_row,
+        segmented_group(tokens, density_items),
+        text(tr.appearance_language)
+            .size(13)
+            .font(INTER_SEMIBOLD)
+            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+        segmented_group(tokens, lang_items),
     ]
     .spacing(14)
     .into()
@@ -117,33 +148,24 @@ fn appearance_pane<'a>(state: &AppState) -> Element<'a, Message> {
 
 fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let audio = &state.settings.audio;
 
-    let mut quality_row = Row::new().spacing(8);
-    for q in QUALITIES {
-        let active = audio.quality == q;
-        let label = match q {
-            "low" => "Low (80 kbps)",
-            "normal" => "Normal (160 kbps)",
-            _ => "High (Lossless / Original)",
-        };
-        quality_row = quality_row.push(
-            button(
-                text(label)
-                    .size(12)
-                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+    let quality_items = QUALITIES
+        .iter()
+        .map(|q| {
+            let label = match *q {
+                "low" => tr.quality_low,
+                "normal" => tr.quality_normal,
+                _ => tr.quality_high,
+            };
+            (
+                label,
+                audio.quality == *q,
+                Message::SetAudioQuality((*q).to_owned()),
             )
-            .on_press(Message::SetAudioQuality(q.to_owned()))
-            .padding([6, 14])
-            .style(move |_, status| {
-                if active {
-                    primary_cta_button_style(tokens, 14.0, status)
-                } else {
-                    ghost_button_style(tokens, false, 14.0, status)
-                }
-            }),
-        );
-    }
+        })
+        .collect();
 
     let mut eq_list = Column::new().spacing(6);
     for (idx, hz) in BANDS.iter().enumerate() {
@@ -166,7 +188,12 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
                     .step(0.5)
                     .width(Length::Fill)
                     .style(move |_, status| {
-                        crimson_slider_style(tokens.primary, tokens.on_surface, 0.16, status)
+                        m3_slider_style(
+                            tokens.primary,
+                            tokens.surface_container_highest,
+                            1.0,
+                            status,
+                        )
                     }),
                 container(
                     text(format!("{gain:+.1} dB"))
@@ -182,32 +209,34 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
     }
 
     column![
-        section_heading(
-            state,
-            "Sound",
-            "10-band parametric equalizer, EBU R128 loudness normalization, and crossfade."
-        ),
-        text("Streaming Quality")
+        section_heading(state, tr.sec_sound, tr.sound_sub),
+        text(tr.sound_quality)
             .size(13)
             .font(INTER_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        quality_row,
-        toggler(audio.normalize)
-            .label("Loudness Normalization (-14 LUFS EBU R128)")
-            .on_toggle(Message::ToggleLoudnessNormalize)
-            .size(18)
-            .text_size(12.5),
+        segmented_group(tokens, quality_items),
+        m3_switch_row(
+            tokens,
+            tr.sound_normalize,
+            audio.normalize,
+            Message::ToggleLoudnessNormalize,
+        ),
         row![
-            toggler(audio.crossfade)
-                .label("Equal-Power Crossfade")
-                .on_toggle(Message::ToggleCrossfade)
-                .size(18)
-                .text_size(12.5),
+            text(tr.sound_crossfade)
+                .size(13)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            m3_switch_widget(tokens, audio.crossfade, Message::ToggleCrossfade),
             horizontal_space(),
             slider(1..=12, audio.crossfade_seconds, Message::SetCrossfadeSeconds)
-                .width(Length::Fixed(120.0))
+                .width(Length::Fixed(116.0))
                 .style(move |_, status| {
-                    crimson_slider_style(tokens.primary, tokens.on_surface, 0.16, status)
+                    m3_slider_style(
+                        tokens.primary,
+                        tokens.surface_container_highest,
+                        1.0,
+                        status,
+                    )
                 }),
             text(format!("{} s", audio.crossfade_seconds))
                 .size(12)
@@ -217,22 +246,26 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         .spacing(10)
         .align_y(Alignment::Center),
         row![
-            text("10-Band Equalizer")
+            text(tr.sound_eq)
                 .size(13)
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             horizontal_space(),
-            button(text("Reset Flat").size(11.5).font(INTER_SEMIBOLD))
+            button(text(tr.sound_eq_reset).size(11.5).font(INTER_SEMIBOLD))
                 .on_press(Message::ResetEqualizer)
-                .padding([4, 10])
-                .style(move |_, status| ghost_button_style(tokens, false, 10.0, status)),
+                .padding([5, 12])
+                .style(move |_, status| m3_tonal_button_style(tokens, status)),
         ]
         .align_y(Alignment::Center),
         eq_list,
         text(if state.audio_engine.active_filter_chain().is_empty() {
-            "DSP Chain: Bit-transparent flat bypass".to_owned()
+            tr.sound_dsp_flat.to_owned()
         } else {
-            format!("DSP Chain: {}", state.audio_engine.active_filter_chain())
+            format!(
+                "{}: {}",
+                tr.sound_dsp_prefix,
+                state.audio_engine.active_filter_chain()
+            )
         })
         .size(11)
         .color(rgb_to_iced(tokens.on_surface_variant, 0.85)),
@@ -243,43 +276,43 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
 
 fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let media_id = state.os_runtime.media_transport.identity();
     let video_cfg = state.audio_engine.video_surface();
     column![
-        section_heading(
-            state,
-            "Window & System",
-            "Single-process native windowing, tray behavior, and OS media session status."
+        section_heading(state, tr.sec_system, tr.sys_sub),
+        m3_switch_row(
+            tokens,
+            tr.sys_close_tray,
+            state.settings.close_to_tray,
+            Message::ToggleCloseToTray,
         ),
-        toggler(state.settings.close_to_tray)
-            .label("Keep running in system tray when closing main window")
-            .on_toggle(Message::ToggleCloseToTray)
-            .size(18)
-            .text_size(13),
-        toggler(state.settings.launch_at_startup)
-            .label("Launch minimized at OS login (--minimized)")
-            .on_toggle(Message::ToggleLaunchAtStartup)
-            .size(18)
-            .text_size(13),
+        m3_switch_row(
+            tokens,
+            tr.sys_autostart,
+            state.settings.launch_at_startup,
+            Message::ToggleLaunchAtStartup,
+        ),
         row![
-            button(
-                text("Switch to Compact Mini-Player (372\u{00d7}128)")
-                    .size(12.5)
-                    .font(INTER_SEMIBOLD)
-            )
-            .on_press(Message::ToggleMiniPlayer)
-            .padding([7, 14])
-            .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
-            button(text("Quit Application").size(12.5).font(INTER_SEMIBOLD))
+            button(text(tr.sys_mini_player).size(12.5).font(INTER_SEMIBOLD))
+                .on_press(Message::ToggleMiniPlayer)
+                .padding([8, 16])
+                .style(move |_, status| m3_tonal_button_style(tokens, status)),
+            button(text(tr.sys_quit).size(12.5).font(INTER_SEMIBOLD))
                 .on_press(Message::QuitApplication)
-                .padding([7, 14])
-                .style(move |_, status| ghost_button_style(tokens, true, 12.0, status)),
+                .padding([8, 16])
+                .style(move |_, status| m3_outlined_button_style(tokens, status)),
         ]
-        .spacing(8),
+        .spacing(10),
+        text(tr.sys_shortcuts_hint)
+            .size(11.5)
+            .font(INTER_MEDIUM)
+            .color(rgb_to_iced(tokens.on_surface_variant, 0.92)),
         container(
             column![
                 text(format!(
-                    "Connect Device Hostname: {} ({})",
+                    "{}: {} ({})",
+                    tr.sys_device_host,
                     state.os_hostname,
                     state.network.local_device_id()
                 ))
@@ -287,7 +320,8 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 text(format!(
-                    "OS Media Session: {} ({} \u{2022} DesktopEntry: {})",
+                    "{}: {} ({} \u{2022} DesktopEntry: {})",
+                    tr.sys_media_session,
                     media_id.mpris_bus_name,
                     state.os_runtime.media_transport.backend_kind().label(),
                     media_id.desktop_entry
@@ -295,34 +329,29 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 .size(12)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                 text(format!(
-                    "Audio & Video Pipeline: {} \u{2022} vo={} (wid={})",
+                    "{}: {} \u{2022} vo={} (wid={})",
+                    tr.sys_pipeline,
                     state.audio_engine.backend_kind().label(),
                     video_cfg.vo,
                     video_cfg
                         .wid
                         .map(|w| format!("0x{w:x}"))
-                        .unwrap_or_else(|| "detached".into())
+                        .unwrap_or_else(|| tr.sys_detached.to_owned())
                 ))
                 .size(12)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(format!("Stream Resolver: {}", solver_status_label()))
+                text(format!("{}: {}", tr.sys_resolver, solver_status_label()))
                     .size(12)
                     .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text("Runtime Profile: Single Native Process (Zero WebView2 / Zero Deno)")
+                text(tr.sys_runtime_profile)
                     .size(12)
                     .color(rgb_to_iced(tokens.success, 1.0)),
             ]
             .spacing(5),
         )
-        .padding(12)
+        .padding(14)
         .width(Length::Fill)
-        .style(move |_| {
-            surface_card_style(
-                rgb_to_iced(tokens.surface_container_high, 1.0),
-                rgb_to_iced(tokens.outline_variant, 1.0),
-                12.0,
-            )
-        }),
+        .style(move |_| m3_card_style(tokens, false)),
     ]
     .spacing(14)
     .into()
@@ -330,69 +359,62 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
 
 fn offline_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let count = state.library.downloaded_ids.len();
     column![
-        section_heading(
-            state,
-            "Offline",
-            "Authenticated .seao v2 encrypted containers (ChaCha20-Poly1305 64 KiB chunks, RAM-only decryption)."
-        ),
+        section_heading(state, tr.sec_offline, tr.offline_sub),
         container(
             column![
-                text(format!("{count} encrypted offline tracks stored"))
+                text(format!("{count} {}", tr.offline_stored_suffix))
                     .size(13.5)
                     .font(INTER_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 text(format!(
-                    "Vault Path: {}",
+                    "{}: {}",
+                    tr.offline_vault_path,
                     state.banner.offline_dir().display()
                 ))
                 .size(11.5)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                 text(format!(
-                    "Storage Ceiling: {} MiB (0700/0600 owner-only permissions)",
-                    state.settings.offline_storage_limit_mib
+                    "{}: {} MiB ({})",
+                    tr.offline_ceiling, state.settings.offline_storage_limit_mib, tr.offline_perms_note
                 ))
                 .size(11.5)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
             ]
             .spacing(5),
         )
-        .padding(12)
+        .padding(14)
         .width(Length::Fill)
-        .style(move |_| {
-            surface_card_style(
-                rgb_to_iced(tokens.surface_container_high, 1.0),
-                rgb_to_iced(tokens.outline_variant, 1.0),
-                12.0,
-            )
-        }),
-        button(text("Purge Offline Cache").size(12.5).font(INTER_SEMIBOLD))
+        .style(move |_| m3_card_style(tokens, false)),
+        button(text(tr.offline_purge).size(12.5).font(INTER_SEMIBOLD))
             .on_press(Message::PurgeOfflineCache)
-            .padding([8, 16])
-            .style(move |_, status| ghost_button_style(tokens, true, 12.0, status)),
+            .padding([9, 18])
+            .style(move |_, status| m3_outlined_button_style(tokens, status)),
     ]
     .spacing(14)
     .into()
 }
 
-/// Renders the centered Settings Modal over a translucent backdrop.
+/// Renders the centered Material 3 Settings Modal over a translucent Espresso scrim.
 pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
 
-    let mut nav_rail = Column::new().spacing(4).width(Length::Fixed(172.0));
+    let mut nav_rail = Column::new().spacing(4).width(Length::Fixed(176.0));
     for sec in SettingsSection::ALL {
         let selected = sec == active_section;
         nav_rail = nav_rail.push(
             button(
-                text(sec.label())
+                text(sec.label_for(tr))
                     .size(13)
                     .font(if selected { INTER_BOLD } else { INTER_MEDIUM }),
             )
             .on_press(Message::SelectSettingsSection(sec))
             .width(Length::Fill)
-            .padding([8, 12])
-            .style(move |_, status| ghost_button_style(tokens, selected, 10.0, status)),
+            .padding([9, 14])
+            .style(move |_, status| m3_nav_item_style(tokens, selected, status)),
         );
     }
 
@@ -406,15 +428,15 @@ pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Elemen
     };
 
     let header = row![
-        text("Settings")
-            .size(15)
+        text(tr.settings_title)
+            .size(16)
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
-        button(text("\u{00d7}").size(16))
+        button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))
             .on_press(Message::CloseSettings)
-            .padding([4, 9])
-            .style(move |_, status| ghost_button_style(tokens, false, 8.0, status)),
+            .padding([6, 8])
+            .style(move |_, status| m3_icon_button_style(tokens, false, status)),
     ]
     .align_y(Alignment::Center);
 
@@ -434,10 +456,10 @@ pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Elemen
             ]
             .spacing(8),
         )
-        .width(Length::Fixed(740.0))
-        .height(Length::Fixed(500.0))
-        .padding(20)
-        .style(move |_| floating_dock_style(tokens, 20.0)),
+        .width(Length::Fixed(748.0))
+        .height(Length::Fixed(492.0))
+        .padding(22)
+        .style(move |_| m3_dialog_style(tokens, M3_SHAPE_XL)),
     );
 
     mouse_area(
@@ -447,7 +469,7 @@ pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Elemen
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.56))),
+                background: Some(Background::Color(Color::from_rgba(0.06, 0.04, 0.03, 0.60))),
                 border: Border {
                     radius: 0.0.into(),
                     width: 0.0,

@@ -7,10 +7,10 @@
 
 use crate::audio::mpv_ffi::MpvVideoSurfaceConfig;
 
-pub const STANDARD_WINDOW_WIDTH: f32 = 1280.0;
-pub const STANDARD_WINDOW_HEIGHT: f32 = 820.0;
+pub const STANDARD_WINDOW_WIDTH: f32 = 1152.0;
+pub const STANDARD_WINDOW_HEIGHT: f32 = 648.0;
 pub const STANDARD_MIN_WIDTH: f32 = 860.0;
-pub const STANDARD_MIN_HEIGHT: f32 = 560.0;
+pub const STANDARD_MIN_HEIGHT: f32 = 540.0;
 
 pub const MINI_PLAYER_WIDTH: f32 = 372.0;
 pub const MINI_PLAYER_HEIGHT: f32 = 128.0;
@@ -106,7 +106,7 @@ impl WindowModeController {
         self.mode
     }
 
-    /// Restores `Standard` (`1280x820`) window mode and reports whether Expanded Sanctuary should reopen.
+    /// Restores `Standard` (`1152x648`) window mode and reports whether Expanded Sanctuary should reopen.
     pub fn restore_standard(&mut self) -> (WindowMode, bool) {
         let reopen_sanctuary = self.saved_sanctuary_before_mini;
         self.saved_sanctuary_before_mini = false;
@@ -238,8 +238,10 @@ mod tests {
     fn mini_player_mode_enforces_exact_372x128_always_on_top_geometry_and_restores_sanctuary() {
         let mut ctl = WindowModeController::new(false, false);
         assert_eq!(ctl.mode, WindowMode::Standard);
-        assert_eq!(ctl.mode.geometry().width, 1280.0);
-        assert_eq!(ctl.mode.geometry().height, 820.0);
+        assert_eq!(ctl.mode.geometry().width, 1152.0);
+        assert_eq!(ctl.mode.geometry().height, 648.0);
+        assert_eq!(ctl.mode.geometry().min_width, 860.0);
+        assert_eq!(ctl.mode.geometry().min_height, 540.0);
         assert!(!ctl.mode.geometry().always_on_top);
 
         let (mini_mode, _) = ctl.toggle_mini_player(true);

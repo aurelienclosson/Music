@@ -267,6 +267,7 @@ impl StorageBanner {
 pub struct DesktopSettings {
     pub theme_mode: String,
     pub density: String,
+    pub language: String,
     pub sidebar_width: u16,
     pub volume: u8,
     pub muted: bool,
@@ -285,6 +286,7 @@ impl Default for DesktopSettings {
         Self {
             theme_mode: "nocturne".into(),
             density: "comfortable".into(),
+            language: "auto".into(),
             sidebar_width: 244,
             volume: 78,
             muted: false,
@@ -311,6 +313,9 @@ impl DesktopSettings {
         }
         if !matches!(self.density.as_str(), "comfortable" | "compact") {
             self.density = "comfortable".into();
+        }
+        if !matches!(self.language.as_str(), "auto" | "fr" | "en") {
+            self.language = "auto".into();
         }
         self.sidebar_width = self.sidebar_width.clamp(72, 360);
         self.volume = self.volume.min(100);
@@ -479,6 +484,7 @@ mod tests {
         let dirty = DesktopSettings {
             theme_mode: "neon_cyberpunk".into(),
             density: "ultra_tiny".into(),
+            language: "klingon".into(),
             sidebar_width: 999,
             volume: 250,
             audio: Audio {
@@ -500,6 +506,7 @@ mod tests {
         let loaded = banner.load_settings();
         assert_eq!(loaded.theme_mode, "nocturne");
         assert_eq!(loaded.density, "comfortable");
+        assert_eq!(loaded.language, "auto");
         assert_eq!(loaded.sidebar_width, 360);
         assert_eq!(loaded.volume, 100);
         assert_eq!(loaded.audio.bands, vec![12.0; 10]);

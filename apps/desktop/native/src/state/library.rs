@@ -2,6 +2,8 @@
 //! offline snapshot, and modal overlay state (100% live YouTube Music + `TasteEngine` — ZERO mock data).
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use seaowcore::catalog::model::{Kind, PlaylistChoice};
 use seaowcore::offline::seao;
@@ -79,7 +81,7 @@ pub struct CatalogShelf {
     pub entries: Vec<CatalogShelfEntry>,
 }
 
-/// Interactive modal / contextual overlay state (`⋮` Track Menu, `≣+` Playlist Picker, Playlist CRUD).
+/// Interactive modal / contextual overlay state (Track Overflow, Playlist Picker, Playlist CRUD).
 #[derive(Debug, Clone)]
 pub enum OverlayModal {
     TrackOverflow {
@@ -116,6 +118,11 @@ pub enum OverlayModal {
 /// Signed-out onboarding & zero-WebView2 sign-in / Connect pairing UI state.
 #[derive(Debug, Clone, Default)]
 pub struct OnboardingState {
+    pub google_auth_in_progress: bool,
+    pub google_auth_cancel: Option<Arc<AtomicBool>>,
+    pub show_pairing_panel: bool,
+    pub show_manual_import: bool,
+    pub google_status: Option<String>,
     pub cookie_input: String,
     pub cookie_visible: bool,
     pub authuser_input: String,

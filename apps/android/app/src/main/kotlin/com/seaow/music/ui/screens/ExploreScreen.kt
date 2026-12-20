@@ -1,8 +1,7 @@
 package com.seaow.music.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +21,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,16 +42,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seaow.music.bridge.FfiItemKind
 import com.seaow.music.bridge.FfiTrack
-import com.seaow.music.theme.SeaowTheme
-import com.seaow.music.theme.toComposeColor
+import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.ui.ExploreUiState
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
@@ -54,23 +57,23 @@ import com.seaow.music.ui.components.stableHueForId
 import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Live Mobile Explore & Search screen (`Explorer`, Penpot `D04 / N04` `Seaow Music · Mobile UI`).
+ * Live Mobile Explore & Search screen (`Explorer`, Espresso × Material 3 Expressive).
  *
- * Wired directly to `FfiSeaowRuntime.browseJson("explore"|"new"|"charts"|"podcasts")`,
- * debounced `searchJson(...)` (auto re-ranked by `TasteEngine`), and `suggest(...)` autocomplete.
+ * Uses M3 [OutlinedTextField] pill search bar (`surfaceContainerHigh`), M3 [AssistChip]
+ * autocomplete suggestions, M3 [FilterChip] result filters (`secondaryContainer`), and M3 [Card]
+ * category tiles mapped to Espresso `primaryContainer`, `secondaryContainer`, and `tertiaryContainer`.
  */
-private data class ExploreCategoryTile(
+private data class ExploreCategorySpec(
     val id: String,
     val title: String,
     val subtitle: String,
-    val darkSurfaceArgb: Long,
-    val lightSurfaceArgb: Long
+    val toneIndex: Int
 )
 
 private val ExploreCategories = listOf(
-    ExploreCategoryTile("new", "Nouveautés", "Albums & singles", 0xFF2A1421L, 0xFFFCE7F3L),
-    ExploreCategoryTile("charts", "Classements", "Top monde & tendances", 0xFF1F1836L, 0xFFEDE9FEL),
-    ExploreCategoryTile("podcasts", "Podcasts", "Épisodes & séries", 0xFF112636L, 0xFFE0F2FEL)
+    ExploreCategorySpec("new", "Nouveautés", "Albums & singles", 0),
+    ExploreCategorySpec("charts", "Classements", "Top monde & tendances", 1),
+    ExploreCategorySpec("podcasts", "Podcasts", "Épisodes & séries", 2)
 )
 
 @Composable
@@ -90,9 +93,9 @@ fun ExploreScreen(
     onAddToPlaylist: (SeaowTrackRowItem) -> Unit,
     onOpenTrackOverflow: (SeaowTrackRowItem) -> Unit,
     modifier: Modifier = Modifier,
-    bottomContentPaddingDp: Int = 156
+    bottomContentPaddingDp: Int = 164
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     var activeFilter by rememberSaveable { mutableStateOf("all") }
 
     val searchAllItems = remember(exploreState.searchResults) {
@@ -120,7 +123,7 @@ fun ExploreScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background.toComposeColor())
+            .background(colorScheme.background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = bottomContentPaddingDp.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -135,7 +138,7 @@ fun ExploreScreen(
                 Text(
                     text = "Explorer",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary.toComposeColor()
+                    color = colorScheme.onSurface
                 )
 
                 SearchPillField(
@@ -157,22 +160,24 @@ fun ExploreScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         exploreState.suggestions.forEach { suggestion ->
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.surfaceContainerLow.toComposeColor())
-                                    .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(999.dp))
-                                    .clickable(role = Role.Button) { onQueryChange(suggestion) }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = suggestion,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.inkPrimary.toComposeColor()
+                            AssistChip(
+                                onClick = { onQueryChange(suggestion) },
+                                label = {
+                                    Text(
+                                        text = suggestion,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                },
+                                shape = CircleShape,
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = colorScheme.surfaceContainerLow,
+                                    labelColor = colorScheme.onSurface
+                                ),
+                                border = AssistChipDefaults.assistChipBorder(
+                                    enabled = true,
+                                    borderColor = colorScheme.outlineVariant
                                 )
-                            }
+                            )
                         }
                     }
                 }
@@ -194,25 +199,25 @@ fun ExploreScreen(
                         "playlists" to "Playlists"
                     ).forEach { (id, label) ->
                         val selected = activeFilter == id
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (selected) palette.inkPrimary.toComposeColor()
-                                    else palette.surfaceContainer.toComposeColor()
-                                )
-                                .clickable(role = Role.Tab) { activeFilter = id }
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) palette.background.toComposeColor()
-                                else palette.inkPrimary.toComposeColor()
-                            )
-                        }
+                        FilterChip(
+                            selected = selected,
+                            onClick = { activeFilter = id },
+                            label = { Text(text = label, style = MaterialTheme.typography.labelLarge) },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colorScheme.surfaceContainer,
+                                labelColor = colorScheme.onSurface,
+                                selectedContainerColor = colorScheme.secondaryContainer,
+                                selectedLabelColor = colorScheme.onSecondaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colorScheme.outlineVariant,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
+                        )
                     }
                 }
             }
@@ -220,7 +225,7 @@ fun ExploreScreen(
             if (exploreState.searching && filteredSearchItems.isEmpty()) {
                 item(key = "searchLoading") {
                     Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+                        CircularProgressIndicator(color = colorScheme.primary)
                     }
                 }
             } else {
@@ -228,7 +233,7 @@ fun ExploreScreen(
                     Text(
                         text = "Résultats (${filteredSearchItems.size})",
                         style = MaterialTheme.typography.titleMedium,
-                        color = palette.inkPrimary.toComposeColor(),
+                        color = colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
@@ -282,43 +287,49 @@ fun ExploreScreen(
                 ) {
                     ExploreCategories.forEach { tile ->
                         val active = exploreState.section == tile.id
-                        val tileBg = Color(if (palette.isDark) tile.darkSurfaceArgb else tile.lightSurfaceArgb)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 64.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(tileBg)
-                                .border(
-                                    width = if (active) 1.5.dp else 1.dp,
-                                    color = if (active) palette.accentCrimson.toComposeColor()
-                                    else palette.borderHairline.toComposeColor(),
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .clickable(role = Role.Button) {
-                                    onSelectSection(if (active) "explore" else tile.id)
-                                }
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        val containerBg = when (tile.toneIndex) {
+                            0 -> colorScheme.primaryContainer
+                            1 -> colorScheme.secondaryContainer
+                            else -> colorScheme.tertiaryContainer
+                        }
+                        val contentInk = when (tile.toneIndex) {
+                            0 -> colorScheme.onPrimaryContainer
+                            1 -> colorScheme.onSecondaryContainer
+                            else -> colorScheme.onTertiaryContainer
+                        }
+                        Card(
+                            onClick = { onSelectSection(if (active) "explore" else tile.id) },
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = containerBg),
+                            border = if (active) BorderStroke(1.5.dp, colorScheme.primary) else null,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 66.dp)
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = tile.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = contentInk
+                                    )
+                                    Text(
+                                        text = tile.subtitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentInk.copy(alpha = 0.84f)
+                                    )
+                                }
                                 Text(
-                                    text = tile.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = palette.inkPrimary.toComposeColor()
-                                )
-                                Text(
-                                    text = tile.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.inkSecondary.toComposeColor()
+                                    text = "›",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = contentInk
                                 )
                             }
-                            Text(
-                                text = "›",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = palette.inkSecondary.toComposeColor()
-                            )
                         }
                     }
                 }
@@ -327,7 +338,7 @@ fun ExploreScreen(
             if (exploreState.loading && exploreState.browsePage.tracks.isEmpty() && exploreState.browsePage.shelves.isEmpty()) {
                 item(key = "browseLoading") {
                     Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+                        CircularProgressIndicator(color = colorScheme.primary)
                     }
                 }
             } else {
@@ -337,7 +348,7 @@ fun ExploreScreen(
                         Text(
                             text = exploreState.browsePage.header?.title?.ifBlank { "Tendances" } ?: "Tendances",
                             style = MaterialTheme.typography.titleMedium,
-                            color = palette.inkPrimary.toComposeColor(),
+                            color = colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
@@ -369,7 +380,7 @@ fun ExploreScreen(
                         Text(
                             text = shelf.title.ifBlank { "Sélection" },
                             style = MaterialTheme.typography.titleMedium,
-                            color = palette.inkPrimary.toComposeColor(),
+                            color = colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
@@ -396,54 +407,58 @@ fun ExploreScreen(
                         item(key = "br_sh_row_$shelfIdx") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(items = shelf.items, key = { "br_card_${shelfIdx}_${it.id}" }) { item ->
-                                    Column(
-                                        modifier = Modifier
-                                            .width(136.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable(role = Role.Button) {
-                                                when (item.kind) {
-                                                    FfiItemKind.TRACK, FfiItemKind.EPISODE -> {
-                                                        val start = onlyTracks.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                                                        onPlayTracks(onlyTracks, start, false)
-                                                    }
-                                                    FfiItemKind.ARTIST, FfiItemKind.PROFILE ->
-                                                        onOpenArtist(item.id, item.title, item.cover)
-                                                    else -> {
-                                                        val kindStr = when (item.kind) {
-                                                            FfiItemKind.ALBUM -> "album"
-                                                            FfiItemKind.PODCAST -> "podcast"
-                                                            else -> "playlist"
-                                                        }
-                                                        onOpenCollection(kindStr, item.id, item.title, item.subtitle, item.cover)
-                                                    }
+                                    Card(
+                                        onClick = {
+                                            when (item.kind) {
+                                                FfiItemKind.TRACK, FfiItemKind.EPISODE -> {
+                                                    val start = onlyTracks.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                                    onPlayTracks(onlyTracks, start, false)
                                                 }
-                                            },
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                FfiItemKind.ARTIST, FfiItemKind.PROFILE ->
+                                                    onOpenArtist(item.id, item.title, item.cover)
+                                                else -> {
+                                                    val kindStr = when (item.kind) {
+                                                        FfiItemKind.ALBUM -> "album"
+                                                        FfiItemKind.PODCAST -> "podcast"
+                                                        else -> "playlist"
+                                                    }
+                                                    onOpenCollection(kindStr, item.id, item.title, item.subtitle, item.cover)
+                                                }
+                                            }
+                                        },
+                                        shape = MaterialTheme.shapes.large,
+                                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
+                                        modifier = Modifier.width(146.dp)
                                     ) {
-                                        SeaowArtworkImage(
-                                            coverUrl = item.cover,
-                                            hue = stableHueForId(item.id),
-                                            contentDescription = item.title,
-                                            cornerRadiusDp = if (item.kind == FfiItemKind.ARTIST) 999 else 16,
-                                            modifier = Modifier.size(136.dp)
-                                        )
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = palette.inkPrimary.toComposeColor(),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = item.artist.ifBlank { item.subtitle },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = palette.inkSecondary.toComposeColor(),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            SeaowArtworkImage(
+                                                coverUrl = item.cover,
+                                                hue = stableHueForId(item.id),
+                                                contentDescription = item.title,
+                                                cornerRadiusDp = if (item.kind == FfiItemKind.ARTIST) 999 else 14,
+                                                modifier = Modifier.size(130.dp)
+                                            )
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.artist.ifBlank { item.subtitle },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -461,7 +476,7 @@ private fun ExploreEntityRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val isArtist = item.kind == FfiItemKind.ARTIST || item.kind == FfiItemKind.PROFILE
     val kindLabel = when (item.kind) {
         FfiItemKind.ALBUM -> "Album"
@@ -469,42 +484,45 @@ private fun ExploreEntityRow(
         FfiItemKind.PODCAST -> "Podcast"
         else -> "Playlist"
     }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.surfaceContainerLow.toComposeColor())
-            .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
+        modifier = modifier.fillMaxWidth()
     ) {
-        SeaowArtworkImage(
-            coverUrl = item.cover,
-            hue = stableHueForId(item.id),
-            contentDescription = item.title,
-            cornerRadiusDp = if (isArtist) 999 else 12,
-            modifier = Modifier.size(48.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.inkPrimary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SeaowArtworkImage(
+                coverUrl = item.cover,
+                hue = stableHueForId(item.id),
+                contentDescription = item.title,
+                cornerRadiusDp = if (isArtist) 999 else 12,
+                modifier = Modifier.size(48.dp)
             )
-            Text(
-                text = listOfNotNull(kindLabel, item.subtitle.ifBlank { item.artist }.takeIf { it.isNotBlank() }).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.inkSecondary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = listOfNotNull(kindLabel, item.subtitle.ifBlank { item.artist }.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text("›", style = MaterialTheme.typography.headlineSmall, color = colorScheme.onSurfaceVariant)
         }
-        Text("›", style = MaterialTheme.typography.headlineSmall, color = palette.inkMuted.toComposeColor())
     }
 }
 
@@ -514,50 +532,41 @@ private fun SearchPillField(
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    val shape = RoundedCornerShape(999.dp)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clip(shape)
-            .background(palette.surfaceContainer.toComposeColor())
-            .border(1.dp, palette.borderHairline.toComposeColor(), shape)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Rechercher un titre, un album, un artiste…",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.inkMuted.toComposeColor(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary.toComposeColor()),
-                cursorBrush = SolidColor(palette.accentCrimson.toComposeColor()),
-                modifier = Modifier.fillMaxWidth()
+    val colorScheme = MaterialTheme.colorScheme
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        shape = CircleShape,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colorScheme.onSurface),
+        placeholder = {
+            Text(
+                text = "Rechercher un titre, un album, un artiste…",
+                style = MaterialTheme.typography.bodyLarge,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-
-        if (query.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(role = Role.Button, onClick = onClear)
-                    .padding(6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.Close(size = 16.dp)
+        },
+        leadingIcon = {
+            SeaowIcons.Search(size = 18.dp, tint = colorScheme.onSurfaceVariant)
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = onClear) {
+                    SeaowIcons.Close(size = 16.dp, tint = colorScheme.onSurfaceVariant)
+                }
             }
-        }
-    }
+        } else {
+            null
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = colorScheme.surfaceContainerHigh,
+            focusedBorderColor = colorScheme.primary,
+            unfocusedBorderColor = colorScheme.outlineVariant,
+            cursorColor = colorScheme.primary
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
 }

@@ -252,7 +252,7 @@ pub fn decode_cover_bytes(bytes: &[u8]) -> Result<DecodedCover, String> {
 /// Computes real 4-zone (`top`, `right`, `bottom`, `overall`) + `vibrant` RGB samples from RGBA8 pixels.
 pub fn sample_four_zone_palette(rgba: &[u8], width: usize, height: usize) -> CoverPaletteSamples {
     if width == 0 || height == 0 || rgba.len() < width * height * 4 {
-        return CoverPaletteSamples::from_hue(346);
+        return CoverPaletteSamples::from_hue(28);
     }
     let mut top = [0u64; 4];
     let mut right = [0u64; 4];

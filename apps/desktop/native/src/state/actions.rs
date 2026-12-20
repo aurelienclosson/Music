@@ -1,6 +1,9 @@
 //! Playback clock tick, `TasteEngine` Smart Flow signal/queue orchestration, auth/Connect/WS
 //! reducers, and resolved audio/video/lyrics/cover ingestion for `AppState`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use seaowcore::auth::AuthSnapshot;
 use seaowcore::connect::{ConnectWsEvent, TogetherMessagePayload, TogetherWsEvent};
 use seaowcore::runtime::ResolvedPlaybackSource;
@@ -197,6 +200,63 @@ impl AppState {
     /// Processes auth, Connect/WS, playback resolution, and delegates catalog/overlay updates.
     pub(crate) fn apply_domain_message(&mut self, message: Message) {
         match message {
+            Message::StartGoogleSignIn => {
+                if let Some(prev) = self.onboarding.google_auth_cancel.take() {
+                    prev.store(true, Ordering::SeqCst);
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.onboarding.google_auth_cancel = Some(cancel);
+                self.onboarding.google_auth_in_progress = true;
+                self.onboarding.google_status = Some(self.tr().onboarding_google_busy.to_owned());
+                self.onboarding.auth_error = None;
+            }
+            Message::CancelGoogleSignIn => {
+                if let Some(flag) = self.onboarding.google_auth_cancel.take() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                self.onboarding.google_auth_in_progress = false;
+                self.onboarding.google_status = None;
+            }
+            Message::GoogleSignInFinished(res) => {
+                self.onboarding.google_auth_in_progress = false;
+                self.onboarding.google_auth_cancel = None;
+                let tr = self.tr();
+                match res {
+                    Ok(_) => {
+                        self.onboarding.auth_busy = true;
+                        self.onboarding.google_status = Some(tr.auth_verifying.to_owned());
+                        self.onboarding.auth_error = None;
+                    }
+                    Err(code) => {
+                        self.onboarding.google_status = None;
+                        if code == "CANCELLED" {
+                            self.onboarding.auth_error = None;
+                        } else if code == "NO_BROWSER_FOUND" {
+                            self.onboarding.show_manual_import = true;
+                            self.onboarding.show_switch_account_form = true;
+                            self.onboarding.auth_error = Some(tr.auth_err_no_browser.to_owned());
+                        } else if code == "WINDOW_CLOSED" {
+                            self.onboarding.auth_error = Some(tr.auth_err_window_closed.to_owned());
+                        } else if code == "TIMEOUT" {
+                            self.onboarding.auth_error = Some(tr.auth_err_timeout.to_owned());
+                        } else if let Some(detail) = code.strip_prefix("LAUNCH_FAILED:") {
+                            self.onboarding.auth_error =
+                                Some(format!("{}: {}", tr.auth_err_launch_failed, detail.trim()));
+                        } else if let Some(detail) = code.strip_prefix("PROTOCOL:") {
+                            self.onboarding.auth_error =
+                                Some(format!("{}: {}", tr.auth_err_protocol, detail.trim()));
+                        } else {
+                            self.onboarding.auth_error = Some(code);
+                        }
+                    }
+                }
+            }
+            Message::ToggleOnboardingPairing => {
+                self.onboarding.show_pairing_panel = !self.onboarding.show_pairing_panel;
+            }
+            Message::ToggleOnboardingManualImport => {
+                self.onboarding.show_manual_import = !self.onboarding.show_manual_import;
+            }
             Message::AuthCookieInputChanged(val) => {
                 self.onboarding.cookie_input = val;
                 self.onboarding.auth_error = None;
@@ -214,12 +274,15 @@ impl AppState {
             }
             Message::AuthCommitCompleted(res) => {
                 self.onboarding.auth_busy = false;
+                self.onboarding.google_status = None;
                 match res {
                     Ok(snap) => {
                         self.onboarding.cookie_input.clear();
                         self.onboarding.cookie_visible = false;
                         self.onboarding.auth_error = None;
                         self.onboarding.show_switch_account_form = false;
+                        self.onboarding.show_manual_import = false;
+                        self.onboarding.show_pairing_panel = false;
                         self.sync_auth_snapshot(snap);
                         self.refresh_offline_state();
                         self.refresh_for_you_now();

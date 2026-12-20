@@ -1,10 +1,10 @@
-//! Zero-WebView2 Desktop Sign-In Onboarding, System Browser Cookie Import, and Seaow Connect
-//! QR / 6-character device pairing (`src/ui/onboarding.rs`).
+//! Minimalist 1-Click Ephemeral Browser Google Sign-In Onboarding, Connect QR / 6-character
+//! pairing, and collapsible advanced manual cookie import (`src/ui/onboarding.rs`).
 //!
 //! Enforces strict design and security invariants:
-//! - ZERO WebView2 or embedded Chromium browser ever spawned.
+//! - ZERO WebView2 or embedded Chromium ever spawned permanently.
 //! - ZERO `"Seaow"` / `"Seaow Music"` brand text in main chrome (uses Waveform Emblem only).
-//! - Renders crisp scannable QR codes purely in Rust via `qrcode` + `iced::widget::Canvas`.
+//! - Renders crisp vector icons via `src/ui/icons.rs` and QR codes via `qrcode` + `Canvas`.
 
 use iced::mouse;
 use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
@@ -16,10 +16,13 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectang
 use qrcode::{Color as QrColor, QrCode};
 use seaowcore::connect::format_pair_code;
 
+use super::icons::{icon_rgb, Icon};
 use super::topbar::frameless_window_controls;
 use super::widgets::{
-    ghost_button_style, primary_cta_button_style, search_input_style, surface_card_style,
-    waveform_emblem, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    m3_card_style, m3_card_style_radius, m3_filled_button_style, m3_icon_button_style,
+    m3_outlined_button_style, m3_text_button_style, m3_tonal_button_style, search_input_style,
+    waveform_emblem, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
+    M3_SHAPE_MD, M3_SHAPE_XL,
 };
 use crate::state::navigation::SettingsSection;
 use crate::state::{AppState, Message};
@@ -67,7 +70,7 @@ impl Program<Message> for QrCodeCanvas {
         let cell = side / total;
         let origin_x = (bounds.width - side) * 0.5;
         let origin_y = (bounds.height - side) * 0.5;
-        let dark = Color::from_rgb8(12, 12, 16);
+        let dark = Color::from_rgb8(0x21, 0x1A, 0x16);
 
         for y in 0..self.size {
             for x in 0..self.size {
@@ -99,9 +102,9 @@ pub fn qr_code_widget<'a>(uri: &str, size: f32) -> Element<'a, Message> {
         .style(|_| container::Style {
             background: Some(Background::Color(Color::WHITE)),
             border: Border {
-                radius: 12.0.into(),
+                radius: M3_SHAPE_MD.into(),
                 width: 1.0,
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
+                color: Color::from_rgba(0.13, 0.10, 0.08, 0.14),
             },
             ..container::Style::default()
         })
@@ -111,70 +114,78 @@ pub fn qr_code_widget<'a>(uri: &str, size: f32) -> Element<'a, Message> {
     }
 }
 
-/// Reusable System Browser Sign-In + Cookie Import form (used on Onboarding and `Settings -> Connections`).
+/// Reusable advanced manual Cookie import form (hidden by default; expanded on explicit click or fallback).
 pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let ob = &state.onboarding;
 
     let open_browser_btn = button(
-        text("Open music.youtube.com in Browser")
-            .size(12.5)
-            .font(INTER_SEMIBOLD),
+        row![
+            icon_rgb(Icon::ArrowRight, 13.0, tokens.primary),
+            text(tr.auth_open_browser).size(12).font(INTER_SEMIBOLD),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
     )
     .on_press(Message::OpenBrowserSignIn)
     .padding([8, 14])
-    .style(move |_, status| ghost_button_style(tokens, true, 12.0, status));
+    .style(move |_, status| m3_outlined_button_style(tokens, status));
 
-    let cookie_input = text_input("Paste Cookie header from browser\u{2026}", &ob.cookie_input)
+    let cookie_input = text_input(tr.auth_cookie_placeholder, &ob.cookie_input)
         .on_input(Message::AuthCookieInputChanged)
         .on_submit(Message::SubmitBrowserCookies)
         .secure(!ob.cookie_visible)
         .size(12.5)
         .font(INTER_MEDIUM)
-        .padding([8, 12])
+        .padding([8, 14])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
 
     let toggle_vis = button(
-        text(if ob.cookie_visible { "Hide" } else { "Show" })
-            .size(11.5)
-            .font(INTER_MEDIUM),
+        text(if ob.cookie_visible {
+            tr.auth_hide
+        } else {
+            tr.auth_show
+        })
+        .size(11.5)
+        .font(INTER_MEDIUM),
     )
     .on_press(Message::ToggleAuthCookieVisibility)
-    .padding([7, 10])
-    .style(move |_, status| ghost_button_style(tokens, false, 10.0, status));
+    .padding([8, 12])
+    .style(move |_, status| m3_text_button_style(tokens, status));
 
     let authuser_input = text_input("0", &ob.authuser_input)
         .on_input(Message::AuthUserInputChanged)
         .size(12)
         .font(INTER_MEDIUM)
-        .padding([7, 10])
-        .width(Length::Fixed(54.0))
+        .padding([7, 12])
+        .width(Length::Fixed(56.0))
         .style(move |_, status| search_input_style(tokens, status));
 
     let submit_label = if ob.auth_busy {
-        "Verifying account\u{2026}"
+        tr.auth_verifying
     } else {
-        "Verify & Sign In"
+        tr.auth_verify_signin
     };
-    let mut submit_btn = button(text(submit_label).size(12.5).font(INTER_BOLD))
-        .padding([8, 16])
-        .style(move |_, status| primary_cta_button_style(tokens, 14.0, status));
+    let mut submit_btn = button(text(submit_label).size(12).font(INTER_BOLD))
+        .padding([9, 18])
+        .style(move |_, status| m3_filled_button_style(tokens, status));
     if !ob.auth_busy && !ob.cookie_input.trim().is_empty() {
         submit_btn = submit_btn.on_press(Message::SubmitBrowserCookies);
     }
 
-    let mut form = column![
-        open_browser_btn,
-        text("1. Sign in with your YouTube Music account in your default browser.\n2. Open DevTools (F12) \u{2192} Network \u{2192} copy the Cookie header of any music.youtube.com request.\n3. Paste it below to verify directly with InnerTube (zero embedded WebView).")
+    column![
+        text(tr.auth_manual_hint)
             .size(11.5)
             .font(INTER_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        open_browser_btn,
         row![cookie_input, toggle_vis]
             .spacing(6)
             .align_y(Alignment::Center),
         row![
-            text("Account index (authuser):")
+            text(tr.auth_user_index)
                 .size(11.5)
                 .font(INTER_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
@@ -185,36 +196,33 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
         .spacing(8)
         .align_y(Alignment::Center),
     ]
-    .spacing(10);
-
-    if let Some(err) = &ob.auth_error {
-        form = form.push(
-            text(err.clone())
-                .size(11.5)
-                .font(INTER_MEDIUM)
-                .color(rgb_to_iced(tokens.error, 1.0)),
-        );
-    }
-    form.into()
+    .spacing(10)
+    .into()
 }
 
 /// Reusable Connect QR + 6-char device pairing card (shared by Onboarding and `Settings -> Connections`).
 pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let ob = &state.onboarding;
 
     let gen_btn = {
         let b = button(
-            text(if ob.pair_busy {
-                "Generating code\u{2026}"
-            } else {
-                "Generate QR & 6-Char Code"
-            })
-            .size(12)
-            .font(INTER_SEMIBOLD),
+            row![
+                icon_rgb(Icon::Refresh, 13.0, tokens.on_secondary_container),
+                text(if ob.pair_busy {
+                    tr.pair_generating
+                } else {
+                    tr.pair_generate_btn
+                })
+                .size(12)
+                .font(INTER_SEMIBOLD),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         )
-        .padding([7, 14])
-        .style(move |_, status| ghost_button_style(tokens, true, 12.0, status));
+        .padding([8, 16])
+        .style(move |_, status| m3_tonal_button_style(tokens, status));
         if ob.pair_busy {
             b
         } else {
@@ -222,19 +230,19 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
         }
     };
 
-    let code_input = text_input("6-char code or pair URI", &ob.pair_code_input)
+    let code_input = text_input(tr.pair_input_placeholder, &ob.pair_code_input)
         .on_input(Message::ConnectPairCodeInputChanged)
         .on_submit(Message::ConnectClaimPairCode)
         .size(12.5)
         .font(INTER_MEDIUM)
-        .padding([8, 12])
+        .padding([8, 14])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
 
     let claim_btn = {
-        let b = button(text("Pair Device").size(12).font(INTER_BOLD))
-            .padding([8, 14])
-            .style(move |_, status| primary_cta_button_style(tokens, 12.0, status));
+        let b = button(text(tr.pair_submit).size(12).font(INTER_BOLD))
+            .padding([8, 16])
+            .style(move |_, status| m3_filled_button_style(tokens, status));
         if ob.pair_busy || ob.pair_code_input.trim().is_empty() {
             b
         } else {
@@ -243,7 +251,7 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
     };
 
     let mut col = column![
-        text("Pair with an existing phone or desktop device using a QR code or 6-character code for multi-device remote control and playback handoff.")
+        text(tr.pair_desc)
             .size(11.5)
             .font(INTER_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
@@ -260,17 +268,17 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
             .unwrap_or_default();
         col = col.push(
             row![
-                qr_code_widget(uri, 136.0),
+                qr_code_widget(uri, 128.0),
                 column![
-                    text("Scan from mobile app")
+                    text(tr.pair_scan_hint)
                         .size(12)
                         .font(INTER_SEMIBOLD)
                         .color(rgb_to_iced(tokens.on_surface, 1.0)),
                     text(display_code)
-                        .size(22)
+                        .size(20)
                         .font(INTER_BOLD)
                         .color(rgb_to_iced(tokens.primary, 1.0)),
-                    text("Expires in 10 minutes")
+                    text(tr.pair_expires)
                         .size(11)
                         .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                 ]
@@ -289,9 +297,9 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     if let Some(creds) = state.network.connect_credentials() {
         let status = if state.network.connect_ws_connected {
-            format!("Linked & live ({})", creds.device_id)
+            format!("{} ({})", tr.pair_linked_live, creds.device_id)
         } else {
-            format!("Paired device linked ({})", creds.device_id)
+            format!("{} ({})", tr.pair_linked, creds.device_id)
         };
         col = col.push(
             text(status)
@@ -313,94 +321,216 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
     col.into()
 }
 
-/// Full signed-out welcome view (emblem only, zero brand text, Nocturne & Daylight parity).
+/// Full signed-out minimalist Material 3 Expressive welcome view (emblem only, zero brand text).
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
+    let ob = &state.onboarding;
 
-    let drag_bar = mouse_area(
-        container(horizontal_space())
-            .width(Length::Fill)
-            .height(Length::Fixed(48.0)),
+    let drag_spacer = mouse_area(
+        Space::with_width(Length::Fill).height(Length::Fixed(48.0)),
     )
     .on_press(Message::WindowDragStart);
 
-    let settings_btn = button(text("\u{2699}").size(16))
+    let settings_btn = button(icon_rgb(Icon::Settings, 16.0, tokens.on_surface_variant))
         .on_press(Message::OpenSettings(SettingsSection::Appearance))
-        .padding([6, 10])
-        .style(move |_, status| ghost_button_style(tokens, false, 10.0, status));
+        .padding([6, 8])
+        .style(move |_, status| m3_icon_button_style(tokens, false, status));
 
-    let top_bar = row![
-        Space::with_width(14),
-        waveform_emblem(tokens, 24.0),
-        drag_bar,
-        settings_btn,
-        frameless_window_controls(
-            tokens.on_surface,
-            tokens.on_surface_variant,
-            tokens.error,
-            state.window_maximized,
-        ),
-        Space::with_width(10),
+    let top_bar = container(
+        row![
+            waveform_emblem(tokens, 26.0),
+            drag_spacer,
+            settings_btn,
+            frameless_window_controls(
+                tokens.on_surface,
+                tokens.on_surface_variant,
+                tokens.error,
+                state.window_maximized,
+            ),
+        ]
+        .width(Length::Fill)
+        .padding([0, 12])
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(48.0))
+    .center_y(Length::Fixed(48.0));
+
+    let google_cta: Element<'a, Message> = if ob.google_auth_in_progress {
+        row![
+            container(
+                row![
+                    icon_rgb(Icon::Refresh, 15.0, tokens.on_primary),
+                    text(tr.onboarding_google_busy)
+                        .size(13.5)
+                        .font(INTER_SEMIBOLD)
+                        .color(rgb_to_iced(tokens.on_primary, 1.0)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill)
+            .padding([12, 18])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.80))),
+                border: Border {
+                    radius: M3_SHAPE_FULL.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                ..container::Style::default()
+            }),
+            button(text(tr.common_cancel).size(12.5).font(INTER_MEDIUM))
+                .on_press(Message::CancelGoogleSignIn)
+                .padding([12, 16])
+                .style(move |_, status| m3_outlined_button_style(tokens, status)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        let label = if ob.auth_busy {
+            tr.auth_verifying
+        } else {
+            tr.onboarding_google_cta
+        };
+        let mut btn = button(
+            container(
+                row![
+                    icon_rgb(Icon::User, 16.0, tokens.on_primary),
+                    text(label).size(14).font(INTER_BOLD),
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill),
+        )
+        .width(Length::Fill)
+        .padding([13, 22])
+        .style(move |_, status| m3_filled_button_style(tokens, status));
+        if !ob.auth_busy {
+            btn = btn.on_press(Message::StartGoogleSignIn);
+        }
+        btn.into()
+    };
+
+    let divider_line = || {
+        container(Space::with_height(1.0))
+            .width(Length::Fill)
+            .height(Length::Fixed(1.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(rgb_to_iced(tokens.outline_variant, 0.85))),
+                ..container::Style::default()
+            })
+    };
+
+    let divider = row![
+        divider_line(),
+        text(tr.onboarding_or)
+            .size(11.5)
+            .font(INTER_MEDIUM)
+            .color(rgb_to_iced(tokens.outline, 1.0)),
+        divider_line(),
     ]
-    .spacing(8)
+    .spacing(12)
     .align_y(Alignment::Center);
 
-    let browser_card = container(
-        column![
-            text("System Browser Sign-In")
-                .size(16)
-                .font(INTER_BOLD)
-                .color(rgb_to_iced(tokens.on_surface, 1.0)),
-            browser_cookie_form(state),
+    let pair_chevron = if ob.show_pairing_panel {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let pair_toggle_btn = button(
+        row![
+            icon_rgb(Icon::Devices, 15.0, tokens.on_secondary_container),
+            text(tr.onboarding_pair_cta)
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_secondary_container, 1.0)),
+            horizontal_space(),
+            icon_rgb(pair_chevron, 14.0, tokens.on_secondary_container),
         ]
-        .spacing(12),
+        .spacing(10)
+        .align_y(Alignment::Center),
     )
-    .padding(22)
-    .width(Length::FillPortion(1))
-    .style(move |_| {
-        surface_card_style(
-            rgb_to_iced(tokens.surface_container, 1.0),
-            rgb_to_iced(tokens.outline_variant, 0.85),
-            18.0,
-        )
-    });
+    .on_press(Message::ToggleOnboardingPairing)
+    .width(Length::Fill)
+    .padding([11, 18])
+    .style(move |_, status| m3_tonal_button_style(tokens, status));
 
-    let pair_card = container(
-        column![
-            text("Connect QR & Code Pairing")
-                .size(16)
-                .font(INTER_BOLD)
-                .color(rgb_to_iced(tokens.on_surface, 1.0)),
-            connect_pairing_card(state),
-        ]
-        .spacing(12),
+    let mut card_col = column![google_cta].spacing(14);
+    if let Some(status_msg) = &ob.google_status {
+        if !ob.google_auth_in_progress {
+            card_col = card_col.push(
+                text(status_msg.clone())
+                    .size(12)
+                    .font(INTER_MEDIUM)
+                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            );
+        }
+    }
+    if let Some(err) = &ob.auth_error {
+        card_col = card_col.push(
+            text(err.clone())
+                .size(12)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.error, 1.0)),
+        );
+    }
+    card_col = card_col.push(divider).push(pair_toggle_btn);
+    if ob.show_pairing_panel {
+        card_col = card_col.push(connect_pairing_card(state));
+    }
+
+    // M3 Expressive ExtraLarge (28px) elevated surface card (`surface_container`).
+    let primary_card = container(card_col)
+        .padding(26)
+        .width(Length::Fill)
+        .max_width(464.0)
+        .style(move |_| m3_card_style_radius(tokens, false, M3_SHAPE_XL));
+
+    let manual_link = button(
+        text(tr.onboarding_manual_link)
+            .size(12)
+            .font(INTER_MEDIUM)
+            .color(rgb_to_iced(tokens.on_surface_variant, 0.90)),
     )
-    .padding(22)
-    .width(Length::FillPortion(1))
-    .style(move |_| {
-        surface_card_style(
-            rgb_to_iced(tokens.surface_container, 1.0),
-            rgb_to_iced(tokens.outline_variant, 0.85),
-            18.0,
-        )
-    });
+    .on_press(Message::ToggleOnboardingManualImport)
+    .padding([6, 14])
+    .style(move |_, status| m3_text_button_style(tokens, status));
 
-    let center = column![
-        waveform_emblem(tokens, 48.0),
-        text("Sign in to listen")
+    let mut center = column![
+        Space::with_height(18.0),
+        waveform_emblem(tokens, 54.0),
+        Space::with_height(4.0),
+        text(tr.onboarding_title)
             .size(26)
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        text("Connect your YouTube Music library directly inside a single native process.")
+        text(tr.onboarding_subtitle)
             .size(13)
             .font(INTER_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-        Space::with_height(8),
-        container(row![browser_card, pair_card].spacing(18)).max_width(920.0),
+        Space::with_height(10.0),
+        primary_card,
+        manual_link,
     ]
     .spacing(10)
     .align_x(Alignment::Center)
-    .padding([24, 32]);
+    .padding([12, 24]);
+
+    if ob.show_manual_import {
+        let manual_card = container(browser_cookie_form(state))
+            .padding(20)
+            .width(Length::Fill)
+            .max_width(464.0)
+            .style(move |_| m3_card_style(tokens, false));
+        center = center.push(manual_card);
+    }
 
     container(
         column![

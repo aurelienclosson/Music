@@ -31,10 +31,10 @@ RequestExecutionLevel user
   !define PUBLISHER "Seaow"
 !endif
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "2.0.0"
+  !define PRODUCT_VERSION "2.1.0"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "2.0.0.0"
+  !define VI_VERSION "2.1.0.0"
 !endif
 !ifndef HOMEPAGE
   !define HOMEPAGE "https://music.seaow.com"

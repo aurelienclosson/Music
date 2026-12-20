@@ -1,5 +1,5 @@
 //! Custom GPU Canvas widgets (`WaveformEmblemCanvas`, `PixelWaveScrubber`, `LivingCoverCanvas`,
-//! `ArtworkSwatchCanvas`) and reusable Nocturne & Daylight styling helpers.
+//! `ArtworkSwatchCanvas`) and reusable Espresso x Material 3 Expressive styling helpers.
 //!
 //! Uses the `Inter` font family exclusively (never `Inter Tight`) and enforces zero text branding
 //! inside the sidebar emblem badge.
@@ -8,12 +8,13 @@ use std::f32::consts::TAU;
 
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Program, Stroke};
-use iced::widget::{button, container, slider, text_input};
+use iced::widget::{button, container, text_input};
 use iced::{
     font, Background, Border, Color, Element, Font, Length, Point, Rectangle, Shadow, Size, Theme,
     Vector,
 };
 
+pub use super::m3::*;
 use crate::state::Message;
 use crate::theme::{
     mix_rgb, rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, Rgb,
@@ -47,10 +48,11 @@ pub const INTER_BOLD: Font = Font {
     style: font::Style::Normal,
 };
 
-/// Pictogram-only waveform disc emblem rendered in the Sidebar header (zero app name text).
+/// Pictogram-only Espresso waveform disc emblem rendered in the Sidebar header (zero app name text).
 #[derive(Debug, Clone, Copy)]
 pub struct WaveformEmblemCanvas {
     pub disc_rgb: Rgb,
+    pub ring_rgb: Rgb,
     pub wave_rgb: Rgb,
     pub accent_rgb: Rgb,
 }
@@ -75,10 +77,16 @@ impl Program<Message> for WaveformEmblemCanvas {
             &Path::circle(center, radius),
             rgb_to_iced(self.disc_rgb, 1.0),
         );
+        frame.stroke(
+            &Path::circle(center, radius - 0.5),
+            Stroke::default()
+                .with_width(1.0)
+                .with_color(rgb_to_iced(self.ring_rgb, 0.72)),
+        );
 
-        let heights = [0.28_f32, 0.48, 0.66, 0.48, 0.28];
-        let bar_w = (side * 0.085).max(1.8);
-        let step = side * 0.145;
+        let heights = [0.26_f32, 0.46, 0.62, 0.46, 0.26];
+        let bar_w = (side * 0.082).max(1.8);
+        let step = side * 0.142;
         for (i, h_ratio) in heights.iter().enumerate() {
             let offset_x = (i as f32 - 2.0) * step;
             let bar_h = (side * h_ratio).max(3.0);
@@ -104,8 +112,9 @@ impl Program<Message> for WaveformEmblemCanvas {
 
 pub fn waveform_emblem<'a>(tokens: &DesignTokens, size: f32) -> Element<'a, Message> {
     Canvas::new(WaveformEmblemCanvas {
-        disc_rgb: tokens.on_surface,
-        wave_rgb: tokens.background,
+        disc_rgb: tokens.surface_container_high,
+        ring_rgb: tokens.outline_variant,
+        wave_rgb: tokens.on_surface,
         accent_rgb: tokens.primary,
     })
     .width(Length::Fixed(size))
@@ -262,68 +271,78 @@ impl Program<Message> for PixelWaveScrubber {
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &iced::Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        let w = bounds.width.max(12.0);
+        let w = bounds.width.max(16.0);
         let center_y = bounds.height * 0.5;
         let ratio = if self.duration_secs > 0.0 {
             ((self.position_secs / self.duration_secs) as f32).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let playhead_x = (w * ratio).clamp(2.0, w - 2.0);
+        let hovered = state.dragging || cursor.is_over(bounds);
+        let thumb_r = if hovered { 6.2 } else { 5.2 };
+        let playhead_x = (w * ratio).clamp(thumb_r + 1.0, w - thumb_r - 1.0);
+        let gap = thumb_r + 2.5;
 
-        // Remaining unplayed track rail.
-        if playhead_x + 4.0 < w {
+        // Remaining unplayed M3 track rail (`surface_container_highest` in player bar).
+        if playhead_x + gap < w - 2.0 {
             frame.stroke(
                 &Path::line(
-                    Point::new(playhead_x + 4.0, center_y),
+                    Point::new(playhead_x + gap, center_y),
                     Point::new(w - 2.0, center_y),
                 ),
                 Stroke::default()
-                    .with_width(2.6)
+                    .with_width(3.6)
                     .with_color(rgb_to_iced(self.rail_rgb, self.rail_alpha))
                     .with_line_cap(canvas::LineCap::Round),
             );
         }
 
-        // Played sinusoidal PixelWave path (24 px fixed wavelength, animated at 120 Hz while playing).
-        let amp = if self.playing { 3.6 } else { 0.0 };
-        let wave_path = Path::new(|builder| {
-            builder.move_to(Point::new(2.0, center_y));
-            let mut x = 2.0_f32;
-            while x <= playhead_x {
-                let theta = (x / 24.0) * TAU - self.phase;
-                let y = center_y + amp * theta.sin();
-                builder.line_to(Point::new(x, y));
-                x += 2.0;
-            }
-            let end_theta = (playhead_x / 24.0) * TAU - self.phase;
-            builder.line_to(Point::new(playhead_x, center_y + amp * end_theta.sin()));
-        });
-        frame.stroke(
-            &wave_path,
-            Stroke::default()
-                .with_width(2.8)
-                .with_color(rgb_to_iced(self.active_rgb, 1.0))
-                .with_line_cap(canvas::LineCap::Round),
-        );
+        // Played M3 Expressive sinusoidal wave segment (24 px wavelength, 120 Hz when playing).
+        let wave_end_x = (playhead_x - gap).max(2.0);
+        if wave_end_x > 3.0 {
+            let amp = if self.playing { 3.2 } else { 0.0 };
+            let wave_path = Path::new(|builder| {
+                builder.move_to(Point::new(2.0, center_y));
+                let mut x = 2.0_f32;
+                while x <= wave_end_x {
+                    let theta = (x / 24.0) * TAU - self.phase;
+                    // Smooth taper near the start and thumb so endpoints sit flush on center_y.
+                    let edge_t = ((x - 2.0) / 8.0)
+                        .min((wave_end_x - x) / 8.0)
+                        .clamp(0.0, 1.0);
+                    let y = center_y + amp * edge_t * theta.sin();
+                    builder.line_to(Point::new(x, y));
+                    x += 2.0;
+                }
+                builder.line_to(Point::new(wave_end_x, center_y));
+            });
+            frame.stroke(
+                &wave_path,
+                Stroke::default()
+                    .with_width(3.2)
+                    .with_color(rgb_to_iced(self.active_rgb, 1.0))
+                    .with_line_cap(canvas::LineCap::Round),
+            );
+        }
 
-        // Vertical rounded playhead pill thumb.
-        frame.stroke(
-            &Path::line(
-                Point::new(playhead_x, center_y - 6.0),
-                Point::new(playhead_x, center_y + 6.0),
-            ),
-            Stroke::default()
-                .with_width(3.6)
-                .with_color(rgb_to_iced(self.active_rgb, 1.0))
-                .with_line_cap(canvas::LineCap::Round),
+        // Crisp Material 3 circular thumb with subtle state halo when hovered or dragging.
+        let thumb_center = Point::new(playhead_x, center_y);
+        if hovered {
+            frame.fill(
+                &Path::circle(thumb_center, thumb_r + 3.2),
+                rgb_to_iced(self.active_rgb, 0.22),
+            );
+        }
+        frame.fill(
+            &Path::circle(thumb_center, thumb_r),
+            rgb_to_iced(self.active_rgb, 1.0),
         );
 
         vec![frame.into_geometry()]
@@ -473,9 +492,9 @@ pub fn floating_dock_style(tokens: &DesignTokens, radius: f32) -> container::Sty
             color: tokens.v3_dock_border.to_iced(),
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, if tokens == &crate::theme::NOCTURNE_TOKENS { 0.48 } else { 0.12 }),
-            offset: Vector::new(0.0, 10.0),
-            blur_radius: 28.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, if tokens.is_dark() { 0.46 } else { 0.11 }),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 26.0,
         },
         text_color: Some(rgb_to_iced(tokens.on_surface, 1.0)),
     }
@@ -487,16 +506,20 @@ pub fn ghost_button_style(
     radius: f32,
     status: button::Status,
 ) -> button::Style {
-    let is_dark = tokens.background[0] < 32;
-    let hover_alpha = if is_dark { 0.08 } else { 0.06 };
+    let hover_alpha = if tokens.is_dark() { 0.08 } else { 0.06 };
     let bg = if active {
-        Some(Background::Color(tokens.primary_container.to_iced()))
+        Some(Background::Color(rgb_to_iced(
+            tokens.secondary_container,
+            1.0,
+        )))
     } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
         Some(Background::Color(rgb_to_iced(tokens.on_surface, hover_alpha)))
     } else {
         None
     };
-    let ink = if active || matches!(status, button::Status::Hovered | button::Status::Pressed) {
+    let ink = if active {
+        rgb_to_iced(tokens.on_secondary_container, 1.0)
+    } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
         rgb_to_iced(tokens.on_surface, 1.0)
     } else {
         rgb_to_iced(tokens.on_surface_variant, 1.0)
@@ -513,77 +536,22 @@ pub fn ghost_button_style(
     }
 }
 
-pub fn primary_cta_button_style(
-    tokens: &DesignTokens,
-    radius: f32,
-    status: button::Status,
-) -> button::Style {
-    let alpha = match status {
-        button::Status::Hovered => 0.90,
-        button::Status::Pressed => 0.82,
-        _ => 1.0,
-    };
-    button::Style {
-        background: Some(Background::Color(rgb_to_iced(tokens.primary, alpha))),
-        text_color: rgb_to_iced(tokens.on_primary, 1.0),
-        border: Border {
-            radius: radius.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..button::Style::default()
-    }
-}
-
-pub fn crimson_slider_style(
-    accent_rgb: Rgb,
-    rail_rgb: Rgb,
-    rail_alpha: f32,
-    status: slider::Status,
-) -> slider::Style {
-    let radius = match status {
-        slider::Status::Hovered | slider::Status::Dragged => 6.5,
-        slider::Status::Active => 5.0,
-    };
-    let accent = rgb_to_iced(accent_rgb, 1.0);
-    slider::Style {
-        rail: slider::Rail {
-            backgrounds: (
-                Background::Color(accent),
-                Background::Color(rgb_to_iced(rail_rgb, rail_alpha)),
-            ),
-            width: 4.0,
-            border: Border {
-                radius: 2.0.into(),
-                width: 0.0,
-                color: Color::TRANSPARENT,
-            },
-        },
-        handle: slider::Handle {
-            shape: slider::HandleShape::Circle { radius },
-            background: Background::Color(accent),
-            border_width: 0.0,
-            border_color: Color::TRANSPARENT,
-        },
-    }
-}
-
 pub fn search_input_style(tokens: &DesignTokens, status: text_input::Status) -> text_input::Style {
-    let border_color = match status {
-        text_input::Status::Focused => rgb_to_iced(tokens.primary, 0.72),
-        text_input::Status::Hovered => rgb_to_iced(tokens.on_surface, 0.18),
-        _ => tokens.v3_search_border.to_iced(),
+    let (border_color, border_width) = match status {
+        text_input::Status::Focused => (rgb_to_iced(tokens.primary, 0.90), 1.5),
+        text_input::Status::Hovered => (rgb_to_iced(tokens.outline, 0.72), 1.0),
+        _ => (tokens.v3_search_border.to_iced(), 1.0),
     };
     text_input::Style {
         background: Background::Color(tokens.v3_search_bg.to_iced()),
         border: Border {
-            radius: 18.0.into(),
-            width: 1.0,
+            radius: M3_SHAPE_FULL.into(),
+            width: border_width,
             color: border_color,
         },
         icon: rgb_to_iced(tokens.on_surface_variant, 1.0),
-        placeholder: rgb_to_iced(tokens.on_surface_variant, 0.78),
+        placeholder: rgb_to_iced(tokens.on_surface_variant, 0.76),
         value: rgb_to_iced(tokens.on_surface, 1.0),
-        selection: tokens.primary_container.to_iced(),
+        selection: tokens.primary_container_soft.to_iced(),
     }
 }

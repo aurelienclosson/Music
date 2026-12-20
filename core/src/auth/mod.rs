@@ -6,12 +6,15 @@
 //! - [`sapisid`]: Cookie header validation (CRLF/NUL rejection, 64 KiB cap), `SAPISID` /
 //!   `__Secure-3PAPISID` / `__Secure-1PAPISID` extraction, `SAPISIDHASH` signing, and trusted
 //!   Google/YouTube auth navigation allowlisting.
+//! - [`cdp_login`]: Loopback Chrome DevTools Protocol (CDP) polling, YouTube cookie filtering,
+//!   and best-effort `Browser.close` for ephemeral desktop sign-in.
 //! - [`profile`]: Pure InnerTube `account_menu` / `accounts_list` parsers (Google Account full
 //!   name `Prénom Nom`, `@handle`, avatar URL, channel ID, subscription tier).
 //! - [`session`]: Thread-safe [`AuthStore`] storing [`AuthSnapshot`], live `account_menu` +
 //!   `accounts_list` verification, v1.0.x `SavedIdentity` migration, HKDF-SHA256 `.seao` vault
 //!   key derivation, and zeroizing sign-out.
 
+pub mod cdp_login;
 pub mod profile;
 pub mod sapisid;
 pub mod session;
@@ -19,6 +22,10 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 
+pub use cdp_login::{
+    build_ytm_cookie_header, is_ytm_signed_in_url, poll_cdp_for_ytm_cookies, CdpCookie,
+    CdpLoginError, CdpTargetInfo,
+};
 pub use profile::{
     account_channel_id, account_handle, account_identity, classify_plan, google_account_full_name,
     resolve_verified_display_name,

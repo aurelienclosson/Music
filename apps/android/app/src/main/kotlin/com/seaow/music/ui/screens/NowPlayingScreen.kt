@@ -1,14 +1,14 @@
 package com.seaow.music.ui.screens
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,13 +20,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -52,33 +58,37 @@ import com.seaow.music.media.NativeRepeatMode
 import com.seaow.music.media.NativeShuffleMode
 import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.FusedPillTab
+import com.seaow.music.theme.SeaowExpressiveMotion
 import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.LyricsUiState
 import com.seaow.music.ui.SleepTimerUiState
 import com.seaow.music.ui.VideoClipUiState
+import com.seaow.music.ui.components.AdaptiveNowPlayingPalette
 import com.seaow.music.ui.components.CarModeOverlay
 import com.seaow.music.ui.components.FusedNowPlayingPill
 import com.seaow.music.ui.components.NowPlayingClipStage
 import com.seaow.music.ui.components.PixelWaveScrubber
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
-import com.seaow.music.ui.components.SeaowTrackRow
 import com.seaow.music.ui.components.SeaowTrackRowItem
 import com.seaow.music.ui.components.SleepTimerSheet
-import com.seaow.music.ui.components.rememberAdaptiveBackdropStyle
+import com.seaow.music.ui.components.rememberAdaptiveNowPlayingPalette
 import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Full-screen Mobile NowPlaying view (`Penpot Screens 05 Now Playing, 07 Paroles, 08 File d'attente`).
+ * Full-screen Mobile NowPlaying view (Espresso × Material 3 Expressive).
  *
- * Invariants:
- * - Symmetrical 3-column header (`[ ⌄ ]` left, `[ Titre | Clip ]` center, `[ ↓✓ / ↓ ] [ ⋮ ]` right).
- * - Smooth blurred Coil 3 artwork backdrop with `androidx.palette` WCAG AA (`>= 4.5:1`) scrim adaptation.
- * - Real clickable Download & Overflow header actions, Media3 `PlayerView` Clip mode, synced lyrics
- *   auto-scroll, Sleep Timer, Car Mode, and 3-tab [FusedNowPlayingPill] (`Paroles · Focus · File d'attente`).
+ * Preserves ALL core Seaow invariants:
+ * - **Dynamic 4-zone WCAG 2.1 AA album cover aura** ([rememberAdaptiveNowPlayingPalette]) with
+ *   blurred artwork backdrop + multi-zone radial glows + WCAG AA protective scrim.
+ * - Symmetrical 3-column header (`[ ⌄ ]` left, M3 [SingleChoiceSegmentedButtonRow] `[ Titre | Clip ]`
+ *   center, `[ ↓✓ / ↓ ] [ ⋮ ]` right).
+ * - M3 Expressive **morphing circle <-> squircle Play/Pause CTA** (`28.dp` paused <-> `16.dp` playing
+ *   with expressive spring physics).
+ * - Living wavy [PixelWaveScrubber] and strict Mobile 3-tab [FusedNowPlayingPill]
+ *   (`Paroles · Focus · File d'attente`).
  */
 @Composable
 fun NowPlayingScreen(
@@ -112,6 +122,7 @@ fun NowPlayingScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val track = snapshot.currentTrack ?: return
     val trackRow = track.toTrackRowItem()
     var activeSideTab by rememberSaveable { mutableStateOf<FusedPillTab?>(null) }
@@ -139,7 +150,7 @@ fun NowPlayingScreen(
         return
     }
 
-    val backdrop = rememberAdaptiveBackdropStyle(
+    val aura = rememberAdaptiveNowPlayingPalette(
         coverUrl = track.cover,
         fallbackHue = track.hue,
         isDarkTheme = palette.isDark
@@ -148,33 +159,15 @@ fun NowPlayingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background.toComposeColor())
+            .background(colorScheme.background)
     ) {
-        // Blurred GPU artwork atmosphere + WCAG AA (>= 4.5:1) protective scrim
-        if (!track.cover.isNullOrBlank()) {
-            SeaowArtworkImage(
-                coverUrl = track.cover,
-                hue = track.hue,
-                contentDescription = null,
-                cornerRadiusDp = 0,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(48.dp)
-                    .alpha(if (palette.isDark) 0.34f else 0.24f)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            backdrop.topGlow,
-                            backdrop.midGlow,
-                            palette.background.toComposeColor()
-                        )
-                    )
-                )
+        // Dynamic 4-zone WCAG 2.1 AA album cover aura
+        NowPlayingFourZoneCoverAura(
+            coverUrl = track.cover,
+            hue = track.hue,
+            aura = aura,
+            isDark = palette.isDark,
+            baseBackground = colorScheme.background
         )
 
         Column(
@@ -194,20 +187,21 @@ fun NowPlayingScreen(
             )
 
             if (!playbackError.isNullOrBlank()) {
-                Box(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.accentCrimsonSoft.toComposeColor())
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = colorScheme.errorContainer
                 ) {
                     Text(
                         text = playbackError,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkPrimary.toComposeColor(),
+                        color = colorScheme.onErrorContainer,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -286,6 +280,67 @@ fun NowPlayingScreen(
 }
 
 @Composable
+private fun NowPlayingFourZoneCoverAura(
+    coverUrl: String?,
+    hue: Float,
+    aura: AdaptiveNowPlayingPalette,
+    isDark: Boolean,
+    baseBackground: Color
+) {
+    if (!coverUrl.isNullOrBlank()) {
+        SeaowArtworkImage(
+            coverUrl = coverUrl,
+            hue = hue,
+            contentDescription = null,
+            cornerRadiusDp = 0,
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(52.dp)
+                .alpha(if (isDark) 0.34f else 0.22f)
+        )
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        // Zone 1: Top-left vibrant/dominant radial aura
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(aura.topLeftGlow, Color.Transparent),
+                center = Offset(w * 0.16f, h * 0.14f),
+                radius = w * 0.95f
+            )
+        )
+        // Zone 2: Top-right muted harmonic radial aura
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(aura.topRightGlow, Color.Transparent),
+                center = Offset(w * 0.86f, h * 0.24f),
+                radius = w * 0.90f
+            )
+        )
+        // Zone 3: Lower stage warm ambient aura
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(aura.bottomGlow, Color.Transparent),
+                center = Offset(w * 0.50f, h * 0.68f),
+                radius = w * 0.95f
+            )
+        )
+        // Zone 4: WCAG 2.1 AA protective vertical scrim guaranteeing >= 4.5:1 foreground contrast
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    baseBackground.copy(alpha = if (isDark) 0.18f else 0.28f),
+                    aura.midScrim,
+                    baseBackground.copy(alpha = 0.96f)
+                )
+            )
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun NowPlayingSymmetricalHeader(
     track: NativePlayerTrack,
     clipSelected: Boolean,
@@ -295,64 +350,60 @@ private fun NowPlayingSymmetricalHeader(
     onToggleDownload: () -> Unit,
     onOpenOverflow: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val minTouch = SeaowTypography.MIN_TOUCH_TARGET_DP.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(56.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(modifier = Modifier.width(88.dp), contentAlignment = Alignment.CenterStart) {
-            Box(
+            IconButton(
+                onClick = onCollapse,
                 modifier = Modifier
                     .sizeIn(minWidth = minTouch, minHeight = minTouch)
                     .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onCollapse),
-                contentAlignment = Alignment.Center
             ) {
-                SeaowIcons.ChevronDown(size = 22.dp)
+                SeaowIcons.ChevronDown(size = 22.dp, tint = colorScheme.onSurface)
             }
         }
 
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (focusMode) {
-                Text(
-                    text = "MODE FOCUS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.accentCrimson.toComposeColor()
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(999.dp))
-                        .padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = CircleShape,
+                    color = colorScheme.primaryContainer
                 ) {
-                    listOf(false to "Titre", true to "Clip").forEach { (isClip, label) ->
-                        val active = clipSelected == isClip
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (active) palette.surfaceElevated.toComposeColor()
-                                    else Color.Transparent
-                                )
-                                .clickable(role = Role.Tab) { onSelectClip(isClip) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
+                    Text(
+                        text = "MODE FOCUS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            } else {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.height(38.dp)) {
+                    listOf(false to "Titre", true to "Clip").forEachIndexed { idx, (isClip, label) ->
+                        SegmentedButton(
+                            selected = clipSelected == isClip,
+                            onClick = { onSelectClip(isClip) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                            icon = {},
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = colorScheme.secondaryContainer,
+                                activeContentColor = colorScheme.onSecondaryContainer,
+                                inactiveContainerColor = colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                                inactiveContentColor = colorScheme.onSurfaceVariant,
+                                activeBorderColor = colorScheme.outlineVariant,
+                                inactiveBorderColor = colorScheme.outlineVariant
+                            )
                         ) {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) palette.inkPrimary.toComposeColor()
-                                else palette.inkSecondary.toComposeColor()
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -365,24 +416,12 @@ private fun NowPlayingSymmetricalHeader(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onToggleDownload),
-                contentAlignment = Alignment.Center
-            ) {
+            IconButton(onClick = onToggleDownload, modifier = Modifier.size(44.dp)) {
                 if (track.isDownloadedOffline) SeaowIcons.DownloadDone(size = 21.dp)
-                else SeaowIcons.DownloadIdle(size = 21.dp)
+                else SeaowIcons.DownloadIdle(size = 21.dp, tint = colorScheme.onSurfaceVariant)
             }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onOpenOverflow),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.MoreVertical(size = 20.dp)
+            IconButton(onClick = onOpenOverflow, modifier = Modifier.size(44.dp)) {
+                SeaowIcons.MoreVertical(size = 20.dp, tint = colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -408,7 +447,7 @@ private fun NowPlayingStageBody(
     onCycleRepeat: () -> Unit,
     onCycleShuffle: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val lyricsLines = lyricsState.lyrics.lines
     val nowMs = (snapshot.positionSeconds * 1000.0).toLong().coerceAtLeast(0L).toULong()
     val activeLyric = if (lyricsState.lyrics.synced) {
@@ -416,6 +455,13 @@ private fun NowPlayingStageBody(
     } else {
         lyricsLines.firstOrNull()
     }
+
+    // M3 Expressive morphing Play/Pause CTA: 28.dp (paused) <-> 16.dp (playing) with spring physics
+    val playCornerDp by animateDpAsState(
+        targetValue = if (snapshot.playing) 16.dp else 28.dp,
+        animationSpec = SeaowExpressiveMotion.spatialSpring(),
+        label = "nowPlayingPlayMorph"
+    )
 
     Column(
         modifier = Modifier
@@ -442,7 +488,7 @@ private fun NowPlayingStageBody(
                     coverUrl = track.cover,
                     hue = track.hue,
                     contentDescription = track.title,
-                    cornerRadiusDp = 24,
+                    cornerRadiusDp = 28,
                     modifier = Modifier
                         .fillMaxWidth(if (snapshot.focusMode) 0.72f else 0.88f)
                         .aspectRatio(1f)
@@ -456,7 +502,7 @@ private fun NowPlayingStageBody(
                 fontFamily = SeaowInterFontFamily,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = palette.inkPrimary.toComposeColor(),
+                color = colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -472,7 +518,7 @@ private fun NowPlayingStageBody(
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.headlineMedium,
-                color = palette.inkPrimary.toComposeColor(),
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -480,7 +526,7 @@ private fun NowPlayingStageBody(
             Text(
                 text = track.artist,
                 style = MaterialTheme.typography.bodyLarge,
-                color = palette.inkSecondary.toComposeColor(),
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -491,64 +537,51 @@ private fun NowPlayingStageBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onToggleLikeCurrent),
-                    contentAlignment = Alignment.Center
-                ) {
+                IconButton(onClick = onToggleLikeCurrent, modifier = Modifier.size(42.dp)) {
                     SeaowIcons.Heart(liked = track.isLiked, size = 21.dp)
                 }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onOpenPlaylistCurrent),
-                    contentAlignment = Alignment.Center
-                ) {
+                IconButton(onClick = onOpenPlaylistCurrent, modifier = Modifier.size(42.dp)) {
                     if (track.isInPlaylist) SeaowIcons.PlaylistDone(size = 21.dp)
                     else SeaowIcons.ListPlus(size = 21.dp)
                 }
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (sleepTimer.active) palette.accentCrimsonSoft.toComposeColor()
-                            else palette.surfaceContainer.toComposeColor()
-                        )
-                        .clickable(role = Role.Button, onClick = onOpenSleepTimer)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val timerLabel = when {
-                        sleepTimer.active && sleepTimer.endOfTrack -> "Fin titre"
-                        sleepTimer.active -> "%d min".format((sleepTimer.remainingSeconds + 59) / 60)
-                        else -> "Veille"
-                    }
-                    Text(
-                        text = timerLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (sleepTimer.active) palette.accentCrimson.toComposeColor()
-                        else palette.inkSecondary.toComposeColor()
-                    )
+                val timerLabel = when {
+                    sleepTimer.active && sleepTimer.endOfTrack -> "Fin titre"
+                    sleepTimer.active -> "%d min".format((sleepTimer.remainingSeconds + 59) / 60)
+                    else -> "Veille"
                 }
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onEnterCarMode)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Voiture",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.inkSecondary.toComposeColor()
+                FilterChip(
+                    selected = sleepTimer.active,
+                    onClick = onOpenSleepTimer,
+                    label = { Text(text = timerLabel, style = MaterialTheme.typography.labelLarge) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                        labelColor = colorScheme.onSurfaceVariant,
+                        selectedContainerColor = colorScheme.secondaryContainer,
+                        selectedLabelColor = colorScheme.onSecondaryContainer
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = sleepTimer.active,
+                        borderColor = colorScheme.outlineVariant,
+                        selectedBorderColor = Color.Transparent
                     )
-                }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onEnterCarMode,
+                    label = { Text(text = "Voiture", style = MaterialTheme.typography.labelLarge) },
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colorScheme.surfaceContainer.copy(alpha = 0.85f),
+                        labelColor = colorScheme.onSurfaceVariant
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = colorScheme.outlineVariant
+                    )
+                )
             }
 
             PixelWaveScrubber(
@@ -559,31 +592,35 @@ private fun NowPlayingStageBody(
                 showTimestamps = true
             )
 
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(role = Role.Button, onClick = onOpenDevicesSheet)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                onClick = onOpenDevicesSheet,
+                shape = CircleShape,
+                color = colorScheme.surfaceContainer.copy(alpha = 0.82f),
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f))
             ) {
-                SeaowIcons.DeviceGlyph(
-                    kind = snapshot.activeOutputKind,
-                    size = 15.dp,
-                    tint = palette.accentCrimson.toComposeColor()
-                )
-                Text(
-                    text = snapshot.activeOutputLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (snapshot.isRemoteConnectActive) palette.accentCrimson.toComposeColor()
-                    else palette.inkPrimary.toComposeColor(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SeaowIcons.DeviceGlyph(
+                        kind = snapshot.activeOutputKind,
+                        size = 15.dp,
+                        tint = colorScheme.primary
+                    )
+                    Text(
+                        text = snapshot.activeOutputLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (snapshot.isRemoteConnectActive) colorScheme.primary else colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            // Symmetric 5-button Transport Row (Pause optically centered above Focus)
+            // Symmetric 5-button Transport Row (Morphing Play/Pause CTA optically centered above Focus)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -592,14 +629,11 @@ private fun NowPlayingStageBody(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val repeatTint = if (snapshot.repeatMode != NativeRepeatMode.OFF) {
-                    palette.accentCrimson.toComposeColor()
+                    colorScheme.primary
                 } else {
-                    palette.inkSecondary.toComposeColor()
+                    colorScheme.onSurfaceVariant
                 }
-                Box(
-                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCycleRepeat),
-                    contentAlignment = Alignment.Center
-                ) {
+                IconButton(onClick = onCycleRepeat, modifier = Modifier.size(44.dp)) {
                     Text(
                         text = if (snapshot.repeatMode == NativeRepeatMode.ONE) "1⟳" else "⟳",
                         style = MaterialTheme.typography.titleMedium,
@@ -607,48 +641,43 @@ private fun NowPlayingStageBody(
                     )
                 }
 
-                Box(
-                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipPrevious),
-                    contentAlignment = Alignment.Center
-                ) {
-                    SeaowIcons.Skip(forward = false, size = 25.dp)
+                IconButton(onClick = onSkipPrevious, modifier = Modifier.size(52.dp)) {
+                    SeaowIcons.Skip(forward = false, size = 25.dp, tint = colorScheme.onSurface)
                 }
 
                 Box(
                     modifier = Modifier
                         .size(72.dp)
-                        .clip(CircleShape)
-                        .background(palette.playCtaBackground.toComposeColor())
+                        .clip(RoundedCornerShape(playCornerDp))
+                        .background(colorScheme.primary)
                         .clickable(role = Role.Button, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
                     if (snapshot.buffering) {
                         CircularProgressIndicator(
-                            color = palette.playCtaInk.toComposeColor(),
+                            color = colorScheme.onPrimary,
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(28.dp)
                         )
                     } else {
-                        SeaowIcons.PlayPause(playing = snapshot.playing, size = 30.dp, tint = palette.playCtaInk.toComposeColor())
+                        SeaowIcons.PlayPause(
+                            playing = snapshot.playing,
+                            size = 30.dp,
+                            tint = colorScheme.onPrimary
+                        )
                     }
                 }
 
-                Box(
-                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipNext),
-                    contentAlignment = Alignment.Center
-                ) {
-                    SeaowIcons.Skip(forward = true, size = 25.dp)
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(52.dp)) {
+                    SeaowIcons.Skip(forward = true, size = 25.dp, tint = colorScheme.onSurface)
                 }
 
                 val shuffleTint = if (snapshot.shuffleMode != NativeShuffleMode.OFF) {
-                    palette.accentCrimson.toComposeColor()
+                    colorScheme.primary
                 } else {
-                    palette.inkSecondary.toComposeColor()
+                    colorScheme.onSurfaceVariant
                 }
-                Box(
-                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCycleShuffle),
-                    contentAlignment = Alignment.Center
-                ) {
+                IconButton(onClick = onCycleShuffle, modifier = Modifier.size(44.dp)) {
                     Text(
                         text = if (snapshot.shuffleMode == NativeShuffleMode.SMART) "⇄✦" else "⇄",
                         style = MaterialTheme.typography.titleMedium,
@@ -659,4 +688,3 @@ private fun NowPlayingStageBody(
         }
     }
 }
-

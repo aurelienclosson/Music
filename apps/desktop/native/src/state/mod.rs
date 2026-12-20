@@ -28,10 +28,14 @@ use crate::theme::{
     ThemePreference,
 };
 use crate::ui::artwork::ArtworkCache;
+use crate::ui::i18n::{UiLang, UiStrings};
 
 use library::{LibraryState, OnboardingState, OverlayModal};
 pub use message::Message;
-use navigation::{LibraryFilterTab, NavigationHistory, SettingsSection, ViewRoute};
+use navigation::{
+    detect_os_language, resolve_effective_language, LibraryFilterTab, NavigationHistory,
+    SettingsSection, ViewRoute,
+};
 pub use navigation::{discover_os_hostname, ListenTogetherState, UpdateStatus};
 use os_runtime::OsShellRuntime;
 use player::{DensityMode, PlayerState, SanctuaryMediaMode};
@@ -51,6 +55,7 @@ pub struct AppState {
     pub theme_pref: ThemePreference,
     pub system_prefers_dark: bool,
     pub density: DensityMode,
+    pub os_language: String,
     pub language: String,
     pub sidebar_width: u16,
     pub sidebar_compact: bool,
@@ -99,6 +104,8 @@ impl AppState {
         }
         let theme_pref = ThemePreference::parse(&settings.theme_mode);
         let density = DensityMode::parse(&settings.density);
+        let os_language = detect_os_language();
+        let language = resolve_effective_language(&settings.language, &os_language);
         let sidebar_width = settings
             .sidebar_width
             .clamp(SIDEBAR_COMPACT_WIDTH, SIDEBAR_MAX_WIDTH);
@@ -142,7 +149,8 @@ impl AppState {
             theme_pref,
             system_prefers_dark: true,
             density,
-            language: detect_ui_language(),
+            os_language,
+            language,
             sidebar_width,
             sidebar_compact,
             sidebar_resizing: false,
@@ -181,6 +189,14 @@ impl AppState {
         self.auth.signed_in
     }
 
+    pub fn ui_lang(&self) -> UiLang {
+        UiLang::parse(&self.language)
+    }
+
+    pub fn tr(&self) -> &'static UiStrings {
+        self.ui_lang().strings()
+    }
+
     pub fn resolved_theme(&self) -> ResolvedTheme {
         self.theme_pref.resolve(self.system_prefers_dark)
     }
@@ -196,7 +212,7 @@ impl AppState {
             .player
             .current_track()
             .map(|t| self.artwork.palette_for(t.cover_url.as_deref(), t.cover_samples()))
-            .unwrap_or_else(|| CoverPaletteSamples::from_hue(346));
+            .unwrap_or_else(|| CoverPaletteSamples::from_hue(28));
         adaptive_stage_palette(samples, self.resolved_theme())
     }
 
@@ -499,6 +515,16 @@ impl AppState {
                 self.density = density;
                 self.persist_settings();
             }
+            Message::SetLanguage(pref) => {
+                let norm = match pref.trim().to_ascii_lowercase().as_str() {
+                    "fr" => "fr",
+                    "en" => "en",
+                    _ => "auto",
+                };
+                self.settings.language = norm.to_owned();
+                self.language = resolve_effective_language(norm, &self.os_language);
+                self.persist_settings();
+            }
             Message::EscapePressed => {
                 if self.overlay.is_some() {
                     self.overlay = None;
@@ -540,18 +566,6 @@ impl AppState {
             .find_track(id)
             .or_else(|| self.player.queue.iter().find(|t| t.id == id).cloned())
     }
-}
-
-fn detect_ui_language() -> String {
-    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        if let Ok(val) = std::env::var(key) {
-            let short = val.split(['.', '_', '-']).next().unwrap_or("").trim();
-            if short.len() == 2 && short.chars().all(|c| c.is_ascii_alphabetic()) {
-                return short.to_ascii_lowercase();
-            }
-        }
-    }
-    "en".to_owned()
 }
 
 #[cfg(test)]

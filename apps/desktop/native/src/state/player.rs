@@ -12,6 +12,7 @@ use seaowcore::ytm::LikeStatus;
 use serde::{Deserialize, Serialize};
 
 use crate::theme::CoverPaletteSamples;
+use crate::ui::i18n::UiStrings;
 
 const MAX_RECENT_PLAYED_IDS: usize = 40;
 
@@ -26,10 +27,18 @@ pub enum DesktopPlayerTab {
 impl DesktopPlayerTab {
     pub const ALL: [Self; 2] = [Self::Lyrics, Self::Queue];
 
+    #[cfg(test)]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Lyrics => "Lyrics",
             Self::Queue => "Queue",
+        }
+    }
+
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
+        match self {
+            Self::Lyrics => tr.tab_lyrics,
+            Self::Queue => tr.tab_queue,
         }
     }
 }
@@ -59,14 +68,6 @@ impl RepeatMode {
             Self::One => Self::Off,
         }
     }
-
-    pub const fn glyph(self) -> &'static str {
-        match self {
-            Self::Off => "\u{21bb}",
-            Self::All => "\u{21bb}",
-            Self::One => "\u{21bb}1",
-        }
-    }
 }
 
 /// Desktop layout density (`Comfortable` vs `Compact`).
@@ -93,10 +94,10 @@ impl DensityMode {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
         match self {
-            Self::Comfortable => "Comfortable",
-            Self::Compact => "Compact",
+            Self::Comfortable => tr.density_comfortable,
+            Self::Compact => tr.density_compact,
         }
     }
 

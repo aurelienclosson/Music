@@ -5,6 +5,11 @@
 pub mod artwork;
 mod catalog_tasks;
 mod detail_views;
+pub mod i18n;
+mod i18n_en;
+mod i18n_fr;
+pub mod icons;
+pub mod m3;
 pub mod mini_player;
 pub mod onboarding;
 pub mod overlays;
@@ -22,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iced::keyboard::{self, key};
+use iced::theme::Palette;
 use iced::widget::{column, container, horizontal_space, row, stack, Space};
 use iced::{event, mouse, time, window, Background, Element, Event, Length, Subscription, Task, Theme};
 
@@ -31,12 +37,25 @@ use crate::theme::{rgb_to_iced, ResolvedTheme};
 
 pub use tasks::{bootstrap_signed_in_tasks, update};
 
-/// Maps the active Seaow theme (`Nocturne` or `Daylight`) to `iced::Theme`.
+/// Maps the active Seaow Espresso/Crema theme to a custom `iced::Theme` palette so native
+/// scrollbars, text selection, and focus highlights match Espresso Dark & Crema Light.
 pub fn theme(state: &AppState) -> Theme {
-    match state.resolved_theme() {
-        ResolvedTheme::Nocturne => Theme::Dark,
-        ResolvedTheme::Daylight => Theme::Light,
-    }
+    let resolved = state.resolved_theme();
+    let t = resolved.tokens();
+    let name = match resolved {
+        ResolvedTheme::Nocturne => "Espresso",
+        ResolvedTheme::Daylight => "Crema",
+    };
+    Theme::custom(
+        name.to_owned(),
+        Palette {
+            background: rgb_to_iced(t.background, 1.0),
+            text: rgb_to_iced(t.on_surface, 1.0),
+            primary: rgb_to_iced(t.primary, 1.0),
+            success: rgb_to_iced(t.success, 1.0),
+            danger: rgb_to_iced(t.error, 1.0),
+        },
+    )
 }
 
 /// Extracts the native OS window handle (`HWND` on Windows, X11 `Window` ID on Linux) for `libmpv` `--wid`.
@@ -202,28 +221,33 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 }
 
 /// Collects visible chrome labels in the main Desktop window and Mini-Player (excluding `Settings -> About`)
-/// so automated tests enforce Zero App Name in Main Chrome and 2-tab Desktop invariants.
+/// so automated tests enforce Zero App Name in Main Chrome and 2-tab Desktop invariants in FR and EN.
 #[cfg(test)]
 pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     use crate::state::navigation::LibraryFilterTab;
     use crate::state::player::DesktopPlayerTab;
 
+    let tr = state.tr();
     let mut labels = mini_player::visible_labels(state);
-    for nav in sidebar::SIDEBAR_NAV_LABELS {
+    for nav in sidebar::sidebar_visible_labels(tr) {
         labels.push(nav.to_owned());
     }
-    labels.push("Playlists".into());
-    labels.push(topbar::SEARCH_PLACEHOLDER.into());
-    labels.push(topbar::TOPBAR_LISTEN_TOGETHER_LABEL.into());
+    labels.push(tr.search_placeholder.to_owned());
+    labels.push(tr.listen_together.to_owned());
+    labels.push(tr.onboarding_title.to_owned());
+    labels.push(tr.onboarding_subtitle.to_owned());
+    labels.push(tr.onboarding_google_cta.to_owned());
+    labels.push(tr.onboarding_pair_cta.to_owned());
+    labels.push(tr.onboarding_manual_link.to_owned());
+    labels.push(tr.home_for_you_now.to_owned());
     for lib_tab in LibraryFilterTab::ALL {
-        labels.push(lib_tab.label().to_owned());
+        labels.push(lib_tab.label_for(tr).to_owned());
     }
     for player_tab in DesktopPlayerTab::ALL {
-        labels.push(player_tab.label().to_owned());
+        labels.push(player_tab.label_for(tr).to_owned());
     }
-    for media_lbl in sanctuary::SANCTUARY_MEDIA_LABELS {
-        labels.push(media_lbl.to_owned());
-    }
+    labels.push(tr.media_song.to_owned());
+    labels.push(tr.media_clip.to_owned());
     if let Some(code) = &state.listen_together.room_code {
         labels.push(code.clone());
     }
@@ -254,31 +278,41 @@ mod tests {
         let mut state = make_test_app("invariants");
         state.apply(Message::StartListenTogetherRoom);
 
-        for label in main_chrome_visible_labels(&state) {
-            let lower = label.to_ascii_lowercase();
-            assert!(
-                !lower.contains("seaow"),
-                "main chrome must NEVER display Seaow brand text, found: {label}"
-            );
-            assert_ne!(lower, "focus", "Desktop must NEVER show Mobile Focus tab");
-            assert!(
-                !lower.contains("sleep timer"),
-                "Desktop must NEVER show Sleep Timer: {label}"
-            );
-            assert!(!lower.contains("api key"), "Zero API key UI allowed: {label}");
+        for lang in ["fr", "en"] {
+            state.apply(Message::SetLanguage(lang.into()));
+            for label in main_chrome_visible_labels(&state) {
+                let lower = label.to_ascii_lowercase();
+                assert!(
+                    !lower.contains("seaow"),
+                    "main chrome ({lang}) must NEVER display Seaow brand text, found: {label}"
+                );
+                assert_ne!(lower, "focus", "Desktop ({lang}) must NEVER show Mobile Focus tab");
+                assert!(
+                    !lower.contains("sleep timer") && !lower.contains("minuteur"),
+                    "Desktop ({lang}) must NEVER show Sleep Timer: {label}"
+                );
+                assert!(
+                    !lower.contains("api key") && !lower.contains("clé api"),
+                    "Zero API key UI allowed ({lang}): {label}"
+                );
+            }
         }
 
         assert_eq!(settings::ABOUT_BRAND_TITLE, "Seaow Music");
-        assert_eq!(settings::CHECK_FOR_UPDATES_LABEL, "Check for updates");
+        assert_eq!(i18n::tr(i18n::UiLang::Fr).about_check_updates, "Rechercher des mises à jour");
+        assert_eq!(i18n::tr(i18n::UiLang::En).about_check_updates, "Check for updates");
     }
 
     #[test]
     fn settings_sections_expose_zero_ai_or_api_key_sections() {
         assert_eq!(SettingsSection::ALL.len(), 6);
-        for sec in SettingsSection::ALL {
-            let lower = sec.label().to_ascii_lowercase();
-            assert!(!lower.contains("ai"));
-            assert!(!lower.contains("api"));
+        for lang in [i18n::UiLang::Fr, i18n::UiLang::En] {
+            let tr = i18n::tr(lang);
+            for sec in SettingsSection::ALL {
+                let lower = sec.label_for(tr).to_ascii_lowercase();
+                assert!(!lower.contains("ai"));
+                assert!(!lower.contains("api"));
+            }
         }
     }
 
@@ -286,10 +320,22 @@ mod tests {
     fn full_iced_view_tree_builds_cleanly_signed_out_and_signed_in_across_all_routes_and_overlays() {
         let mut state = make_test_app("view_tree");
 
-        // Signed-out onboarding renders cleanly in Nocturne and Daylight.
-        for pref in [ThemePreference::Nocturne, ThemePreference::Daylight] {
-            state.apply(Message::SetThemePreference(pref));
-            let _ = view(&state);
+        // Signed-out onboarding renders cleanly in Nocturne and Daylight, FR and EN, across states.
+        for lang in ["fr", "en"] {
+            state.apply(Message::SetLanguage(lang.into()));
+            for pref in [ThemePreference::Nocturne, ThemePreference::Daylight] {
+                state.apply(Message::SetThemePreference(pref));
+                let _ = view(&state);
+                state.apply(Message::ToggleOnboardingPairing);
+                let _ = view(&state);
+                state.apply(Message::ToggleOnboardingManualImport);
+                let _ = view(&state);
+                state.apply(Message::StartGoogleSignIn);
+                let _ = view(&state);
+                state.apply(Message::CancelGoogleSignIn);
+                state.apply(Message::ToggleOnboardingPairing);
+                state.apply(Message::ToggleOnboardingManualImport);
+            }
         }
 
         // Simulate signed-in session with a live-shaped track for full workspace render testing.
@@ -320,70 +366,189 @@ mod tests {
         track.cover_override = Some(CoverPaletteSamples::uniform([205, 208, 212]));
         state.library.index_track(track);
 
-        for pref in [
-            ThemePreference::Nocturne,
-            ThemePreference::Daylight,
-            ThemePreference::System,
-        ] {
-            state.apply(Message::SetThemePreference(pref));
-            let _ = theme(&state);
-
-            for route in [
-                ViewRoute::Home,
-                ViewRoute::Explore,
-                ViewRoute::Library,
-                ViewRoute::LikedSongs,
-                ViewRoute::Offline,
-                ViewRoute::Podcasts,
-                ViewRoute::Collection("MPREb_probe".into()),
-                ViewRoute::Artist("UC_probe".into()),
-                ViewRoute::Search("Probe".into()),
+        for lang in ["fr", "en"] {
+            state.apply(Message::SetLanguage(lang.into()));
+            for pref in [
+                ThemePreference::Nocturne,
+                ThemePreference::Daylight,
+                ThemePreference::System,
             ] {
-                state.apply(Message::Navigate(route));
+                state.apply(Message::SetThemePreference(pref));
+                let _ = theme(&state);
+
+                for route in [
+                    ViewRoute::Home,
+                    ViewRoute::Explore,
+                    ViewRoute::Library,
+                    ViewRoute::LikedSongs,
+                    ViewRoute::Offline,
+                    ViewRoute::Podcasts,
+                    ViewRoute::Collection("MPREb_probe".into()),
+                    ViewRoute::Artist("UC_probe".into()),
+                    ViewRoute::Search("Probe".into()),
+                ] {
+                    state.apply(Message::Navigate(route));
+                    let _ = view(&state);
+                }
+
+                state.apply(Message::Navigate(ViewRoute::Library));
+                for tab in LibraryFilterTab::ALL {
+                    state.apply(Message::SelectLibraryTab(tab));
+                    let _ = view(&state);
+                }
+
+                // Track Overflow Menu, Playlist Picker, and Create Playlist modal.
+                state.apply(Message::OpenTrackOverflow("vid_test_render".into()));
                 let _ = view(&state);
-            }
-
-            state.apply(Message::Navigate(ViewRoute::Library));
-            for tab in LibraryFilterTab::ALL {
-                state.apply(Message::SelectLibraryTab(tab));
+                state.apply(Message::TogglePlaylistSave("vid_test_render".into()));
                 let _ = view(&state);
-            }
-
-            // Track Overflow Menu (`⋮`), Playlist Picker (`≣+`), and Create Playlist modal.
-            state.apply(Message::OpenTrackOverflow("vid_test_render".into()));
-            let _ = view(&state);
-            state.apply(Message::TogglePlaylistSave("vid_test_render".into()));
-            let _ = view(&state);
-            state.apply(Message::OpenCreatePlaylistModal);
-            let _ = view(&state);
-            state.apply(Message::CloseOverlay);
-
-            // Docked 340px right panel (Lyrics and Queue).
-            state.apply(Message::ToggleDockTab(DesktopPlayerTab::Lyrics));
-            let _ = view(&state);
-            state.apply(Message::ToggleDockTab(DesktopPlayerTab::Queue));
-            let _ = view(&state);
-
-            // Expanded Sanctuary over bright silver cover.
-            state.apply(Message::PlayTrackById("vid_test_render".into()));
-            state.apply(Message::SetExpandedSanctuary(true));
-            state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
-            let _ = view(&state);
-            state.apply(Message::SelectDesktopTab(DesktopPlayerTab::Queue));
-            let _ = view(&state);
-            state.apply(Message::SetExpandedSanctuary(false));
-
-            // All 6 Settings Modal sections.
-            for section in SettingsSection::ALL {
-                state.apply(Message::OpenSettings(section));
+                state.apply(Message::OpenCreatePlaylistModal);
                 let _ = view(&state);
-            }
-            state.apply(Message::CloseSettings);
+                state.apply(Message::CloseOverlay);
 
-            // Mini-Player.
-            state.apply(Message::ToggleMiniPlayer);
-            let _ = view(&state);
-            state.apply(Message::ToggleMiniPlayer);
+                // Docked 340px right panel (Lyrics and Queue).
+                state.apply(Message::ToggleDockTab(DesktopPlayerTab::Lyrics));
+                let _ = view(&state);
+                state.apply(Message::ToggleDockTab(DesktopPlayerTab::Queue));
+                let _ = view(&state);
+
+                // Expanded Sanctuary over bright silver cover.
+                state.apply(Message::PlayTrackById("vid_test_render".into()));
+                state.apply(Message::SetExpandedSanctuary(true));
+                state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
+                let _ = view(&state);
+                state.apply(Message::SelectDesktopTab(DesktopPlayerTab::Queue));
+                let _ = view(&state);
+                state.apply(Message::SetExpandedSanctuary(false));
+
+                // All 6 Settings Modal sections.
+                for section in SettingsSection::ALL {
+                    state.apply(Message::OpenSettings(section));
+                    let _ = view(&state);
+                }
+                state.apply(Message::CloseSettings);
+
+                // Mini-Player.
+                state.apply(Message::ToggleMiniPlayer);
+                let _ = view(&state);
+                state.apply(Message::ToggleMiniPlayer);
+            }
         }
+    }
+
+    #[test]
+    fn locale_resolution_defaults_to_french_and_honors_explicit_overrides() {
+        use crate::state::navigation::resolve_effective_language;
+
+        assert_eq!(resolve_effective_language("auto", "fr-FR"), "fr");
+        assert_eq!(resolve_effective_language("auto", "de-DE"), "fr");
+        assert_eq!(resolve_effective_language("auto", "en-US"), "en");
+        assert_eq!(resolve_effective_language("fr", "en-US"), "fr");
+        assert_eq!(resolve_effective_language("en", "fr-FR"), "en");
+
+        let mut state = make_test_app("locale_switch");
+        state.apply(Message::SetLanguage("fr".into()));
+        assert_eq!(state.ui_lang(), i18n::UiLang::Fr);
+        assert_eq!(state.tr().nav_home, "Accueil");
+        assert_eq!(state.tr().tab_lyrics, "Paroles");
+        assert_eq!(state.tr().tab_queue, "File d'attente");
+
+        state.apply(Message::SetLanguage("en".into()));
+        assert_eq!(state.ui_lang(), i18n::UiLang::En);
+        assert_eq!(state.tr().nav_home, "Home");
+        assert_eq!(state.tr().tab_lyrics, "Lyrics");
+        assert_eq!(state.tr().tab_queue, "Queue");
+    }
+
+    #[test]
+    fn google_signin_no_browser_fallback_auto_expands_manual_import() {
+        let mut state = make_test_app("google_fallback");
+        state.apply(Message::SetLanguage("fr".into()));
+        assert!(!state.onboarding.show_manual_import);
+
+        state.apply(Message::StartGoogleSignIn);
+        assert!(state.onboarding.google_auth_in_progress);
+        assert!(state.onboarding.google_auth_cancel.is_some());
+
+        state.apply(Message::GoogleSignInFinished(Err("CANCELLED".into())));
+        assert!(!state.onboarding.google_auth_in_progress);
+        assert!(state.onboarding.auth_error.is_none());
+        assert!(!state.onboarding.show_manual_import);
+
+        state.apply(Message::StartGoogleSignIn);
+        state.apply(Message::GoogleSignInFinished(Err("NO_BROWSER_FOUND".into())));
+        assert!(!state.onboarding.google_auth_in_progress);
+        assert!(state.onboarding.show_manual_import);
+        assert_eq!(
+            state.onboarding.auth_error.as_deref(),
+            Some(state.tr().auth_err_no_browser)
+        );
+    }
+
+    #[test]
+    fn espresso_m3_expressive_design_kit_invariants() {
+        use crate::theme::tokens::{DAYLIGHT_TOKENS, NOCTURNE_TOKENS};
+        use iced::border::Radius;
+        use iced::widget::button;
+
+        // 1. FR & EN theme selector labels display Espresso, Crema, and Systeme/System.
+        assert_eq!(i18n::tr(i18n::UiLang::Fr).theme_nocturne, "Espresso");
+        assert_eq!(i18n::tr(i18n::UiLang::Fr).theme_daylight, "Crema");
+        assert_eq!(i18n::tr(i18n::UiLang::Fr).theme_system, "Système");
+        assert_eq!(i18n::tr(i18n::UiLang::En).theme_nocturne, "Espresso");
+        assert_eq!(i18n::tr(i18n::UiLang::En).theme_daylight, "Crema");
+        assert_eq!(i18n::tr(i18n::UiLang::En).theme_system, "System");
+
+        // 2. Material 3 shape scale ordering.
+        let shape_scale = [
+            m3::M3_SHAPE_XS,
+            m3::M3_SHAPE_SM,
+            m3::M3_SHAPE_MD,
+            m3::M3_SHAPE_LG,
+            m3::M3_SHAPE_XL,
+            m3::M3_SHAPE_FULL,
+        ];
+        assert!(shape_scale.windows(2).all(|pair| pair[0] < pair[1]));
+
+        // 3. Morphing Play/Pause FAB flips from full circle (paused) to rounded square (playing).
+        for tokens in [&NOCTURNE_TOKENS, &DAYLIGHT_TOKENS] {
+            let paused = m3::m3_play_fab_style(tokens, false, false, button::Status::Active);
+            let playing = m3::m3_play_fab_style(tokens, true, false, button::Status::Active);
+            let playing_mini = m3::m3_play_fab_style(tokens, true, true, button::Status::Active);
+            assert_eq!(paused.border.radius, Radius::from(m3::M3_SHAPE_FULL));
+            assert_eq!(playing.border.radius, Radius::from(14.0));
+            assert_eq!(playing_mini.border.radius, Radius::from(10.0));
+
+            let nav_on = m3::m3_nav_item_style(tokens, true, button::Status::Active);
+            assert_eq!(nav_on.border.radius, Radius::from(m3::M3_SHAPE_FULL));
+            assert_eq!(
+                nav_on.text_color,
+                rgb_to_iced(tokens.on_secondary_container, 1.0)
+            );
+
+            let chip_on = m3::m3_filter_chip_style(tokens, true, button::Status::Active);
+            let chip_off = m3::m3_filter_chip_style(tokens, false, button::Status::Active);
+            assert_eq!(chip_on.border.radius, Radius::from(m3::M3_SHAPE_SM));
+            assert_eq!(chip_off.border.width, 1.0);
+
+            let err_btn = m3::m3_error_button_style(tokens, button::Status::Active);
+            assert_eq!(err_btn.text_color, rgb_to_iced(tokens.on_error, 1.0));
+
+            let _ = m3::m3_switch_widget(tokens, true, Message::ToggleCrossfade);
+            let _ = m3::m3_switch_widget(tokens, false, Message::ToggleCrossfade);
+        }
+
+        // 4. Custom Espresso / Crema iced Theme palettes match canonical backgrounds.
+        let mut state = make_test_app("espresso_theme");
+        state.apply(Message::SetThemePreference(ThemePreference::Nocturne));
+        assert_eq!(
+            theme(&state).palette().background,
+            rgb_to_iced(NOCTURNE_TOKENS.background, 1.0)
+        );
+        state.apply(Message::SetThemePreference(ThemePreference::Daylight));
+        assert_eq!(
+            theme(&state).palette().background,
+            rgb_to_iced(DAYLIGHT_TOKENS.background, 1.0)
+        );
     }
 }

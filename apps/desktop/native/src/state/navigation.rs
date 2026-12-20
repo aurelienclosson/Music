@@ -1,5 +1,7 @@
-//! Desktop view routing, Back/Forward navigation history, 7-tab Library filter state, and
-//! Settings modal section identifiers.
+//! Desktop view routing, Back/Forward navigation history, 7-tab Library filter state,
+//! Settings modal section identifiers, and OS hostname/locale detection.
+
+use crate::ui::i18n::UiStrings;
 
 /// Primary destination views inside the single-process Desktop shell.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -36,11 +38,11 @@ impl ExploreSection {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
         match self {
-            Self::Explore => "Explore",
-            Self::NewReleases => "New Releases",
-            Self::Charts => "Charts",
+            Self::Explore => tr.explore_tab_explore,
+            Self::NewReleases => tr.explore_tab_new,
+            Self::Charts => tr.explore_tab_charts,
         }
     }
 }
@@ -69,15 +71,15 @@ impl LibraryFilterTab {
         Self::Downloaded,
     ];
 
-    pub const fn label(self) -> &'static str {
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Playlists => "Playlists",
-            Self::Albums => "Albums",
-            Self::Songs => "Songs",
-            Self::Artists => "Artists",
-            Self::Podcasts => "Podcasts",
-            Self::Downloaded => "Downloaded",
+            Self::All => tr.lib_tab_all,
+            Self::Playlists => tr.lib_tab_playlists,
+            Self::Albums => tr.lib_tab_albums,
+            Self::Songs => tr.lib_tab_songs,
+            Self::Artists => tr.lib_tab_artists,
+            Self::Podcasts => tr.lib_tab_podcasts,
+            Self::Downloaded => tr.lib_tab_downloaded,
         }
     }
 }
@@ -107,14 +109,14 @@ impl SettingsSection {
         Self::About,
     ];
 
-    pub const fn label(self) -> &'static str {
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
         match self {
-            Self::Appearance => "Appearance",
-            Self::Sound => "Sound",
-            Self::Connections => "Connections",
-            Self::WindowAndSystem => "Window & System",
-            Self::Offline => "Offline",
-            Self::About => "About",
+            Self::Appearance => tr.sec_appearance,
+            Self::Sound => tr.sec_sound,
+            Self::Connections => tr.sec_connections,
+            Self::WindowAndSystem => tr.sec_system,
+            Self::Offline => tr.sec_offline,
+            Self::About => tr.sec_about,
         }
     }
 }
@@ -260,3 +262,66 @@ fn sanitize_hostname(raw: &str) -> String {
         cleaned
     }
 }
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+}
+
+/// Detects the OS UI language (`"en"` when the system locale starts with English, otherwise `"fr"`).
+pub fn detect_os_language() -> String {
+    #[cfg(windows)]
+    {
+        let mut buf = [0u16; 85];
+        // SAFETY: `buf` is a writable UTF-16 buffer of length 85 (`LOCALE_NAME_MAX_LENGTH`).
+        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 0 {
+            let slice_len = (len as usize).min(buf.len()).saturating_sub(1);
+            let locale = String::from_utf16_lossy(&buf[..slice_len]).to_ascii_lowercase();
+            if locale.starts_with("en") {
+                return "en".to_owned();
+            }
+            return "fr".to_owned();
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                let lower = val.trim().to_ascii_lowercase();
+                if lower.is_empty()
+                    || lower == "c"
+                    || lower.starts_with("c.")
+                    || lower == "posix"
+                    || lower.starts_with("posix.")
+                {
+                    continue;
+                }
+                if lower.starts_with("en") {
+                    return "en".to_owned();
+                }
+                return "fr".to_owned();
+            }
+        }
+    }
+
+    "fr".to_owned()
+}
+
+/// Resolves persisted user preference (`"auto"`, `"fr"`, `"en"`) against the detected OS language.
+pub fn resolve_effective_language(preference: &str, os_language: &str) -> String {
+    match preference.trim().to_ascii_lowercase().as_str() {
+        "fr" => "fr".to_owned(),
+        "en" => "en".to_owned(),
+        _ => {
+            if os_language.trim().to_ascii_lowercase().starts_with("en") {
+                "en".to_owned()
+            } else {
+                "fr".to_owned()
+            }
+        }
+    }
+}
+

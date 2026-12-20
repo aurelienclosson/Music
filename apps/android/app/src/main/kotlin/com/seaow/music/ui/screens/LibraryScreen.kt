@@ -1,8 +1,6 @@
 package com.seaow.music.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,11 +19,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,15 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seaow.music.bridge.FfiItemKind
 import com.seaow.music.bridge.FfiTrack
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.seaowOpticalPillPadding
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.LibraryUiState
 import com.seaow.music.ui.components.SeaowArtworkImage
@@ -57,10 +62,11 @@ import com.seaow.music.ui.toTrackRowItem
 import java.util.Locale
 
 /**
- * Live Mobile Library screen (`Bibliothèque`, Penpot `Seaow Music · Mobile UI`).
+ * Live Mobile Library screen (`Bibliothèque`, Espresso × Material 3 Expressive).
  *
- * Wired directly to `FfiSeaowRuntime.libraryJson(...)`, `playlistTracksJson("LM")`, real `.seao` v2
- * `offlineSnapshotJson()`, and inline `playlistCreate(...)` dialog.
+ * Uses M3 [FilledTonalButton] header actions, M3 [FilterChip] (`secondaryContainer`),
+ * M3 [ElevatedCard] pinned collections, M3 [Card] entries, and M3 [AlertDialog] with
+ * [OutlinedTextField] for inline playlist creation.
  */
 private enum class LibraryFilterTab(val label: String) {
     ALL("Tout"),
@@ -85,9 +91,10 @@ fun LibraryScreen(
     onOpenTrackOverflow: (SeaowTrackRowItem) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    bottomContentPaddingDp: Int = 156
+    bottomContentPaddingDp: Int = 164
 ) {
     val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     var selectedTab by rememberSaveable { mutableStateOf(LibraryFilterTab.ALL) }
     var createDialogOpen by remember { mutableStateOf(false) }
     var createDraft by remember { mutableStateOf("") }
@@ -104,7 +111,7 @@ fun LibraryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background.toComposeColor())
+            .background(colorScheme.background)
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = bottomContentPaddingDp.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -120,41 +127,35 @@ fun LibraryScreen(
                 Text(
                     text = "Bibliothèque",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary.toComposeColor()
+                    color = colorScheme.onSurface
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.accentCrimsonSoft.toComposeColor())
-                            .clickable(role = Role.Button) {
-                                createDraft = ""
-                                createDialogOpen = true
-                            }
-                            .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                        contentAlignment = Alignment.Center
+                    FilledTonalButton(
+                        onClick = {
+                            createDraft = ""
+                            createDialogOpen = true
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.primaryContainer,
+                            contentColor = colorScheme.onPrimaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
                     ) {
-                        Text(
-                            text = "+ Playlist",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.accentCrimson.toComposeColor()
-                        )
+                        Text(text = "+ Playlist", style = MaterialTheme.typography.labelLarge)
                     }
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.surfaceContainer.toComposeColor())
-                            .clickable(role = Role.Button, onClick = onOpenSettings)
-                            .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                        contentAlignment = Alignment.Center
+                    FilledTonalButton(
+                        onClick = onOpenSettings,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            contentColor = colorScheme.onSurface
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
                     ) {
-                        Text(
-                            text = "Paramètres",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.inkPrimary.toComposeColor()
-                        )
+                        Text(text = "Paramètres", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -170,26 +171,25 @@ fun LibraryScreen(
             ) {
                 LibraryFilterTab.entries.forEach { tab ->
                     val active = tab == selectedTab
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (active) palette.inkPrimary.toComposeColor()
-                                else palette.surfaceContainer.toComposeColor()
-                            )
-                            .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Tab) { selectedTab = tab }
-                            .seaowOpticalPillPadding(horizontalDp = 16f, verticalDp = 9f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (active) palette.background.toComposeColor()
-                            else palette.inkPrimary.toComposeColor()
-                        )
-                    }
+                    FilterChip(
+                        selected = active,
+                        onClick = { selectedTab = tab },
+                        label = { Text(text = tab.label, style = MaterialTheme.typography.labelLarge) },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = colorScheme.surfaceContainer,
+                            labelColor = colorScheme.onSurface,
+                            selectedContainerColor = colorScheme.secondaryContainer,
+                            selectedLabelColor = colorScheme.onSecondaryContainer
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = active,
+                            borderColor = colorScheme.outlineVariant,
+                            selectedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
+                    )
                 }
             }
         }
@@ -204,6 +204,7 @@ fun LibraryScreen(
                 PinnedLibraryCard(
                     title = "Titres likés",
                     subtitle = "${likedTracks.size} titres",
+                    iconContainerColor = colorScheme.primaryContainer,
                     onClick = { selectedTab = LibraryFilterTab.LIKED }
                 ) {
                     SeaowIcons.Heart(liked = true, size = 22.dp)
@@ -212,6 +213,7 @@ fun LibraryScreen(
                 PinnedLibraryCard(
                     title = "Hors ligne (.seao v2)",
                     subtitle = "${offlineTracks.size} titres · $offlineMb",
+                    iconContainerColor = palette.accentSuccessSoft.toComposeColor(),
                     onClick = { selectedTab = LibraryFilterTab.OFFLINE }
                 ) {
                     SeaowIcons.DownloadDone(size = 22.dp)
@@ -222,7 +224,7 @@ fun LibraryScreen(
         if (libraryState.loading && collections.isEmpty() && likedTracks.isEmpty() && offlineTracks.isEmpty()) {
             item(key = "libLoading") {
                 Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+                    CircularProgressIndicator(color = colorScheme.primary)
                 }
             }
         }
@@ -281,7 +283,7 @@ fun LibraryScreen(
                         else -> "Titres récents"
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    color = palette.inkPrimary.toComposeColor(),
+                    color = colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
@@ -295,7 +297,7 @@ fun LibraryScreen(
                             "Aucun titre dans cette section."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkSecondary.toComposeColor(),
+                        color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
@@ -323,48 +325,48 @@ fun LibraryScreen(
     if (createDialogOpen) {
         AlertDialog(
             onDismissRequest = { createDialogOpen = false },
-            containerColor = palette.surfaceElevated.toComposeColor(),
-            title = { Text("Nouvelle playlist", color = palette.inkPrimary.toComposeColor()) },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text("Nouvelle playlist", color = colorScheme.onSurface) },
             text = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    if (createDraft.isEmpty()) {
+                OutlinedTextField(
+                    value = createDraft,
+                    onValueChange = { createDraft = it },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    placeholder = {
                         Text(
                             text = "Titre de la playlist…",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = palette.inkMuted.toComposeColor()
+                            color = colorScheme.onSurfaceVariant
                         )
-                    }
-                    BasicTextField(
-                        value = createDraft,
-                        onValueChange = { createDraft = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary.toComposeColor()),
-                        cursorBrush = SolidColor(palette.accentCrimson.toComposeColor()),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = colorScheme.surfaceContainer,
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outlineVariant,
+                        cursorColor = colorScheme.primary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
-                TextButton(
+                Button(
                     enabled = createDraft.isNotBlank(),
                     onClick = {
                         val name = createDraft.trim()
                         createDialogOpen = false
                         onCreatePlaylist(name)
-                    }
+                    },
+                    shape = CircleShape
                 ) {
-                    Text("Créer", color = palette.accentCrimson.toComposeColor())
+                    Text("Créer")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { createDialogOpen = false }) {
-                    Text("Annuler", color = palette.inkSecondary.toComposeColor())
+                    Text("Annuler", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -375,47 +377,50 @@ fun LibraryScreen(
 private fun PinnedLibraryCard(
     title: String,
     subtitle: String,
+    iconContainerColor: Color,
     onClick: () -> Unit,
     leadingIcon: @Composable () -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(shape)
-            .background(palette.surfaceElevated.toComposeColor())
-            .border(1.dp, palette.borderHairline.toComposeColor(), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val colorScheme = MaterialTheme.colorScheme
+    ElevatedCard(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.elevatedCardColors(containerColor = colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.surfaceContainerHigh.toComposeColor()),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .heightIn(min = 66.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            leadingIcon()
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.inkPrimary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.inkSecondary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(iconContainerColor),
+                contentAlignment = Alignment.Center
+            ) {
+                leadingIcon()
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -427,52 +432,54 @@ private fun LibraryEntryRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = SeaowTheme.palette
-    val shape = RoundedCornerShape(16.dp)
+    val colorScheme = MaterialTheme.colorScheme
     val isArtist = entry.kind == FfiItemKind.ARTIST || entry.kind == FfiItemKind.PROFILE
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clip(shape)
-            .background(palette.surfaceContainerLow.toComposeColor())
-            .border(1.dp, palette.borderHairline.toComposeColor(), shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Card(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
+        modifier = modifier.fillMaxWidth()
     ) {
-        SeaowArtworkImage(
-            coverUrl = entry.cover,
-            hue = stableHueForId(entry.id),
-            contentDescription = entry.title,
-            cornerRadiusDp = if (isArtist) 999 else 11,
-            modifier = Modifier.size(46.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.inkPrimary.toComposeColor(),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 62.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SeaowArtworkImage(
+                coverUrl = entry.cover,
+                hue = stableHueForId(entry.id),
+                contentDescription = entry.title,
+                cornerRadiusDp = if (isArtist) 999 else 12,
+                modifier = Modifier.size(46.dp)
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (isDownloaded) {
-                    SeaowIcons.DownloadDone(size = 14.dp)
-                }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.subtitle.ifBlank { entry.artist.ifBlank { "Collection" } },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.inkSecondary.toComposeColor(),
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isDownloaded) {
+                        SeaowIcons.DownloadDone(size = 14.dp)
+                    }
+                    Text(
+                        text = entry.subtitle.ifBlank { entry.artist.ifBlank { "Collection" } },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            Text("›", style = MaterialTheme.typography.headlineSmall, color = colorScheme.onSurfaceVariant)
         }
-        Text("›", style = MaterialTheme.typography.headlineSmall, color = palette.inkMuted.toComposeColor())
     }
 }

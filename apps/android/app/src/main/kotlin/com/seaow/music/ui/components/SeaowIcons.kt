@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,21 +35,24 @@ import com.seaow.music.theme.seaowOpticalPlayOffset
 import com.seaow.music.theme.toComposeColor
 
 /**
- * Unified vector icon language for Seaow Music Native Android (Jetpack Compose).
+ * Unified vector icon language for Seaow Music Native Android (Jetpack Compose × Material 3 Expressive).
  *
- * Implements the non-negotiable Seaow icon invariants (`CONTRIBUTING.md` & `MobileStatusIcon.svelte`):
- * - **`download-done`** ([SeaowDownloadDoneIcon]): green `$accent-success` arrow/tray + solid green
- *   circular badge + crisp white checkmark (`#FFFFFF`).
- * - **`playlist-done`** ([SeaowPlaylistDoneIcon]): green `$accent-success` list lines + solid green
- *   circular badge + crisp white checkmark (`#FFFFFF`), contrasted against neutral [SeaowListPlusIcon].
+ * Implements the non-negotiable Seaow icon invariants:
+ * - **`download-done`** ([DownloadDone]): `$accent-success` arrow/tray + solid success circular badge
+ *   + high-contrast WCAG AA checkmark.
+ * - **`playlist-done`** ([PlaylistDone]): `$accent-success` list lines + solid success circular badge
+ *   + high-contrast WCAG AA checkmark, contrasted against neutral [ListPlus].
  * - Zero dependency on bulky icon font packs or missing Unicode glyphs.
  */
 object SeaowIcons {
-    private val BadgeCheckWhite = Color(0xFFFFFFFF)
+    private val BadgeCheckLight = Color(0xFFFFFFFF)
+    private val BadgeCheckDark = Color(0xFF0E2918)
 
     @Composable
     fun DownloadDone(modifier: Modifier = Modifier, size: Dp = 20.dp) {
-        val success = SeaowTheme.palette.accentSuccess.toComposeColor()
+        val palette = SeaowTheme.palette
+        val success = palette.accentSuccess.toComposeColor()
+        val checkInk = if (palette.isDark) BadgeCheckDark else BadgeCheckLight
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
             val stroke = Stroke(width = 2.1f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -65,7 +69,14 @@ object SeaowIcons {
                 lineTo(11.5f * s, 18.5f * s)
             }
             drawPath(arrow, color = success, style = stroke)
-            drawSuccessBadge(centerX = 17.5f * s, centerY = 17.5f * s, radius = 5.5f * s, scale = s, badgeColor = success)
+            drawSuccessBadge(
+                centerX = 17.5f * s,
+                centerY = 17.5f * s,
+                radius = 5.5f * s,
+                scale = s,
+                badgeColor = success,
+                checkColor = checkInk
+            )
         }
     }
 
@@ -73,7 +84,7 @@ object SeaowIcons {
     fun DownloadIdle(
         modifier: Modifier = Modifier,
         size: Dp = 20.dp,
-        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -96,14 +107,23 @@ object SeaowIcons {
 
     @Composable
     fun PlaylistDone(modifier: Modifier = Modifier, size: Dp = 20.dp) {
-        val success = SeaowTheme.palette.accentSuccess.toComposeColor()
+        val palette = SeaowTheme.palette
+        val success = palette.accentSuccess.toComposeColor()
+        val checkInk = if (palette.isDark) BadgeCheckDark else BadgeCheckLight
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
             val strokeWidth = 2.15f * s
             drawLine(success, Offset(3.75f * s, 6.5f * s), Offset(18.25f * s, 6.5f * s), strokeWidth, StrokeCap.Round)
             drawLine(success, Offset(3.75f * s, 11.5f * s), Offset(15.25f * s, 11.5f * s), strokeWidth, StrokeCap.Round)
             drawLine(success, Offset(3.75f * s, 16.5f * s), Offset(11.25f * s, 16.5f * s), strokeWidth, StrokeCap.Round)
-            drawSuccessBadge(centerX = 17.5f * s, centerY = 17.25f * s, radius = 5.5f * s, scale = s, badgeColor = success)
+            drawSuccessBadge(
+                centerX = 17.5f * s,
+                centerY = 17.25f * s,
+                radius = 5.5f * s,
+                scale = s,
+                badgeColor = success,
+                checkColor = checkInk
+            )
         }
     }
 
@@ -111,7 +131,7 @@ object SeaowIcons {
     fun ListPlus(
         modifier: Modifier = Modifier,
         size: Dp = 20.dp,
-        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -131,9 +151,9 @@ object SeaowIcons {
         size: Dp = 20.dp
     ) {
         val color = if (liked) {
-            SeaowTheme.palette.accentHeart.toComposeColor()
+            MaterialTheme.colorScheme.primary
         } else {
-            SeaowTheme.palette.inkSecondary.toComposeColor()
+            MaterialTheme.colorScheme.onSurfaceVariant
         }
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -163,7 +183,7 @@ object SeaowIcons {
     fun MoreVertical(
         modifier: Modifier = Modifier,
         size: Dp = 20.dp,
-        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -179,7 +199,7 @@ object SeaowIcons {
         playing: Boolean,
         modifier: Modifier = Modifier,
         size: Dp = 28.dp,
-        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurface
     ) {
         val opticalModifier = if (playing) modifier.size(size) else modifier.seaowOpticalPlayOffset(size).size(size)
         Canvas(modifier = opticalModifier) {
@@ -217,7 +237,7 @@ object SeaowIcons {
         forward: Boolean,
         modifier: Modifier = Modifier,
         size: Dp = 24.dp,
-        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurface
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -247,7 +267,7 @@ object SeaowIcons {
     fun ChevronDown(
         modifier: Modifier = Modifier,
         size: Dp = 22.dp,
-        tint: Color = SeaowTheme.palette.inkPrimary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurface
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -264,7 +284,7 @@ object SeaowIcons {
     fun Close(
         modifier: Modifier = Modifier,
         size: Dp = 18.dp,
-        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -278,7 +298,7 @@ object SeaowIcons {
     fun Check(
         modifier: Modifier = Modifier,
         size: Dp = 18.dp,
-        tint: Color = SeaowTheme.palette.accentCrimson.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.primary
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -292,11 +312,25 @@ object SeaowIcons {
     }
 
     @Composable
+    fun Search(
+        modifier: Modifier = Modifier,
+        size: Dp = 18.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.1f * s, cap = StrokeCap.Round)
+            drawCircle(tint, radius = 6.8f * s, center = Offset(10.6f * s, 10.6f * s), style = stroke)
+            drawLine(tint, Offset(15.6f * s, 15.6f * s), Offset(20.2f * s, 20.2f * s), 2.2f * s, StrokeCap.Round)
+        }
+    }
+
+    @Composable
     fun DeviceGlyph(
         kind: String,
         modifier: Modifier = Modifier,
         size: Dp = 18.dp,
-        tint: Color = SeaowTheme.palette.inkSecondary.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
     ) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
@@ -329,7 +363,7 @@ object SeaowIcons {
     fun EqualizerBars(
         playing: Boolean,
         modifier: Modifier = Modifier,
-        tint: Color = SeaowTheme.palette.accentCrimson.toComposeColor()
+        tint: Color = MaterialTheme.colorScheme.primary
     ) {
         val transition = rememberInfiniteTransition(label = "seaowEqBars")
         val barA by transition.animateFloat(
@@ -376,7 +410,8 @@ object SeaowIcons {
         centerY: Float,
         radius: Float,
         scale: Float,
-        badgeColor: Color
+        badgeColor: Color,
+        checkColor: Color
     ) {
         drawCircle(color = badgeColor, radius = radius, center = Offset(centerX, centerY))
         val check = Path().apply {
@@ -386,7 +421,7 @@ object SeaowIcons {
         }
         drawPath(
             path = check,
-            color = BadgeCheckWhite,
+            color = checkColor,
             style = Stroke(width = 2.0f * scale, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }

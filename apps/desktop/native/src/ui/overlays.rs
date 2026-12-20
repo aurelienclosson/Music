@@ -1,7 +1,7 @@
 //! Interactive contextual modal overlays (`src/ui/overlays.rs`):
-//! - Track Overflow Menu (`⋮`): Play Next, Add to Queue, Add to Playlist, Go to Album/Artist,
+//! - Track Overflow Menu: Play Next, Add to Queue, Add to Playlist, Go to Album/Artist,
 //!   and Download Offline (`.seao` v2).
-//! - Playlist Picker (`≣+`): live `playlists_for` membership toggles + inline Create & Add.
+//! - Playlist Picker: live `playlists_for` membership toggles + inline Create & Add.
 //! - Create / Rename / Delete Playlist modals wired to `SeaowRuntime`.
 
 use iced::widget::{
@@ -11,9 +11,12 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use super::artwork::cover_art;
+use super::icons::{icon_rgb, Icon};
 use super::widgets::{
-    floating_dock_style, ghost_button_style, primary_cta_button_style, search_input_style,
-    INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    ghost_button_style, m3_dialog_style, m3_error_button_style, m3_filled_button_style,
+    m3_icon_button_style, m3_segmented_group_style, m3_segmented_item_style, m3_text_button_style,
+    search_input_style, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
+    M3_SHAPE_MD, M3_SHAPE_SM, M3_SHAPE_XL,
 };
 use crate::state::library::OverlayModal;
 use crate::state::navigation::ViewRoute;
@@ -22,6 +25,7 @@ use crate::theme::rgb_to_iced;
 
 /// Renders the active contextual modal overlay above the main Desktop workspace.
 pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Message> {
+    let tr = state.tr();
     let card: Element<'a, Message> = match modal {
         OverlayModal::TrackOverflow { track } => track_overflow_card(state, track),
         OverlayModal::PlaylistPicker {
@@ -30,7 +34,14 @@ pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Mes
             choices,
             new_playlist_title,
             error,
-        } => playlist_picker_card(state, track, *loading, choices, new_playlist_title, error.as_deref()),
+        } => playlist_picker_card(
+            state,
+            track,
+            *loading,
+            choices,
+            new_playlist_title,
+            error.as_deref(),
+        ),
         OverlayModal::CreatePlaylist {
             title,
             description,
@@ -39,8 +50,8 @@ pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Mes
             error,
         } => playlist_editor_card(
             state,
-            "New Playlist",
-            "Create",
+            tr.playlist_new_title,
+            tr.playlist_create_cta,
             title,
             description,
             Some(privacy),
@@ -55,8 +66,8 @@ pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Mes
             ..
         } => playlist_editor_card(
             state,
-            "Edit Playlist",
-            "Save Changes",
+            tr.playlist_edit_title,
+            tr.playlist_save_cta,
             title,
             description,
             None,
@@ -77,7 +88,7 @@ pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Mes
             .center_x(Length::Fill)
             .center_y(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.54))),
+                background: Some(Background::Color(Color::from_rgba(0.06, 0.04, 0.03, 0.58))),
                 border: Border {
                     radius: 0.0.into(),
                     width: 0.0,
@@ -92,21 +103,16 @@ pub fn view<'a>(state: &'a AppState, modal: &'a OverlayModal) -> Element<'a, Mes
 
 fn menu_action_btn<'a>(
     state: &AppState,
-    glyph: &'static str,
+    kind: Icon,
     label: String,
     msg: Message,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
     button(
         row![
-            container(
-                text(glyph)
-                    .size(14)
-                    .font(INTER_SEMIBOLD)
-                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
-            )
-            .width(Length::Fixed(22.0))
-            .center_x(Length::Fixed(22.0)),
+            container(icon_rgb(kind, 15.0, tokens.on_surface_variant))
+                .width(Length::Fixed(22.0))
+                .center_x(Length::Fixed(22.0)),
             text(label)
                 .size(13)
                 .font(INTER_MEDIUM)
@@ -118,7 +124,7 @@ fn menu_action_btn<'a>(
     .on_press(msg)
     .width(Length::Fill)
     .padding([9, 12])
-    .style(move |_, status| ghost_button_style(tokens, false, 10.0, status))
+    .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_MD, status))
     .into()
 }
 
@@ -127,6 +133,7 @@ fn track_overflow_card<'a>(
     track: &'a crate::state::player::TrackItem,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let downloaded = state.library.is_downloaded(&track.id);
     let downloading = state.library.is_downloading(&track.id);
 
@@ -137,7 +144,7 @@ fn track_overflow_card<'a>(
             track.cover_samples(),
             44.0,
             44.0,
-            8.0
+            M3_SHAPE_SM
         ),
         column![
             text(track.title.clone())
@@ -151,10 +158,10 @@ fn track_overflow_card<'a>(
         ]
         .spacing(2),
         horizontal_space(),
-        button(text("\u{00d7}").size(16))
+        button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))
             .on_press(Message::CloseOverlay)
-            .padding([4, 9])
-            .style(move |_, status| ghost_button_style(tokens, false, 8.0, status)),
+            .padding([6, 8])
+            .style(move |_, status| m3_icon_button_style(tokens, false, status)),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -162,56 +169,60 @@ fn track_overflow_card<'a>(
     let mut actions = Column::new().spacing(4);
     actions = actions.push(menu_action_btn(
         state,
-        "\u{21b3}",
-        "Play Next".into(),
+        Icon::PlayNext,
+        tr.menu_play_next.to_owned(),
         Message::PlayNextInQueue(track.id.clone()),
     ));
     actions = actions.push(menu_action_btn(
         state,
-        "+",
-        "Add to Queue".into(),
+        Icon::Plus,
+        tr.menu_add_queue.to_owned(),
         Message::AddTrackToQueue(track.id.clone()),
     ));
     actions = actions.push(menu_action_btn(
         state,
-        "\u{2263}+",
-        "Add to Playlist".into(),
+        Icon::PlaylistAdd,
+        tr.menu_add_playlist.to_owned(),
         Message::TogglePlaylistSave(track.id.clone()),
     ));
     if !track.album_id.is_empty() {
         actions = actions.push(menu_action_btn(
             state,
-            "\u{25ce}",
-            "Go to Album".into(),
+            Icon::Album,
+            tr.menu_go_album.to_owned(),
             Message::Navigate(ViewRoute::Collection(track.album_id.clone())),
         ));
     }
     if !track.artist_id.is_empty() {
         actions = actions.push(menu_action_btn(
             state,
-            "\u{25c9}",
-            "Go to Artist".into(),
+            Icon::User,
+            tr.menu_go_artist.to_owned(),
             Message::Navigate(ViewRoute::Artist(track.artist_id.clone())),
         ));
     }
     let dl_label = if downloading {
-        "Downloading (.seao v2)\u{2026}".to_owned()
+        tr.menu_downloading.to_owned()
     } else if downloaded {
-        "Remove Offline Download".to_owned()
+        tr.menu_remove_offline.to_owned()
     } else {
-        "Download Offline".to_owned()
+        tr.menu_download_offline.to_owned()
     };
     actions = actions.push(menu_action_btn(
         state,
-        if downloaded { "\u{2713}" } else { "\u{2193}" },
+        if downloaded {
+            Icon::Check
+        } else {
+            Icon::Download
+        },
         dl_label,
         Message::ToggleOfflineDownload(track.id.clone()),
     ));
 
     container(column![header, Space::with_height(6), actions].spacing(6))
-        .width(Length::Fixed(348.0))
-        .padding(16)
-        .style(move |_| floating_dock_style(tokens, 18.0))
+        .width(Length::Fixed(352.0))
+        .padding(18)
+        .style(move |_| m3_dialog_style(tokens, M3_SHAPE_XL))
         .into()
 }
 
@@ -224,9 +235,10 @@ fn playlist_picker_card<'a>(
     error: Option<&'a str>,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let header = row![
         column![
-            text("Add to Playlist")
+            text(tr.menu_add_playlist)
                 .size(16)
                 .font(INTER_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
@@ -236,20 +248,20 @@ fn playlist_picker_card<'a>(
         ]
         .spacing(2),
         horizontal_space(),
-        button(text("\u{00d7}").size(16))
+        button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))
             .on_press(Message::CloseOverlay)
-            .padding([4, 9])
-            .style(move |_, status| ghost_button_style(tokens, false, 8.0, status)),
+            .padding([6, 8])
+            .style(move |_, status| m3_icon_button_style(tokens, false, status)),
     ]
     .align_y(Alignment::Center);
 
     let list_body: Element<'a, Message> = if loading {
-        text("Loading playlists\u{2026}")
+        text(tr.picker_loading)
             .size(12.5)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
             .into()
     } else if choices.is_empty() {
-        text("No playlists found yet. Create one below.")
+        text(tr.picker_empty)
             .size(12.5)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
             .into()
@@ -259,19 +271,19 @@ fn playlist_picker_card<'a>(
             let contains = choice.contains;
             let pid = choice.id.clone();
             let tid = track.id.clone();
+            let title_ink = if contains {
+                rgb_to_iced(tokens.on_secondary_container, 1.0)
+            } else {
+                rgb_to_iced(tokens.on_surface, 1.0)
+            };
             col = col.push(
                 button(
                     row![
-                        container(
-                            text(if contains { "\u{2713}" } else { "+" })
-                                .size(11.5)
-                                .font(INTER_BOLD)
-                                .color(if contains {
-                                    Color::WHITE
-                                } else {
-                                    rgb_to_iced(tokens.on_surface_variant, 1.0)
-                                }),
-                        )
+                        container(if contains {
+                            icon_rgb(Icon::Check, 12.0, tokens.on_primary)
+                        } else {
+                            icon_rgb(Icon::Plus, 12.0, tokens.on_surface_variant)
+                        })
                         .width(Length::Fixed(22.0))
                         .height(Length::Fixed(22.0))
                         .center_x(Length::Fixed(22.0))
@@ -283,7 +295,7 @@ fn playlist_picker_card<'a>(
                                 rgb_to_iced(tokens.surface_container_highest, 1.0)
                             })),
                             border: Border {
-                                radius: 11.0.into(),
+                                radius: M3_SHAPE_FULL.into(),
                                 width: 0.0,
                                 color: Color::TRANSPARENT,
                             },
@@ -292,7 +304,7 @@ fn playlist_picker_card<'a>(
                         text(choice.title.clone())
                             .size(13)
                             .font(if contains { INTER_SEMIBOLD } else { INTER_MEDIUM })
-                            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+                            .color(title_ink),
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -304,24 +316,24 @@ fn playlist_picker_card<'a>(
                 })
                 .width(Length::Fill)
                 .padding([7, 10])
-                .style(move |_, status| ghost_button_style(tokens, contains, 10.0, status)),
+                .style(move |_, status| ghost_button_style(tokens, contains, M3_SHAPE_MD, status)),
             );
         }
         scrollable(col).height(Length::Fixed(220.0)).into()
     };
 
-    let new_input = text_input("New playlist title\u{2026}", new_title)
+    let new_input = text_input(tr.picker_new_placeholder, new_title)
         .on_input(Message::PlaylistPickerNewTitleChanged)
         .on_submit(Message::CreatePlaylistWithTrack(track.id.clone()))
         .size(12.5)
-        .padding([7, 11])
+        .padding([8, 12])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
 
     let create_btn = {
-        let b = button(text("Create & Add").size(12).font(INTER_BOLD))
-            .padding([7, 12])
-            .style(move |_, status| primary_cta_button_style(tokens, 10.0, status));
+        let b = button(text(tr.picker_create_add).size(12).font(INTER_BOLD))
+            .padding([8, 14])
+            .style(move |_, status| m3_filled_button_style(tokens, status));
         if new_title.trim().is_empty() {
             b
         } else {
@@ -347,9 +359,9 @@ fn playlist_picker_card<'a>(
     }
 
     container(content)
-        .width(Length::Fixed(400.0))
-        .padding(18)
-        .style(move |_| floating_dock_style(tokens, 18.0))
+        .width(Length::Fixed(404.0))
+        .padding(20)
+        .style(move |_| m3_dialog_style(tokens, M3_SHAPE_XL))
         .into()
 }
 
@@ -365,56 +377,65 @@ fn playlist_editor_card<'a>(
     error: Option<&'a str>,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let header = row![
         text(heading)
             .size(16)
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
-        button(text("\u{00d7}").size(16))
+        button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))
             .on_press(Message::CloseOverlay)
-            .padding([4, 9])
-            .style(move |_, status| ghost_button_style(tokens, false, 8.0, status)),
+            .padding([6, 8])
+            .style(move |_, status| m3_icon_button_style(tokens, false, status)),
     ]
     .align_y(Alignment::Center);
 
-    let title_input = text_input("Playlist title", title)
+    let title_input = text_input(tr.playlist_title_placeholder, title)
         .on_input(Message::PlaylistModalTitleChanged)
         .on_submit(Message::SubmitPlaylistModal)
         .size(13)
-        .padding([8, 12])
+        .padding([8, 14])
         .style(move |_, status| search_input_style(tokens, status));
 
-    let desc_input = text_input("Description (optional)", description)
+    let desc_input = text_input(tr.playlist_desc_placeholder, description)
         .on_input(Message::PlaylistModalDescriptionChanged)
         .size(12.5)
-        .padding([8, 12])
+        .padding([8, 14])
         .style(move |_, status| search_input_style(tokens, status));
 
     let mut body = column![header, title_input, desc_input].spacing(10);
 
     if let Some(current_priv) = privacy {
-        let mut priv_row = Row::new().spacing(8);
-        for opt in ["PRIVATE", "UNLISTED", "PUBLIC"] {
-            let active = current_priv.eq_ignore_ascii_case(opt);
+        let mut priv_row = Row::new().spacing(4).align_y(Alignment::Center);
+        for (value, label) in [
+            ("PRIVATE", tr.privacy_private),
+            ("UNLISTED", tr.privacy_unlisted),
+            ("PUBLIC", tr.privacy_public),
+        ] {
+            let active = current_priv.eq_ignore_ascii_case(value);
             priv_row = priv_row.push(
                 button(
-                    text(opt)
-                        .size(11.5)
-                        .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+                    container(
+                        text(label)
+                            .size(11.5)
+                            .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+                    )
+                    .width(Length::Fill)
+                    .center_x(Length::Fill),
                 )
-                .on_press(Message::PlaylistModalPrivacyChanged(opt.to_owned()))
-                .padding([6, 12])
-                .style(move |_, status| {
-                    if active {
-                        primary_cta_button_style(tokens, 12.0, status)
-                    } else {
-                        ghost_button_style(tokens, false, 12.0, status)
-                    }
-                }),
+                .on_press(Message::PlaylistModalPrivacyChanged(value.to_owned()))
+                .width(Length::FillPortion(1))
+                .padding([6, 10])
+                .style(move |_, status| m3_segmented_item_style(tokens, active, status)),
             );
         }
-        body = body.push(priv_row);
+        body = body.push(
+            container(priv_row)
+                .width(Length::Fill)
+                .padding(3)
+                .style(move |_| m3_segmented_group_style(tokens)),
+        );
     }
 
     if let Some(err) = error {
@@ -427,12 +448,16 @@ fn playlist_editor_card<'a>(
 
     let submit_btn = {
         let b = button(
-            text(if submitting { "Saving\u{2026}" } else { cta_label })
-                .size(12.5)
-                .font(INTER_BOLD),
+            text(if submitting {
+                tr.common_saving
+            } else {
+                cta_label
+            })
+            .size(12.5)
+            .font(INTER_BOLD),
         )
-        .padding([8, 16])
-        .style(move |_, status| primary_cta_button_style(tokens, 12.0, status));
+        .padding([9, 18])
+        .style(move |_, status| m3_filled_button_style(tokens, status));
         if submitting || title.trim().is_empty() {
             b
         } else {
@@ -443,19 +468,19 @@ fn playlist_editor_card<'a>(
     body = body.push(
         row![
             horizontal_space(),
-            button(text("Cancel").size(12).font(INTER_MEDIUM))
+            button(text(tr.common_cancel).size(12).font(INTER_MEDIUM))
                 .on_press(Message::CloseOverlay)
-                .padding([8, 14])
-                .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
+                .padding([9, 14])
+                .style(move |_, status| m3_text_button_style(tokens, status)),
             submit_btn,
         ]
         .spacing(8),
     );
 
     container(body)
-        .width(Length::Fixed(420.0))
-        .padding(20)
-        .style(move |_| floating_dock_style(tokens, 18.0))
+        .width(Length::Fixed(424.0))
+        .padding(22)
+        .style(move |_| m3_dialog_style(tokens, M3_SHAPE_XL))
         .into()
 }
 
@@ -465,27 +490,19 @@ fn delete_confirm_card<'a>(
     submitting: bool,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let delete_btn = {
         let b = button(
             text(if submitting {
-                "Deleting\u{2026}"
+                tr.common_deleting
             } else {
-                "Delete Playlist"
+                tr.delete_playlist_cta
             })
             .size(12.5)
             .font(INTER_BOLD),
         )
-        .padding([8, 16])
-        .style(move |_, _| button::Style {
-            background: Some(Background::Color(rgb_to_iced(tokens.error, 1.0))),
-            text_color: Color::WHITE,
-            border: Border {
-                radius: 12.0.into(),
-                width: 0.0,
-                color: Color::TRANSPARENT,
-            },
-            ..button::Style::default()
-        });
+        .padding([9, 18])
+        .style(move |_, status| m3_error_button_style(tokens, status));
         if submitting {
             b
         } else {
@@ -495,29 +512,30 @@ fn delete_confirm_card<'a>(
 
     container(
         column![
-            text("Delete Playlist?")
+            text(tr.delete_playlist_title)
                 .size(17)
                 .font(INTER_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(format!(
-                "Permanently delete \"{title}\" from your YouTube Music library?"
+                "{} \"{title}\" {}",
+                tr.delete_playlist_confirm_prefix, tr.delete_playlist_confirm_suffix
             ))
             .size(12.5)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
             row![
                 horizontal_space(),
-                button(text("Cancel").size(12).font(INTER_MEDIUM))
+                button(text(tr.common_cancel).size(12).font(INTER_MEDIUM))
                     .on_press(Message::CloseOverlay)
-                    .padding([8, 14])
-                    .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
+                    .padding([9, 14])
+                    .style(move |_, status| m3_text_button_style(tokens, status)),
                 delete_btn,
             ]
             .spacing(8),
         ]
         .spacing(14),
     )
-    .width(Length::Fixed(390.0))
-    .padding(20)
-    .style(move |_| floating_dock_style(tokens, 18.0))
+    .width(Length::Fixed(396.0))
+    .padding(22)
+    .style(move |_| m3_dialog_style(tokens, M3_SHAPE_XL))
     .into()
 }

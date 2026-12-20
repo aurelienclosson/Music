@@ -219,9 +219,9 @@ pub fn adaptive_stage_palette(
     };
 
     let mut muted_ink = if uses_dark_ink {
-        [66, 66, 78]
+        DAYLIGHT_TOKENS.on_surface_variant
     } else {
-        [186, 186, 198]
+        NOCTURNE_TOKENS.on_surface_variant
     };
 
     let base_alpha = if uses_dark_ink {
@@ -255,35 +255,35 @@ pub fn adaptive_stage_palette(
         ];
     }
 
-    // Final ink tightening pass for extreme split-luminance artwork.
+    // Final ink tightening pass for extreme split-luminance artwork using warm Espresso extremes.
     if min_contrast_across_zones(body_ink, &zones) < WCAG_AA_BODY_MIN {
         body_ink = if uses_dark_ink {
-            [5, 5, 8]
+            [0x10, 0x0D, 0x0B]
         } else {
-            [255, 255, 255]
+            [0xFF, 0xF8, 0xF4]
         };
     }
     if min_contrast_across_zones(muted_ink, &zones) < WCAG_AA_MUTED_MIN {
         muted_ink = if uses_dark_ink {
-            [38, 38, 46]
+            [0x3B, 0x2F, 0x28]
         } else {
-            [222, 222, 232]
+            [0xE4, 0xD8, 0xCE]
         };
     }
 
     let accent_candidates: [Rgb; 4] = if uses_dark_ink {
         [
             DAYLIGHT_TOKENS.primary,
-            [176, 0, 38],
-            [142, 0, 30],
-            [108, 0, 22],
+            [0x5B, 0x34, 0x11],
+            [0x46, 0x26, 0x0B],
+            [0x3A, 0x1D, 0x06],
         ]
     } else {
         [
             NOCTURNE_TOKENS.primary,
-            [255, 92, 114],
-            [255, 128, 145],
-            [255, 168, 180],
+            [0xF8, 0xCB, 0x9E],
+            [0xFF, 0xDF, 0xC2],
+            [0xFF, 0xEF, 0xE0],
         ]
     };
     let accent_ink = accent_candidates
@@ -293,38 +293,38 @@ pub fn adaptive_stage_palette(
 
     let (pill_bg, pill_border, pill_thumb, pill_active_ink, pill_inactive_ink) = if uses_dark_ink {
         (
-            RgbaToken::rgba(255, 255, 255, 0.78),
-            RgbaToken::rgba(17, 17, 22, 0.12),
-            RgbaToken::rgba(255, 255, 255, 0.96),
-            [17, 17, 22],
-            [54, 54, 64],
+            RgbaToken::rgba(0xFF, 0xF8, 0xF4, 0.82),
+            RgbaToken::rgba(0x21, 0x1A, 0x16, 0.14),
+            RgbaToken::rgba(0xFF, 0xFF, 0xFF, 0.96),
+            DAYLIGHT_TOKENS.on_surface,
+            DAYLIGHT_TOKENS.on_surface_variant,
         )
     } else {
         (
-            RgbaToken::rgba(18, 18, 24, 0.78),
-            RgbaToken::rgba(255, 255, 255, 0.12),
-            RgbaToken::rgba(44, 44, 56, 0.95),
-            [245, 245, 247],
-            [200, 200, 212],
+            RgbaToken::rgba(0x1D, 0x18, 0x15, 0.82),
+            RgbaToken::rgba(0xF4, 0xEA, 0xE2, 0.14),
+            RgbaToken::rgba(0x55, 0x3F, 0x2F, 0.96),
+            NOCTURNE_TOKENS.on_secondary_container,
+            NOCTURNE_TOKENS.on_surface_variant,
         )
     };
 
     let (mut active_row_bg, mut active_row_ink) = if uses_dark_ink {
-        (RgbaToken::rgba(17, 17, 22, 0.11), [12, 12, 16])
+        (RgbaToken::rgba(0x21, 0x1A, 0x16, 0.11), [0x1A, 0x13, 0x0F])
     } else {
-        (RgbaToken::rgba(255, 255, 255, 0.12), [250, 250, 252])
+        (RgbaToken::rgba(0xF4, 0xEA, 0xE2, 0.13), [0xF4, 0xEA, 0xE2])
     };
     let composited_row = composite_over(active_row_bg.rgb, active_row_bg.alpha, zones[1]);
     if contrast_ratio(active_row_ink, composited_row) < WCAG_AA_BODY_MIN {
         active_row_bg = if uses_dark_ink {
-            RgbaToken::rgba(255, 255, 255, 0.84)
+            RgbaToken::rgba(0xFF, 0xF8, 0xF4, 0.88)
         } else {
-            RgbaToken::rgba(12, 12, 16, 0.84)
+            RgbaToken::rgba(0x16, 0x12, 0x10, 0.88)
         };
         active_row_ink = if uses_dark_ink {
-            [10, 10, 14]
+            DAYLIGHT_TOKENS.on_surface
         } else {
-            [255, 255, 255]
+            NOCTURNE_TOKENS.on_surface
         };
     }
 

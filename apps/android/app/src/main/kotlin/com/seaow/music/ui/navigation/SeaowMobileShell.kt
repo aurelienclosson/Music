@@ -1,9 +1,11 @@
 package com.seaow.music.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +24,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -50,6 +54,7 @@ import androidx.media3.common.util.UnstableApi
 import com.seaow.music.bridge.FfiEqPresetId
 import com.seaow.music.bridge.FfiStreamQuality
 import com.seaow.music.media.SeaowPlayerSnapshot
+import com.seaow.music.theme.SeaowExpressiveMotion
 import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
@@ -71,11 +76,12 @@ import com.seaow.music.ui.screens.TrackOverflowSheet
 import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Root Jetpack Compose mobile shell for Seaow Music Pure Native Android.
+ * Root Jetpack Compose mobile shell for Seaow Music Pure Native Android (Espresso × M3 Expressive).
  *
  * Hosts authentication gating ([SignInScreen]), the three primary tabs (`Accueil`, `Explorer`,
- * `Bibliothèque`), detail views ([CollectionDetailScreen], [ArtistDetailScreen]), the floating
- * mini-player + navigation capsules, and modal overlays ([NowPlayingScreen], [DevicesSheet],
+ * `Bibliothèque`), detail views ([CollectionDetailScreen], [ArtistDetailScreen]), the M3 Expressive
+ * Floating Mini-Player Dock (with spring-morphing Play/Pause button) + Floating Navigation Bar
+ * (`secondaryContainer` active pill), and modal sheets ([NowPlayingScreen], [DevicesSheet],
  * [SettingsScreen], [TrackOverflowSheet], [PlaylistPickerSheet]).
  */
 enum class SeaowMobileTab(val label: String) {
@@ -116,14 +122,14 @@ fun SeaowMobileShell(
     val likedIds by viewModel.likedIds.collectAsState()
     val playlistTrackIds by viewModel.playlistTrackIds.collectAsState()
 
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
 
     if (!authState.initialized) {
         Box(
-            modifier = modifier.fillMaxSize().background(palette.background.toComposeColor()),
+            modifier = modifier.fillMaxSize().background(colorScheme.background),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+            CircularProgressIndicator(color = colorScheme.primary)
         }
         return
     }
@@ -174,7 +180,7 @@ fun SeaowMobileShell(
     val accountSubtitle = authState.snapshot.handle?.takeIf { it.isNotBlank() }
         ?: if (authState.snapshot.plan.name == "PREMIUM") "YouTube Music Premium" else "Compte connecté"
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(colorScheme.background)) {
         val activeCollection = collectionDetail
         val activeArtist = artistDetail
         when {
@@ -268,7 +274,7 @@ fun SeaowMobileShell(
             )
         }
 
-        // Floating Mini-Player + Floating Pill Bottom Navigation Stack
+        // M3 Expressive Floating Mini-Player Dock + Floating Navigation Bar Stack
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -440,96 +446,121 @@ private fun FloatingMiniPlayerCapsule(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val track = snapshot.currentTrack ?: return
-    val shape = RoundedCornerShape(22.dp)
+    val dockShape = RoundedCornerShape(24.dp)
 
-    Column(
+    // M3 Expressive morphing Play/Pause corner radius: 24dp circle (paused) <-> 12dp squircle (playing)
+    val playCornerRadius by animateDpAsState(
+        targetValue = if (snapshot.playing) 12.dp else 24.dp,
+        animationSpec = SeaowExpressiveMotion.spatialSpring(),
+        label = "miniPlayMorphCorner"
+    )
+    val playContainer by animateColorAsState(
+        targetValue = if (snapshot.playing) colorScheme.primary else colorScheme.primaryContainer,
+        animationSpec = SeaowExpressiveMotion.effectsSpring(),
+        label = "miniPlayContainer"
+    )
+    val playContent by animateColorAsState(
+        targetValue = if (snapshot.playing) colorScheme.onPrimary else colorScheme.onPrimaryContainer,
+        animationSpec = SeaowExpressiveMotion.effectsSpring(),
+        label = "miniPlayContent"
+    )
+
+    Surface(
         modifier = Modifier
             .widthIn(max = 460.dp)
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.surfaceCard.toComposeColor())
-            .border(1.dp, palette.borderHairline.toComposeColor(), shape)
-            .clickable(role = Role.Button, onClick = onExpand)
-            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)
+            .fillMaxWidth(),
+        shape = dockShape,
+        color = colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        shadowElevation = 6.dp
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onExpand)
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)
         ) {
-            TrackCoverTile(
-                coverUrl = track.cover,
-                hue = track.hue,
-                isCurrentTrack = true,
-                isPlaying = snapshot.playing,
-                tileSizeDp = 44,
-                cornerRadiusDp = 11
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.inkPrimary.toComposeColor(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TrackCoverTile(
+                    coverUrl = track.cover,
+                    hue = track.hue,
+                    isCurrentTrack = true,
+                    isPlaying = snapshot.playing,
+                    tileSizeDp = 44,
+                    cornerRadiusDp = 12
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (track.isDownloadedOffline) {
-                        SeaowIcons.DownloadDone(size = 14.dp)
-                    }
-                    val subtitle = if (snapshot.isRemoteConnectActive) {
-                        "${track.artist} · ${snapshot.activeOutputLabel}"
-                    } else {
-                        track.artist
-                    }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (snapshot.isRemoteConnectActive) palette.accentCrimson.toComposeColor()
-                        else palette.inkSecondary.toComposeColor(),
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (track.isDownloadedOffline) {
+                            SeaowIcons.DownloadDone(size = 14.dp)
+                        }
+                        val subtitle = if (snapshot.isRemoteConnectActive) {
+                            "${track.artist} · ${snapshot.activeOutputLabel}"
+                        } else {
+                            track.artist
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (snapshot.isRemoteConnectActive) colorScheme.primary
+                            else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
+                    SeaowIcons.Heart(liked = track.isLiked, size = 19.dp)
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(playCornerRadius))
+                        .background(playContainer)
+                        .clickable(role = Role.Button, onClick = onTogglePlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SeaowIcons.PlayPause(playing = snapshot.playing, size = 20.dp, tint = playContent)
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(44.dp)) {
+                    SeaowIcons.Skip(forward = true, size = 19.dp, tint = colorScheme.onSurface)
                 }
             }
 
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggleLike),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.Heart(liked = track.isLiked, size = 20.dp)
-            }
-
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onTogglePlayPause),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.PlayPause(playing = snapshot.playing, size = 22.dp)
-            }
-
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipNext),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.Skip(forward = true, size = 20.dp)
-            }
+            PixelWaveScrubber(
+                positionSeconds = snapshot.positionSeconds,
+                durationSeconds = snapshot.durationSeconds,
+                playing = snapshot.playing,
+                onSeekSeconds = {},
+                mini = true,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
         }
-
-        PixelWaveScrubber(
-            positionSeconds = snapshot.positionSeconds,
-            durationSeconds = snapshot.durationSeconds,
-            playing = snapshot.playing,
-            onSeekSeconds = {},
-            mini = true,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-        )
     }
 }
 
@@ -539,43 +570,59 @@ private fun FloatingBottomNavigationCapsule(
     onSelectTab: (SeaowMobileTab) -> Unit
 ) {
     val palette = SeaowTheme.palette
-    val capsuleShape = RoundedCornerShape(999.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val capsuleShape = CircleShape
 
-    Row(
+    Surface(
         modifier = Modifier
             .widthIn(max = 360.dp)
             .fillMaxWidth()
-            .height(60.dp)
-            .clip(capsuleShape)
-            .background(palette.navCapsuleBackground.toComposeColor())
-            .border(1.dp, palette.navCapsuleRim.toComposeColor(), capsuleShape)
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(62.dp),
+        shape = capsuleShape,
+        color = palette.navCapsuleBackground.toComposeColor(),
+        border = BorderStroke(1.dp, palette.navCapsuleRim.toComposeColor()),
+        shadowElevation = 8.dp
     ) {
-        SeaowMobileTab.entries.forEach { tab ->
-            val selected = tab == activeTab
-            val ink = if (selected) palette.inkPrimary.toComposeColor() else palette.inkMuted.toComposeColor()
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(capsuleShape)
-                    .background(if (selected) palette.navActivePill.toComposeColor() else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelectTab(tab) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-            ) {
-                NavTabGlyph(tab = tab, tint = ink)
-                Text(
-                    text = tab.label,
-                    fontFamily = SeaowInterFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SeaowMobileTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
+                    animationSpec = SeaowExpressiveMotion.effectsSpring(),
+                    label = "navPillBg"
                 )
+                val ink by animateColorAsState(
+                    targetValue = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                    animationSpec = SeaowExpressiveMotion.effectsSpring(),
+                    label = "navPillInk"
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(capsuleShape)
+                        .background(pillBg)
+                        .clickable(role = Role.Tab) { onSelectTab(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                ) {
+                    NavTabGlyph(tab = tab, tint = ink)
+                    Text(
+                        text = tab.label,
+                        fontFamily = SeaowInterFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

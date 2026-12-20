@@ -3,33 +3,43 @@ package com.seaow.music.ui.components
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,8 +59,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.seaow.music.media.SeaowPlayerSnapshot
+import com.seaow.music.theme.SeaowExpressiveMotion
 import com.seaow.music.theme.SeaowTheme
-import com.seaow.music.theme.seaowOpticalPillPadding
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.SleepTimerUiState
 import com.seaow.music.ui.VideoClipUiState
@@ -58,7 +68,7 @@ import kotlin.math.abs
 
 /**
  * Media3 `PlayerView` video clip renderer (muted video synced to the main audio engine so toggling
- * `Titre | Clip` never interrupts audio), plus Sleep Timer sheet and Car Mode high-legibility view.
+ * `Titre | Clip` never interrupts audio), plus M3 [ModalBottomSheet] Sleep Timer and Car Mode view.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -68,7 +78,7 @@ fun NowPlayingClipStage(
     audioPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val stream = clipState.stream
 
@@ -76,24 +86,24 @@ fun NowPlayingClipStage(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
         if (clipState.loading) {
-            CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+            CircularProgressIndicator(color = colorScheme.primary)
         } else if (stream == null) {
             Text(
                 text = clipState.error ?: "Clip vidéo indisponible pour ce titre",
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.78f),
+                color = Color.White.copy(alpha = 0.80f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(16.dp)
             )
         } else {
             val videoPlayer = remember(stream.videoUrl) {
                 val httpFactory = DefaultHttpDataSource.Factory()
-                    .setUserAgent(stream.userAgent.ifBlank { "SeaowMusic/2.0 (Android; Media3)" })
+                    .setUserAgent(stream.userAgent.ifBlank { "SeaowMusic/2.1 (Android; Media3)" })
                     .setConnectTimeoutMs(8_000)
                     .setReadTimeoutMs(25_000)
                     .setAllowCrossProtocolRedirects(false)
@@ -101,7 +111,6 @@ fun NowPlayingClipStage(
                     .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(httpFactory))
                     .build()
                     .apply {
-                        // Video clip stays muted; main SeaowMediaService ExoPlayer owns 100% of AudioFocus & DSP.
                         volume = 0f
                         setMediaItem(MediaItem.fromUri(Uri.parse(stream.videoUrl)))
                         prepare()
@@ -146,6 +155,7 @@ fun NowPlayingClipStage(
     }
 }
 
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerSheet(
     sleepTimer: SleepTimerUiState,
@@ -156,40 +166,29 @@ fun SleepTimerSheet(
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.modalScrim.toComposeColor())
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = modifier,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = colorScheme.surfaceContainerHigh,
+        scrimColor = palette.modalScrim.toComposeColor()
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .clip(sheetShape)
-                .background(palette.surfaceElevated.toComposeColor())
-                .border(1.dp, palette.borderHairline.toComposeColor(), sheetShape)
-                .clickable(enabled = false) {}
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.inkMuted.toComposeColor().copy(alpha = 0.35f))
-            )
-
             Text(
                 text = "Minuteur de veille",
                 style = MaterialTheme.typography.headlineSmall,
-                color = palette.inkPrimary.toComposeColor()
+                color = colorScheme.onSurface
             )
 
             if (sleepTimer.active) {
@@ -203,70 +202,64 @@ fun SleepTimerSheet(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.titleSmall,
-                    color = palette.accentCrimson.toComposeColor()
+                    color = colorScheme.primary
                 )
             }
 
             listOf(15, 30, 45, 60).forEach { mins ->
-                Box(
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = "$mins minutes",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colorScheme.onSurface
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = colorScheme.surfaceContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surfaceContainerLow.toComposeColor())
+                        .clip(MaterialTheme.shapes.large)
                         .clickable(role = Role.Button) {
                             onSelectMinutes(mins)
                             onDismiss()
                         }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        text = "$mins minutes",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.inkPrimary.toComposeColor()
-                    )
-                }
+                )
             }
 
-            Box(
+            ListItem(
+                headlineContent = {
+                    Text(
+                        text = "Fin du titre actuel",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colorScheme.onSurface
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = colorScheme.surfaceContainer),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surfaceContainerLow.toComposeColor())
+                    .clip(MaterialTheme.shapes.large)
                     .clickable(role = Role.Button) {
                         onSelectEndOfTrack()
                         onDismiss()
                     }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    text = "Fin du titre actuel",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.inkPrimary.toComposeColor()
-                )
-            }
+            )
 
             if (sleepTimer.active) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.accentCrimsonSoft.toComposeColor())
-                        .clickable(role = Role.Button) {
-                            onCancelTimer()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
+                FilledTonalButton(
+                    onClick = {
+                        onCancelTimer()
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colorScheme.errorContainer,
+                        contentColor = colorScheme.onErrorContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     Text(
                         text = "Désactiver le minuteur",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.error.toComposeColor()
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
@@ -284,13 +277,18 @@ fun CarModeOverlay(
     onExitCarMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val track = snapshot.currentTrack ?: return
+    val playCornerDp by animateDpAsState(
+        targetValue = if (snapshot.playing) 22.dp else 48.dp,
+        animationSpec = SeaowExpressiveMotion.spatialSpring(),
+        label = "carModePlayMorph"
+    )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background.toComposeColor())
+            .background(colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(24.dp),
@@ -302,25 +300,27 @@ fun CarModeOverlay(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "MODE VOITURE",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.accentCrimson.toComposeColor()
-            )
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.surfaceContainer.toComposeColor())
-                    .clickable(role = Role.Button, onClick = onExitCarMode)
-                    .seaowOpticalPillPadding(horizontalDp = 18f, verticalDp = 10f),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primaryContainer
             ) {
                 Text(
-                    text = "Quitter",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.inkPrimary.toComposeColor()
+                    text = "MODE VOITURE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
+            }
+            FilledTonalButton(
+                onClick = onExitCarMode,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = colorScheme.surfaceContainerHigh,
+                    contentColor = colorScheme.onSurface
+                ),
+                modifier = Modifier.heightIn(min = 44.dp)
+            ) {
+                Text(text = "Quitter", style = MaterialTheme.typography.labelLarge)
             }
         }
 
@@ -332,13 +332,13 @@ fun CarModeOverlay(
                 coverUrl = track.cover,
                 hue = track.hue,
                 contentDescription = track.title,
-                cornerRadiusDp = 24,
+                cornerRadiusDp = 28,
                 modifier = Modifier.size(180.dp)
             )
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.displaySmall,
-                color = palette.inkPrimary.toComposeColor(),
+                color = colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -346,7 +346,7 @@ fun CarModeOverlay(
             Text(
                 text = track.artist,
                 style = MaterialTheme.typography.titleMedium,
-                color = palette.inkSecondary.toComposeColor(),
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -361,55 +361,59 @@ fun CarModeOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onSkipPrevious),
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = onSkipPrevious,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurface
+                    ),
+                    modifier = Modifier.size(76.dp)
                 ) {
-                    SeaowIcons.Skip(forward = false, size = 34.dp)
+                    SeaowIcons.Skip(forward = false, size = 34.dp, tint = colorScheme.onSurface)
                 }
 
                 Box(
                     modifier = Modifier
                         .size(96.dp)
-                        .clip(CircleShape)
-                        .background(palette.playCtaBackground.toComposeColor())
+                        .clip(RoundedCornerShape(playCornerDp))
+                        .background(colorScheme.primary)
                         .clickable(role = Role.Button, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    SeaowIcons.PlayPause(playing = snapshot.playing, size = 40.dp, tint = palette.playCtaInk.toComposeColor())
+                    SeaowIcons.PlayPause(
+                        playing = snapshot.playing,
+                        size = 40.dp,
+                        tint = colorScheme.onPrimary
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onSkipNext),
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = onSkipNext,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurface
+                    ),
+                    modifier = Modifier.size(76.dp)
                 ) {
-                    SeaowIcons.Skip(forward = true, size = 34.dp)
+                    SeaowIcons.Skip(forward = true, size = 34.dp, tint = colorScheme.onSurface)
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.surfaceContainer.toComposeColor())
-                    .clickable(role = Role.Button, onClick = onToggleLike)
-                    .seaowOpticalPillPadding(horizontalDp = 24f, verticalDp = 12f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            FilledTonalButton(
+                onClick = onToggleLike,
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = if (track.isLiked) colorScheme.secondaryContainer else colorScheme.surfaceContainerHigh,
+                    contentColor = if (track.isLiked) colorScheme.onSecondaryContainer else colorScheme.onSurface
+                ),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                modifier = Modifier.heightIn(min = 52.dp)
             ) {
                 SeaowIcons.Heart(liked = track.isLiked, size = 24.dp)
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = if (track.isLiked) "Aimé" else "Aimer",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.inkPrimary.toComposeColor()
+                    style = MaterialTheme.typography.titleSmall
                 )
             }
         }

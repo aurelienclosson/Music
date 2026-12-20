@@ -19,6 +19,7 @@ use super::topbar;
 use crate::catalog::open_trusted_auth_url;
 use crate::network::current_device_platform;
 use crate::platform::autostart::WindowCloseAction;
+use crate::platform::browser_auth::{run_ephemeral_google_sign_in, BrowserAuthError};
 use crate::state::navigation::UpdateStatus;
 use crate::state::player::{SanctuaryMediaMode, TrackItem};
 use crate::state::{AppState, Message};
@@ -170,6 +171,49 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             };
             window::get_latest().and_then(move |id| window::change_level(id, level))
         }
+        Message::StartGoogleSignIn => {
+            state.apply(Message::StartGoogleSignIn);
+            let Some(cancel) = state.onboarding.google_auth_cancel.clone() else {
+                return Task::none();
+            };
+            let cache_dir = state.banner.cache_dir();
+            Task::perform(
+                async move {
+                    match run_ephemeral_google_sign_in(cache_dir, cancel).await {
+                        Ok(cookie_header) => Ok(cookie_header),
+                        Err(BrowserAuthError::NoBrowserFound) => Err("NO_BROWSER_FOUND".to_owned()),
+                        Err(BrowserAuthError::Cancelled) => Err("CANCELLED".to_owned()),
+                        Err(BrowserAuthError::WindowClosed) => Err("WINDOW_CLOSED".to_owned()),
+                        Err(BrowserAuthError::Timeout) => Err("TIMEOUT".to_owned()),
+                        Err(BrowserAuthError::LaunchFailed(e)) => Err(format!("LAUNCH_FAILED:{e}")),
+                        Err(BrowserAuthError::Protocol(e)) => Err(format!("PROTOCOL:{e}")),
+                    }
+                },
+                Message::GoogleSignInFinished,
+            )
+        }
+        Message::CancelGoogleSignIn => {
+            state.apply(Message::CancelGoogleSignIn);
+            Task::none()
+        }
+        Message::GoogleSignInFinished(res) => {
+            let captured_cookie = res.as_ref().ok().cloned();
+            state.apply(Message::GoogleSignInFinished(res));
+            if let Some(cookie) = captured_cookie {
+                let rt = Arc::clone(&state.runtime);
+                Task::perform(
+                    async move {
+                        rt.verify_and_commit_cookies(cookie, Some("0".to_owned()), None, 2)
+                            .await
+                            .map(|r| r.snapshot)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::AuthCommitCompleted,
+                )
+            } else {
+                Task::none()
+            }
+        }
         Message::OpenBrowserSignIn => {
             if let Err(err) = open_trusted_auth_url("https://music.youtube.com") {
                 state.onboarding.auth_error = Some(err);
@@ -179,7 +223,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         Message::SubmitBrowserCookies => {
             let cookie = state.onboarding.cookie_input.trim().to_owned();
             if cookie.is_empty() {
-                state.onboarding.auth_error = Some("Paste a Cookie header first.".into());
+                state.onboarding.auth_error = Some(state.tr().auth_err_empty_cookie.to_owned());
                 return Task::none();
             }
             let authuser = (!state.onboarding.authuser_input.trim().is_empty())

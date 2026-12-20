@@ -36,6 +36,11 @@ pub enum Message {
     FocusSearchShortcut,
     ClearSearch,
     // Auth & Onboarding (Zero-WebView2)
+    StartGoogleSignIn,
+    CancelGoogleSignIn,
+    GoogleSignInFinished(Result<String, String>),
+    ToggleOnboardingPairing,
+    ToggleOnboardingManualImport,
     OpenBrowserSignIn,
     AuthCookieInputChanged(String),
     ToggleAuthCookieVisibility,
@@ -188,6 +193,7 @@ pub enum Message {
     // Preferences & Shadow Updater
     SetThemePreference(ThemePreference),
     SetDensity(DensityMode),
+    SetLanguage(String),
     SetAudioQuality(String),
     ToggleLoudnessNormalize(bool),
     ToggleCrossfade(bool),

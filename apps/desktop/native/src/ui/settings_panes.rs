@@ -1,43 +1,52 @@
 //! Connections & About panes for the Desktop Settings Modal (`src/ui/settings_panes.rs`).
 //!
 //! `about_pane` is the sole surface in the application displaying `"Seaow Music"` brand text,
-//! paired with `"Check for updates"` and Minisign-verified `"Install & Restart"`.
+//! paired with update checking and Minisign-verified `"Install & Restart"`.
 
-use iced::widget::{
-    button, column, container, horizontal_space, row, text, text_input, toggler, Row,
-};
+use iced::widget::{button, column, container, horizontal_space, row, text, text_input, Row};
 use iced::{Alignment, Element, Length};
 use seaowcore::sync::SubscriptionPlan;
 
+use super::icons::{icon_rgb, Icon};
 use super::onboarding::{browser_cookie_form, connect_pairing_card};
 use super::settings::section_heading;
 use super::widgets::{
-    ghost_button_style, primary_cta_button_style, search_input_style, surface_card_style,
-    INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD,
+    m3_card_style, m3_filled_button_style, m3_filter_chip_style, m3_icon_button_style,
+    m3_outlined_button_style, m3_switch_row, m3_tonal_button_style, search_input_style, INTER_BOLD,
+    INTER_MEDIUM, INTER_SEMIBOLD,
 };
 use crate::state::{AppState, Message, UpdateStatus};
 use crate::theme::rgb_to_iced;
 
 pub const ABOUT_BRAND_TITLE: &str = "Seaow Music";
-pub const CHECK_FOR_UPDATES_LABEL: &str = "Check for updates";
 
 pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
+    let ob = &state.onboarding;
     let local_active = matches!(
         state.network.active_output(),
         seaowcore::connect::ActiveOutputTarget::Local
     );
 
     let mut device_row = Row::new().spacing(8);
+    let local_label = format!("{} ({})", tr.conn_local, state.network.local_device_name());
+    let local_content: Element<'a, Message> = if local_active {
+        row![
+            icon_rgb(Icon::Check, 12.0, tokens.on_secondary_container),
+            text(local_label).size(12).font(INTER_BOLD),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        text(local_label).size(12).font(INTER_MEDIUM).into()
+    };
     device_row = device_row.push(
-        button(
-            text(format!("Local ({})", state.network.local_device_name()))
-                .size(12)
-                .font(if local_active { INTER_BOLD } else { INTER_MEDIUM }),
-        )
-        .on_press(Message::SelectConnectOutput(None))
-        .padding([6, 12])
-        .style(move |_, status| ghost_button_style(tokens, local_active, 12.0, status)),
+        button(local_content)
+            .on_press(Message::SelectConnectOutput(None))
+            .padding([6, 12])
+            .style(move |_, status| m3_filter_chip_style(tokens, local_active, status)),
     );
     for peer in state.network.paired_peers() {
         let pid = peer.device_id.clone();
@@ -46,29 +55,40 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
             state.network.active_output(),
             seaowcore::connect::ActiveOutputTarget::Remote { device_id, .. } if device_id == &pid
         );
+        let peer_content: Element<'a, Message> = if active {
+            row![
+                icon_rgb(Icon::Check, 12.0, tokens.on_secondary_container),
+                text(peer.device_name.clone()).size(12).font(INTER_BOLD),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(peer.device_name.clone())
+                .size(12)
+                .font(INTER_MEDIUM)
+                .into()
+        };
         device_row = device_row.push(
             row![
-                button(
-                    text(peer.device_name.clone())
-                        .size(12)
-                        .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
-                )
-                .on_press(Message::SelectConnectOutput(Some(pid)))
-                .padding([6, 12])
-                .style(move |_, status| ghost_button_style(tokens, active, 12.0, status)),
-                button(text("\u{00d7}").size(11))
+                button(peer_content)
+                    .on_press(Message::SelectConnectOutput(Some(pid)))
+                    .padding([6, 12])
+                    .style(move |_, status| m3_filter_chip_style(tokens, active, status)),
+                button(icon_rgb(Icon::Close, 11.0, tokens.on_surface_variant))
                     .on_press(Message::ConnectUnlinkDevice(unlink_id))
-                    .padding([5, 7])
-                    .style(move |_, status| ghost_button_style(tokens, false, 8.0, status)),
+                    .padding([6, 7])
+                    .style(move |_, status| m3_icon_button_style(tokens, false, status)),
             ]
-            .spacing(2),
+            .spacing(2)
+            .align_y(Alignment::Center),
         );
     }
 
     let plan_label = match state.auth.plan {
-        SubscriptionPlan::Premium => "YouTube Music Premium",
-        SubscriptionPlan::Free => "Free Tier (Premium required for playback)",
-        SubscriptionPlan::Unknown => "Verified Session",
+        SubscriptionPlan::Premium => tr.conn_plan_premium,
+        SubscriptionPlan::Free => tr.conn_plan_free,
+        SubscriptionPlan::Unknown => tr.conn_plan_verified,
     };
 
     let account_summary = if state.is_signed_in() {
@@ -79,82 +99,114 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
             .map(|h| format!(" ({h})"))
             .unwrap_or_default();
         format!(
-            "{}{handle} \u{2022} {plan_label} \u{2022} epoch #{}",
+            "{}{handle} \u{2022} {plan_label} \u{2022} #{}",
             state.auth.full_name, state.auth.session_epoch
         )
     } else {
-        format!("Signed out (epoch #{})", state.auth.session_epoch)
+        format!("{} (#{})", tr.conn_signed_out, state.auth.session_epoch)
     };
 
     let room_summary = match state.network.active_together_room() {
         Some(room) => format!(
-            "E2E Room {} active ({})",
-            room.canonical_code, room.relay_server
+            "{} {} ({})",
+            tr.conn_lt_active, room.canonical_code, room.relay_server
         ),
-        None => "Listen Together E2E: Idle".to_owned(),
+        None => tr.conn_lt_idle.to_owned(),
     };
 
-    let mut col = column![
-        section_heading(
-            state,
-            "Connections",
-            "Verified Google account, multi-device handoff, Discord presence, and Last.fm scrobbling."
-        ),
-        container(
-            column![
+    let google_btn: Element<'a, Message> = if ob.google_auth_in_progress {
+        row![
+            button(
                 row![
-                    text(account_summary)
-                        .size(12.5)
-                        .font(INTER_SEMIBOLD)
-                        .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                    horizontal_space(),
-                ],
-                row![
-                    button(
-                        text(if state.onboarding.show_switch_account_form {
-                            "Hide Switch Account"
-                        } else {
-                            "Switch Account"
-                        })
-                        .size(11.5)
-                        .font(INTER_SEMIBOLD)
-                    )
-                    .on_press(Message::ToggleSwitchAccountForm)
-                    .padding([6, 12])
-                    .style(move |_, status| ghost_button_style(tokens, true, 10.0, status)),
-                    button(text("Sign Out").size(11.5).font(INTER_SEMIBOLD))
-                        .on_press(Message::SignOutAccount)
-                        .padding([6, 12])
-                        .style(move |_, status| ghost_button_style(tokens, false, 10.0, status)),
+                    icon_rgb(Icon::Refresh, 13.0, tokens.on_primary),
+                    text(tr.onboarding_google_busy).size(11.5).font(INTER_BOLD),
                 ]
-                .spacing(8),
-            ]
-            .spacing(8),
-        )
-        .padding(12)
-        .width(Length::Fill)
-        .style(move |_| {
-            surface_card_style(
-                rgb_to_iced(tokens.surface_container_high, 1.0),
-                rgb_to_iced(tokens.outline_variant, 1.0),
-                12.0,
+                .spacing(6)
+                .align_y(Alignment::Center),
             )
-        }),
+            .padding([7, 14])
+            .style(move |_, status| m3_filled_button_style(tokens, status)),
+            button(text(tr.common_cancel).size(11.5).font(INTER_MEDIUM))
+                .on_press(Message::CancelGoogleSignIn)
+                .padding([7, 12])
+                .style(move |_, status| m3_outlined_button_style(tokens, status)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        let mut b = button(
+            row![
+                icon_rgb(Icon::User, 13.0, tokens.on_primary),
+                text(tr.onboarding_google_cta).size(11.5).font(INTER_BOLD),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 14])
+        .style(move |_, status| m3_filled_button_style(tokens, status));
+        if !ob.auth_busy {
+            b = b.on_press(Message::StartGoogleSignIn);
+        }
+        b.into()
+    };
+
+    let mut account_card_col = column![
+        row![
+            text(account_summary)
+                .size(12.5)
+                .font(INTER_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            horizontal_space(),
+        ],
+        row![
+            google_btn,
+            button(
+                text(if ob.show_switch_account_form {
+                    tr.conn_manual_hide
+                } else {
+                    tr.conn_manual_show
+                })
+                .size(11.5)
+                .font(INTER_SEMIBOLD)
+            )
+            .on_press(Message::ToggleSwitchAccountForm)
+            .padding([7, 14])
+            .style(move |_, status| m3_tonal_button_style(tokens, status)),
+            button(text(tr.conn_sign_out).size(11.5).font(INTER_SEMIBOLD))
+                .on_press(Message::SignOutAccount)
+                .padding([7, 14])
+                .style(move |_, status| m3_outlined_button_style(tokens, status)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(8);
+
+    if let Some(err) = &ob.auth_error {
+        account_card_col = account_card_col.push(
+            text(err.clone())
+                .size(11.5)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.error, 1.0)),
+        );
+    }
+
+    let mut col = column![
+        section_heading(state, tr.sec_connections, tr.conn_sub),
+        container(account_card_col)
+            .padding(14)
+            .width(Length::Fill)
+            .style(move |_| m3_card_style(tokens, false)),
     ]
     .spacing(12);
 
-    if state.onboarding.show_switch_account_form {
+    if ob.show_switch_account_form {
         col = col.push(
             container(browser_cookie_form(state))
-                .padding(12)
+                .padding(14)
                 .width(Length::Fill)
-                .style(move |_| {
-                    surface_card_style(
-                        rgb_to_iced(tokens.surface_container, 1.0),
-                        rgb_to_iced(tokens.outline_variant, 0.8),
-                        12.0,
-                    )
-                }),
+                .style(move |_| m3_card_style(tokens, true)),
         );
     }
 
@@ -165,7 +217,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         )
         .push(
-            text("Active Playback Output")
+            text(tr.conn_active_output)
                 .size(12.5)
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
@@ -173,41 +225,33 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         .push(device_row)
         .push(
             container(connect_pairing_card(state))
-                .padding(12)
+                .padding(14)
                 .width(Length::Fill)
-                .style(move |_| {
-                    surface_card_style(
-                        rgb_to_iced(tokens.surface_container, 1.0),
-                        rgb_to_iced(tokens.outline_variant, 0.8),
-                        12.0,
-                    )
-                }),
+                .style(move |_| m3_card_style(tokens, false)),
         )
+        .push(m3_switch_row(
+            tokens,
+            tr.conn_discord,
+            state.settings.discord_presence,
+            Message::ToggleDiscordPresence,
+        ))
+        .push(m3_switch_row(
+            tokens,
+            tr.conn_lastfm,
+            state.settings.lastfm_scrobbling,
+            Message::ToggleLastFmScrobbling,
+        ))
         .push(
-            toggler(state.settings.discord_presence)
-                .label("Discord Rich Presence (Live track & elapsed time)")
-                .on_toggle(Message::ToggleDiscordPresence)
-                .size(18)
-                .text_size(13),
-        )
-        .push(
-            toggler(state.settings.lastfm_scrobbling)
-                .label("Last.fm Scrobbling")
-                .on_toggle(Message::ToggleLastFmScrobbling)
-                .size(18)
-                .text_size(13),
-        )
-        .push(
-            text("Last.fm Account Handle")
+            text(tr.conn_lastfm_handle)
                 .size(12)
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         )
         .push(
-            text_input("Username", &state.settings.lastfm_username)
+            text_input(tr.conn_username_placeholder, &state.settings.lastfm_username)
                 .on_input(Message::LastFmUsernameChanged)
                 .size(13)
-                .padding([8, 12])
+                .padding([8, 14])
                 .style(move |_, status| search_input_style(tokens, status)),
         );
 
@@ -216,16 +260,18 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
 
 pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
 
     let (status_text, can_install_restart) = match &state.update_status {
         UpdateStatus::Idle => (
-            "Minisign Ed25519 shadow update channel ready.".to_owned(),
+            tr.about_update_ready.to_owned(),
             state.os_runtime.verified_shadow_binary.is_some(),
         ),
-        UpdateStatus::Checking => ("Verifying signed update manifest\u{2026}".to_owned(), false),
+        UpdateStatus::Checking => (tr.about_update_checking.to_owned(), false),
         UpdateStatus::UpToDate { version } => (
             format!(
-                "Up to date (v{version} \u{2022} {} channel).",
+                "{} (v{version} \u{2022} {}).",
+                tr.about_up_to_date,
                 state.banner.channel.label()
             ),
             false,
@@ -236,44 +282,54 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
             ..
         } => (
             format!(
-                "Signed update v{version} verified on {} channel.",
+                "{}: v{version} ({}).",
+                tr.about_update_available,
                 state.banner.channel.label()
             ),
             *staged_ready || state.os_runtime.verified_shadow_binary.is_some(),
         ),
         UpdateStatus::OfflineVerified { version } => (
             format!(
-                "Offline \u{2022} Running verified native build v{version} ({}).",
+                "{} v{version} ({}).",
+                tr.about_offline_verified,
                 state.banner.channel.label()
             ),
             state.os_runtime.verified_shadow_binary.is_some(),
         ),
-        UpdateStatus::Error(err) => (format!("Update error: {err}"), false),
+        UpdateStatus::Error(err) => (format!("{}: {err}", tr.about_update_error), false),
     };
 
     let shadow_note = match &state.os_runtime.verified_shadow_binary {
-        Some(path) => format!("Staged Shadow Binary: {} (Minisign verified)", path.display()),
+        Some(path) => format!("{}: {}", tr.about_staged_bin, path.display()),
         None => format!(
-            "Shadow Staging Root: {} (Zero deno / Zero yt-dlp)",
+            "{}: {}",
+            tr.about_staging_root,
             state.banner.bin_dir().display()
         ),
     };
 
     let mut update_row = row![
-        button(text(CHECK_FOR_UPDATES_LABEL).size(12.5).font(INTER_BOLD))
-            .on_press(Message::CheckForUpdates)
-            .padding([8, 18])
-            .style(move |_, status| primary_cta_button_style(tokens, 14.0, status)),
+        button(
+            row![
+                icon_rgb(Icon::Refresh, 13.5, tokens.on_primary),
+                text(tr.about_check_updates).size(12.5).font(INTER_BOLD),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .on_press(Message::CheckForUpdates)
+        .padding([9, 18])
+        .style(move |_, status| m3_filled_button_style(tokens, status)),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
 
     if can_install_restart {
         update_row = update_row.push(
-            button(text("Install & Restart").size(12.5).font(INTER_BOLD))
+            button(text(tr.about_install_restart).size(12.5).font(INTER_BOLD))
                 .on_press(Message::InstallAndRestartUpdate)
-                .padding([8, 16])
-                .style(move |_, status| ghost_button_style(tokens, true, 14.0, status)),
+                .padding([9, 18])
+                .style(move |_, status| m3_tonal_button_style(tokens, status)),
         );
     }
 
@@ -284,9 +340,10 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(format!(
-            "Version {} ({}) \u{2022} Tier B Native Single-Process Desktop",
+            "Version {} ({}) \u{2022} {}",
             env!("CARGO_PKG_VERSION"),
-            state.banner.channel.label()
+            state.banner.channel.label(),
+            tr.about_runtime_tagline
         ))
         .size(13)
         .font(INTER_MEDIUM)
@@ -297,16 +354,24 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         container(
             column![
-                text(format!("Config Banner: {}", state.banner.config_dir.display()))
-                    .size(11.5)
-                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(format!("Data Banner: {}", state.banner.local_dir.display()))
-                    .size(11.5)
-                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                text(format!(
+                    "{}: {}",
+                    tr.about_config_banner,
+                    state.banner.config_dir.display()
+                ))
+                .size(11.5)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                text(format!(
+                    "{}: {}",
+                    tr.about_data_banner,
+                    state.banner.local_dir.display()
+                ))
+                .size(11.5)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                 text(shadow_note)
                     .size(11.5)
                     .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text("Updater Trust Anchor: Minisign Key 481DFBE96ADEDA3F (cdn.seaow.com)")
+                text(tr.about_trust_anchor)
                     .size(11.5)
                     .color(rgb_to_iced(tokens.success, 0.95)),
                 text("Copyright \u{00a9} 2026 Seaow \u{2022} PolyForm Noncommercial License 1.0.0")
@@ -315,15 +380,9 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
             ]
             .spacing(4),
         )
-        .padding(12)
+        .padding(14)
         .width(Length::Fill)
-        .style(move |_| {
-            surface_card_style(
-                rgb_to_iced(tokens.surface_container_high, 1.0),
-                rgb_to_iced(tokens.outline_variant, 1.0),
-                12.0,
-            )
-        }),
+        .style(move |_| m3_card_style(tokens, false)),
     ]
     .spacing(12)
     .into()

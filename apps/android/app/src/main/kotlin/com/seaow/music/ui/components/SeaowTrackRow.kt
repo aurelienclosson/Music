@@ -13,8 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,19 +26,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.toComposeColor
 
 /**
- * Canonical track row for Seaow Music Pure Native Android (Jetpack Compose).
+ * Canonical track row for Seaow Music Pure Native Android (Material 3 Expressive × Espresso).
  *
- * Enforces the validated `Seaow Music · Mobile UI` Penpot track-row invariants:
- * - Rounded `48dp` Coil 3 GPU artwork tile with active crimson equalizer indicator when playing.
- * - Inline green **`download-done`** (`↓✓` `$accent-success`) badge immediately before artist metadata
+ * Enforces the validated `Seaow Music · Mobile UI` track-row invariants:
+ * - Rounded `48dp` Coil 3 GPU artwork tile with active Espresso equalizer indicator when playing.
+ * - Inline `$accent-success` **`download-done`** (`↓✓`) badge immediately before artist metadata
  *   when the track is encrypted offline in `.seao` v2 storage.
  * - Uniform right action cluster **`[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`** on every single track row, with
- *   every action button guaranteeing **`>= 40dp`** (`42dp`) touch targets.
+ *   every M3 [IconButton] guaranteeing **`>= 40dp`** (`42dp`) touch targets.
  */
 data class SeaowTrackRowItem(
     val id: String,
@@ -51,7 +48,7 @@ data class SeaowTrackRowItem(
     val albumId: String? = null,
     val setVideoId: String? = null,
     val durationSeconds: Int = 0,
-    val coverHue: Float = 345f,
+    val coverHue: Float = 28f,
     val isLiked: Boolean = false,
     val isInPlaylist: Boolean = false,
     val isDownloaded: Boolean = false,
@@ -70,17 +67,14 @@ fun SeaowTrackRow(
     modifier: Modifier = Modifier,
     rankNumber: Int? = null
 ) {
-    val palette = SeaowTheme.palette
-    val rowShape = RoundedCornerShape(16.dp)
-    val rowBg = if (isCurrentTrack) {
-        palette.accentCrimsonSoft.toComposeColor()
+    val colorScheme = MaterialTheme.colorScheme
+    val rowShape = MaterialTheme.shapes.large
+    val rowBg = if (isCurrentTrack) colorScheme.secondaryContainer else Color.Transparent
+    val titleColor = if (isCurrentTrack) colorScheme.onSecondaryContainer else colorScheme.onSurface
+    val subtitleColor = if (isCurrentTrack) {
+        colorScheme.onSecondaryContainer.copy(alpha = 0.84f)
     } else {
-        Color.Transparent
-    }
-    val titleColor = if (isCurrentTrack) {
-        palette.accentCrimson.toComposeColor()
-    } else {
-        palette.inkPrimary.toComposeColor()
+        colorScheme.onSurfaceVariant
     }
 
     Row(
@@ -101,11 +95,7 @@ fun SeaowTrackRow(
                 Text(
                     text = rankNumber.toString(),
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (isCurrentTrack) {
-                        palette.accentCrimson.toComposeColor()
-                    } else {
-                        palette.inkMuted.toComposeColor()
-                    }
+                    color = if (isCurrentTrack) colorScheme.primary else colorScheme.outline
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -147,7 +137,7 @@ fun SeaowTrackRow(
                 Text(
                     text = subtitleText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.inkSecondary.toComposeColor(),
+                    color = subtitleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -196,14 +186,12 @@ private fun TrackActionIconButton(
     content: @Composable () -> Unit
 ) {
     val minTouch = SeaowTypography.MIN_TOUCH_TARGET_DP.dp
-    Box(
+    IconButton(
+        onClick = onClick,
         modifier = Modifier
             .sizeIn(minWidth = minTouch, minHeight = minTouch)
             .size(42.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center
+            .semantics { contentDescription = label }
     ) {
         content()
     }
@@ -217,7 +205,7 @@ fun TrackCoverTile(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     tileSizeDp: Int = 48,
-    cornerRadiusDp: Int = 11
+    cornerRadiusDp: Int = 12
 ) {
     SeaowArtworkImage(
         coverUrl = coverUrl,
@@ -230,10 +218,10 @@ fun TrackCoverTile(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.42f)),
+                        .background(Color(0x73161210)),
                     contentAlignment = Alignment.Center
                 ) {
-                    SeaowIcons.EqualizerBars(playing = isPlaying)
+                    SeaowIcons.EqualizerBars(playing = isPlaying, tint = MaterialTheme.colorScheme.primary)
                 }
             }
         } else {

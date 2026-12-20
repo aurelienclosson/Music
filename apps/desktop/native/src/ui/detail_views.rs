@@ -5,9 +5,11 @@ use iced::widget::{button, column, container, row, scrollable, text, Column, Row
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 use super::artwork::cover_art;
+use super::icons::{icon_rgb, Icon};
 use super::views::{artist_card, collection_card, render_shelf, track_row};
 use super::widgets::{
-    ghost_button_style, surface_card_style, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD,
+    m3_filter_chip_style, m3_tonal_button_style, surface_card_style, INTER_BOLD, INTER_MEDIUM,
+    INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG, M3_SHAPE_XL,
 };
 use crate::state::library::CatalogShelfEntry;
 use crate::state::navigation::ViewRoute;
@@ -24,7 +26,7 @@ pub(super) fn adaptive_banner<'a>(
     cover_url: Option<&str>,
     fallback_samples: CoverPaletteSamples,
     primary_action: Option<(&'static str, Message)>,
-    extra_actions: Vec<(String, Message)>,
+    extra_actions: Vec<(Option<Icon>, String, Message)>,
 ) -> Element<'a, Message> {
     let samples = state.artwork.palette_for(cover_url, fallback_samples);
     let stage = adaptive_stage_palette(samples, state.resolved_theme());
@@ -38,34 +40,52 @@ pub(super) fn adaptive_banner<'a>(
         let thumb_bg = stage.pill_thumb.to_iced();
         let thumb_fg = rgb_to_iced(stage.pill_active_ink, 1.0);
         actions = actions.push(
-            button(text(lbl).size(13).font(INTER_BOLD))
-                .on_press(msg)
-                .padding([9, 18])
-                .style(move |_, _| button::Style {
-                    background: Some(Background::Color(thumb_bg)),
-                    text_color: thumb_fg,
-                    border: Border {
-                        radius: 18.0.into(),
-                        width: 0.0,
-                        color: Color::TRANSPARENT,
-                    },
-                    ..button::Style::default()
-                }),
+            button(
+                row![
+                    icon_rgb(Icon::Play, 13.0, stage.pill_active_ink),
+                    text(lbl).size(13).font(INTER_BOLD),
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+            )
+            .on_press(msg)
+            .padding([9, 18])
+            .style(move |_, _| button::Style {
+                background: Some(Background::Color(thumb_bg)),
+                text_color: thumb_fg,
+                border: Border {
+                    radius: M3_SHAPE_FULL.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                ..button::Style::default()
+            }),
         );
     }
-    for (lbl, msg) in extra_actions {
+    for (ic, lbl, msg) in extra_actions {
         let pill_bg = stage.pill_bg.to_iced();
         let pill_border = stage.pill_border.to_iced();
         let pill_fg = rgb_to_iced(stage.pill_active_ink, 1.0);
+        let content: Element<'a, Message> = if let Some(kind) = ic {
+            row![
+                icon_rgb(kind, 13.0, stage.pill_active_ink),
+                text(lbl).size(12).font(INTER_SEMIBOLD),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(lbl).size(12).font(INTER_SEMIBOLD).into()
+        };
         actions = actions.push(
-            button(text(lbl).size(12).font(INTER_SEMIBOLD))
+            button(content)
                 .on_press(msg)
-                .padding([8, 14])
+                .padding([8, 16])
                 .style(move |_, _| button::Style {
                     background: Some(Background::Color(pill_bg)),
                     text_color: pill_fg,
                     border: Border {
-                        radius: 18.0.into(),
+                        radius: M3_SHAPE_FULL.into(),
                         width: 1.0,
                         color: pill_border,
                     },
@@ -76,7 +96,7 @@ pub(super) fn adaptive_banner<'a>(
 
     container(
         row![
-            cover_art(state, cover_url, samples, 132.0, 132.0, 14.0),
+            cover_art(state, cover_url, samples, 132.0, 132.0, M3_SHAPE_LG),
             column![
                 text(overline).size(11).font(INTER_BOLD).color(accent_ink),
                 text(title).size(25).font(INTER_BOLD).color(body_ink),
@@ -92,18 +112,23 @@ pub(super) fn adaptive_banner<'a>(
     .width(Length::Fill)
     .padding(22)
     .style(move |_| {
-        surface_card_style(rgb_to_iced(bg_rgb, 1.0), stage.pill_border.to_iced(), 18.0)
+        surface_card_style(
+            rgb_to_iced(bg_rgb, 1.0),
+            stage.pill_border.to_iced(),
+            M3_SHAPE_XL,
+        )
     })
     .into()
 }
 
 pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let Some(col) = state.library.find_collection(id) else {
         let msg = if state.library.loading_collection {
-            "Loading collection\u{2026}"
+            tr.collection_loading
         } else {
-            "Collection not loaded yet."
+            tr.collection_not_loaded
         };
         return container(
             text(msg)
@@ -114,32 +139,36 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
         .into();
     };
     let overline = match col.kind {
-        seaowcore::catalog::model::Kind::Album => "ALBUM",
-        seaowcore::catalog::model::Kind::Podcast => "PODCAST",
-        _ => "PLAYLIST",
+        seaowcore::catalog::model::Kind::Album => tr.overline_album,
+        seaowcore::catalog::model::Kind::Podcast => tr.overline_podcast,
+        _ => tr.overline_playlist,
     };
     let mut extras = vec![
         (
-            "Smart Shuffle".to_owned(),
+            Some(Icon::Shuffle),
+            tr.action_smart_shuffle.to_owned(),
             Message::PlayCollectionShuffled(col.id.clone()),
         ),
         (
-            "\u{2193} Download Offline".to_owned(),
+            Some(Icon::Download),
+            tr.action_download_offline.to_owned(),
             Message::DownloadCollection(col.page_kind_str().to_owned(), col.id.clone()),
         ),
     ];
     if let Some(artist_id) = col.artist_id.clone().filter(|s| !s.is_empty()) {
         extras.push((
-            "Go to Artist".to_owned(),
+            Some(Icon::User),
+            tr.action_go_to_artist.to_owned(),
             Message::Navigate(ViewRoute::Artist(artist_id)),
         ));
     }
     if let Some(saved) = col.in_library {
         extras.push((
+            Some(if saved { Icon::Check } else { Icon::Plus }),
             if saved {
-                "In Library \u{2713}"
+                tr.action_in_library
             } else {
-                "+ Save to Library"
+                tr.action_save_library
             }
             .to_owned(),
             Message::ToggleSaveCollectionToLibrary(col.id.clone()),
@@ -147,11 +176,13 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
     }
     if col.is_editable_user_playlist() {
         extras.push((
-            "Edit".to_owned(),
+            None,
+            tr.action_edit.to_owned(),
             Message::OpenRenamePlaylistModal(col.id.clone()),
         ));
         extras.push((
-            "Delete".to_owned(),
+            None,
+            tr.action_delete.to_owned(),
             Message::OpenDeletePlaylistModal(col.id.clone()),
         ));
     }
@@ -169,8 +200,7 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
         subtitle,
         col.cover_url.as_deref(),
         col.cover_samples(),
-        (!col.tracks.is_empty())
-            .then(|| ("\u{25b6} Play All", Message::PlayCollectionById(col.id.clone()))),
+        (!col.tracks.is_empty()).then(|| (tr.play_all, Message::PlayCollectionById(col.id.clone()))),
         extras,
     );
 
@@ -183,16 +213,16 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
         page = page.push(
             button(
                 text(if state.library.loading_collection {
-                    "Loading more tracks\u{2026}"
+                    tr.action_loading_more
                 } else {
-                    "Load More"
+                    tr.action_load_more
                 })
                 .size(12.5)
                 .font(INTER_SEMIBOLD),
             )
             .on_press(Message::LoadCollectionContinuation(col.id))
-            .padding([8, 16])
-            .style(move |_, status| ghost_button_style(tokens, true, 12.0, status)),
+            .padding([9, 18])
+            .style(move |_, status| m3_tonal_button_style(tokens, status)),
         );
     }
     page.into()
@@ -200,11 +230,12 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
 
 pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let Some(art) = state.library.find_artist(id) else {
         let msg = if state.library.loading_artist {
-            "Loading artist\u{2026}"
+            tr.artist_loading
         } else {
-            "Artist not loaded yet."
+            tr.artist_not_loaded
         };
         return container(
             text(msg)
@@ -214,21 +245,27 @@ pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'
         .padding([16, 22])
         .into();
     };
-    let sub_lbl = if art.subscribed.unwrap_or(false) {
-        "Subscribed \u{2713}"
-    } else {
-        "Subscribe"
-    };
-    let mut extras = vec![(sub_lbl.to_owned(), Message::ToggleArtistSubscribe(art.id.clone()))];
+    let sub_on = art.subscribed.unwrap_or(false);
+    let mut extras = vec![(
+        Some(if sub_on { Icon::Check } else { Icon::Plus }),
+        if sub_on {
+            tr.artist_subscribed
+        } else {
+            tr.artist_subscribe
+        }
+        .to_owned(),
+        Message::ToggleArtistSubscribe(art.id.clone()),
+    )];
     if let Some(songs_pl) = art.songs_playlist_id.clone().filter(|s| !s.is_empty()) {
         extras.push((
-            "All Songs".to_owned(),
+            None,
+            tr.artist_all_songs.to_owned(),
             Message::Navigate(ViewRoute::Collection(songs_pl)),
         ));
     }
     let banner = adaptive_banner(
         state,
-        "ARTIST",
+        tr.overline_artist,
         art.name.clone(),
         if art.bio.is_empty() {
             art.subscribers_label.clone()
@@ -239,7 +276,7 @@ pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'
         CoverPaletteSamples::from_hue(art.hue),
         art.top_tracks
             .first()
-            .map(|t| ("\u{25b6} Play Top", Message::PlayTrackById(t.id.clone()))),
+            .map(|t| (tr.play_top, Message::PlayTrackById(t.id.clone()))),
         extras,
     );
 
@@ -250,7 +287,7 @@ pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'
             rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), t, false));
         }
         page = page.push(
-            text("Top Songs")
+            text(tr.artist_top_songs)
                 .size(18)
                 .font(INTER_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
@@ -265,9 +302,10 @@ pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'
 
 pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let tr = state.tr();
     let mut page = Column::new().spacing(14).padding([8, 22]);
     page = page.push(
-        text(format!("Results for \"{query}\""))
+        text(format!("{} \"{query}\"", tr.search_results_for))
             .size(20)
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
@@ -280,8 +318,8 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
             chips = chips.push(
                 button(text(suggestion.clone()).size(12).font(INTER_MEDIUM))
                     .on_press(Message::ApplySearchSuggestion(s))
-                    .padding([5, 11])
-                    .style(move |_, status| ghost_button_style(tokens, false, 14.0, status)),
+                    .padding([6, 12])
+                    .style(move |_, status| m3_filter_chip_style(tokens, false, status)),
             );
         }
         page = page.push(chips);
@@ -289,7 +327,7 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
 
     if state.library.loading_search && state.library.search_entries.is_empty() {
         page = page.push(
-            text("Searching YouTube Music\u{2026}")
+            text(tr.search_loading)
                 .size(13.5)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         );
@@ -321,7 +359,7 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
         page = page.push(track_list);
         if has_cards {
             page = page.push(
-                text("Albums, Playlists & Artists")
+                text(tr.search_collections_heading)
                     .size(16)
                     .font(INTER_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),

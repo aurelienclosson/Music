@@ -1,7 +1,6 @@
 package com.seaow.music.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,11 +20,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,16 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seaow.music.bridge.FfiTrack
-import com.seaow.music.theme.SeaowTheme
-import com.seaow.music.theme.seaowOpticalPillPadding
-import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.CollectionDetailUiState
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
@@ -54,10 +52,11 @@ import com.seaow.music.ui.components.stableHueForId
 import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Native Compose Album / Playlist / Podcast detail screen (`CollectionDetailScreen`).
+ * Native Compose Album / Playlist / Podcast detail screen (Espresso × Material 3 Expressive).
  *
- * Supports Play All, Smart Shuffle (`TasteEngine`), `.seao` v2 offline collection download toggle,
- * Save to Library, continuation pagination (`continuePageJson`), and Rename/Delete for user playlists.
+ * Uses M3 [Button], [FilledTonalButton], [FilledTonalIconButton], and [AlertDialog] with
+ * [OutlinedTextField] while supporting Play All, Smart Shuffle (`TasteEngine`), `.seao` v2 offline
+ * downloads, Save to Library, continuation pagination, and Rename/Delete for user playlists.
  */
 @Composable
 fun CollectionDetailScreen(
@@ -80,9 +79,9 @@ fun CollectionDetailScreen(
     onAddToPlaylist: (SeaowTrackRowItem) -> Unit,
     onOpenTrackOverflow: (SeaowTrackRowItem) -> Unit,
     modifier: Modifier = Modifier,
-    bottomContentPaddingDp: Int = 156
+    bottomContentPaddingDp: Int = 164
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val header = state.page.header
     val title = header?.title?.ifBlank { state.destination.title } ?: state.destination.title
     val subtitle = header?.subtitle?.ifBlank { state.destination.subtitle } ?: state.destination.subtitle
@@ -104,7 +103,7 @@ fun CollectionDetailScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background.toComposeColor())
+            .background(colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentPadding = PaddingValues(bottom = bottomContentPaddingDp.dp),
@@ -118,55 +117,43 @@ fun CollectionDetailScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onBack),
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = onBack,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurface
+                    ),
+                    modifier = Modifier.size(44.dp)
                 ) {
-                    Text(
-                        text = "‹",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = palette.inkPrimary.toComposeColor()
-                    )
+                    Text(text = "‹", style = MaterialTheme.typography.headlineSmall)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isEditableUserPlaylist) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainer.toComposeColor())
-                                .clickable(role = Role.Button) {
-                                    renameDraft = title
-                                    renameDialogOpen = true
-                                }
-                                .seaowOpticalPillPadding(horizontalDp = 12f, verticalDp = 8f),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            onClick = {
+                                renameDraft = title
+                                renameDialogOpen = true
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.surfaceContainerHigh,
+                                contentColor = colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text(
-                                text = "Renommer",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkPrimary.toComposeColor()
-                            )
+                            Text(text = "Renommer", style = MaterialTheme.typography.labelLarge)
                         }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainer.toComposeColor())
-                                .clickable(role = Role.Button) { deleteConfirmOpen = true }
-                                .seaowOpticalPillPadding(horizontalDp = 12f, verticalDp = 8f),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            onClick = { deleteConfirmOpen = true },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.errorContainer,
+                                contentColor = colorScheme.onErrorContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text(
-                                text = "Supprimer",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.error.toComposeColor()
-                            )
+                            Text(text = "Supprimer", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -185,14 +172,14 @@ fun CollectionDetailScreen(
                     coverUrl = coverUrl,
                     hue = stableHueForId(state.destination.id),
                     contentDescription = title,
-                    cornerRadiusDp = 22,
+                    cornerRadiusDp = 24,
                     modifier = Modifier.size(216.dp)
                 )
 
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary.toComposeColor(),
+                    color = colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -203,7 +190,7 @@ fun CollectionDetailScreen(
                     Text(
                         text = artistLabel,
                         style = MaterialTheme.typography.titleSmall,
-                        color = palette.accentCrimson.toComposeColor(),
+                        color = colorScheme.primary,
                         modifier = Modifier.clickable(enabled = !header.artistId.isNullOrBlank()) {
                             header.artistId?.let { id -> onOpenArtist(id, artistLabel) }
                         }
@@ -218,7 +205,7 @@ fun CollectionDetailScreen(
                     Text(
                         text = metaText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkSecondary.toComposeColor(),
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -232,58 +219,48 @@ fun CollectionDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.playCtaBackground.toComposeColor())
-                            .clickable(enabled = trackList.isNotEmpty(), role = Role.Button) {
-                                onPlayAll(trackList, 0, false)
-                            }
-                            .seaowOpticalPillPadding(horizontalDp = 20f, verticalDp = 11f, hasLeadingIcon = true),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Button(
+                        enabled = trackList.isNotEmpty(),
+                        onClick = { onPlayAll(trackList, 0, false) },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier.heightIn(min = 46.dp)
                     ) {
-                        SeaowIcons.PlayPause(playing = false, size = 16.dp, tint = palette.playCtaInk.toComposeColor())
-                        Text(
-                            text = "Écouter",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.playCtaInk.toComposeColor()
-                        )
+                        SeaowIcons.PlayPause(playing = false, size = 16.dp, tint = colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = "Écouter", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.surfaceContainer.toComposeColor())
-                            .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(999.dp))
-                            .clickable(enabled = trackList.isNotEmpty(), role = Role.Button) {
-                                onPlayAll(trackList, 0, true)
-                            }
-                            .seaowOpticalPillPadding(horizontalDp = 16f, verticalDp = 11f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FilledTonalButton(
+                        enabled = trackList.isNotEmpty(),
+                        onClick = { onPlayAll(trackList, 0, true) },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colorScheme.secondaryContainer,
+                            contentColor = colorScheme.onSecondaryContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.heightIn(min = 46.dp)
                     ) {
-                        Text(
-                            text = "⇄ Smart",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.inkPrimary.toComposeColor()
-                        )
+                        Text(text = "⇄ Smart", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(palette.surfaceContainer.toComposeColor())
-                            .border(1.dp, palette.borderHairline.toComposeColor(), CircleShape)
-                            .clickable(enabled = !state.downloading, role = Role.Button, onClick = onToggleDownloadCollection),
-                        contentAlignment = Alignment.Center
+                    FilledTonalIconButton(
+                        enabled = !state.downloading,
+                        onClick = onToggleDownloadCollection,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = colorScheme.surfaceContainerHigh,
+                            contentColor = colorScheme.onSurface
+                        ),
+                        modifier = Modifier.size(46.dp)
                     ) {
                         if (state.downloading) {
                             CircularProgressIndicator(
-                                color = palette.accentCrimson.toComposeColor(),
+                                color = colorScheme.primary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -296,14 +273,14 @@ fun CollectionDetailScreen(
 
                     if (header?.inLibrary != null) {
                         val saved = header.inLibrary == true
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(palette.surfaceContainer.toComposeColor())
-                                .border(1.dp, palette.borderHairline.toComposeColor(), CircleShape)
-                                .clickable(enabled = !state.mutating, role = Role.Button, onClick = onToggleSaveLibrary),
-                            contentAlignment = Alignment.Center
+                        FilledTonalIconButton(
+                            enabled = !state.mutating,
+                            onClick = onToggleSaveLibrary,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = colorScheme.surfaceContainerHigh,
+                                contentColor = colorScheme.onSurface
+                            ),
+                            modifier = Modifier.size(46.dp)
                         ) {
                             if (saved) SeaowIcons.PlaylistDone(size = 20.dp) else SeaowIcons.ListPlus(size = 20.dp)
                         }
@@ -315,7 +292,7 @@ fun CollectionDetailScreen(
         if (state.loading) {
             item(key = "colLoading") {
                 Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+                    CircularProgressIndicator(color = colorScheme.primary)
                 }
             }
         } else if (!state.error.isNullOrBlank() && trackRows.isEmpty()) {
@@ -323,7 +300,7 @@ fun CollectionDetailScreen(
                 Text(
                     text = state.error,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.error.toComposeColor(),
+                    color = colorScheme.error,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(24.dp)
                 )
@@ -346,19 +323,14 @@ fun CollectionDetailScreen(
             if (!state.page.continuation.isNullOrBlank()) {
                 item(key = "colLoadMore") {
                     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainer.toComposeColor())
-                                .clickable(enabled = !state.loadingMore, role = Role.Button, onClick = onLoadMore)
-                                .seaowOpticalPillPadding(horizontalDp = 20f, verticalDp = 10f),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            enabled = !state.loadingMore,
+                            onClick = onLoadMore,
+                            shape = CircleShape
                         ) {
                             Text(
                                 text = if (state.loadingMore) "Chargement…" else "Charger plus",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkPrimary.toComposeColor()
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -370,37 +342,39 @@ fun CollectionDetailScreen(
     if (renameDialogOpen) {
         AlertDialog(
             onDismissRequest = { renameDialogOpen = false },
-            containerColor = palette.surfaceElevated.toComposeColor(),
-            title = { Text("Renommer la playlist", color = palette.inkPrimary.toComposeColor()) },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text("Renommer la playlist", color = colorScheme.onSurface) },
             text = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    BasicTextField(
-                        value = renameDraft,
-                        onValueChange = { renameDraft = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.inkPrimary.toComposeColor()),
-                        cursorBrush = SolidColor(palette.accentCrimson.toComposeColor()),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colorScheme.surfaceContainerHighest,
+                        unfocusedContainerColor = colorScheme.surfaceContainer,
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outlineVariant,
+                        cursorColor = colorScheme.primary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    renameDialogOpen = false
-                    onRenamePlaylist(renameDraft)
-                }) {
-                    Text("Enregistrer", color = palette.accentCrimson.toComposeColor())
+                Button(
+                    onClick = {
+                        renameDialogOpen = false
+                        onRenamePlaylist(renameDraft)
+                    },
+                    shape = CircleShape
+                ) {
+                    Text("Enregistrer")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renameDialogOpen = false }) {
-                    Text("Annuler", color = palette.inkSecondary.toComposeColor())
+                    Text("Annuler", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -409,25 +383,33 @@ fun CollectionDetailScreen(
     if (deleteConfirmOpen) {
         AlertDialog(
             onDismissRequest = { deleteConfirmOpen = false },
-            containerColor = palette.surfaceElevated.toComposeColor(),
-            title = { Text("Supprimer la playlist ?", color = palette.inkPrimary.toComposeColor()) },
+            containerColor = colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text("Supprimer la playlist ?", color = colorScheme.onSurface) },
             text = {
                 Text(
                     text = "« $title » sera supprimée définitivement de votre compte.",
-                    color = palette.inkSecondary.toComposeColor()
+                    color = colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    deleteConfirmOpen = false
-                    onDeletePlaylist()
-                }) {
-                    Text("Supprimer", color = palette.error.toComposeColor())
+                Button(
+                    onClick = {
+                        deleteConfirmOpen = false
+                        onDeletePlaylist()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.error,
+                        contentColor = colorScheme.onError
+                    )
+                ) {
+                    Text("Supprimer")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteConfirmOpen = false }) {
-                    Text("Annuler", color = palette.inkSecondary.toComposeColor())
+                    Text("Annuler", color = colorScheme.onSurfaceVariant)
                 }
             }
         )

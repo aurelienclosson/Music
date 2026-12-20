@@ -1,35 +1,48 @@
 package com.seaow.music.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,23 +64,23 @@ import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowThemeMode
 import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.seaowOpticalPillPadding
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
 import java.util.Locale
 
 /**
- * Validated Penpot Screen D06 / N06 **`Paramètres`** bottom sheet (`MobileSettingsView.svelte`).
+ * Mobile **`Paramètres`** M3 [ModalBottomSheet] (Espresso × Material 3 Expressive).
  *
- * Covers Account (Switch Account + Sign Out), Appearance (Nocturne / Daylight / System),
- * Audio & 10-Band EQ, Car Mode Bluetooth auto-off, Smart Flow reset, `.seao` v2 Offline storage,
- * live `AndroidUpdateController` self-update (`direct` vs `store`), and About / Logs.
+ * Covers Account (Switch Account + Sign Out), Appearance (**Espresso / Crema / Système** via M3
+ * [SingleChoiceSegmentedButtonRow]), Audio & 10-Band EQ, Car Mode Bluetooth auto-off, Smart Flow
+ * reset, `.seao` v2 Offline storage, live `AndroidUpdateController` self-update, and About / Logs.
  *
  * Non-negotiable Seaow invariants:
  * - Zero AI UI & zero user API key input fields.
- * - Text branding (`Seaow Music`) appears exclusively in Settings -> About.
+ * - Text branding (`Seaow Music`) appears exclusively in Settings -> À propos.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     accountName: String,
@@ -100,7 +114,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
-    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val colorScheme = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var eqExpanded by rememberSaveable { mutableStateOf(false) }
     var logsExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -113,35 +128,23 @@ fun SettingsScreen(
     }
     val offlineMb = String.format(Locale.ROOT, "%.1f Mo", offlineTotalBytes / (1024.0 * 1024.0))
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.modalScrim.toComposeColor())
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = modifier,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = colorScheme.surfaceContainerHigh,
+        scrimColor = palette.modalScrim.toComposeColor()
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .clip(sheetShape)
-                .background(palette.surfaceElevated.toComposeColor())
-                .border(1.dp, palette.borderHairline.toComposeColor(), sheetShape)
-                .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.inkMuted.toComposeColor().copy(alpha = 0.35f))
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -150,18 +153,17 @@ fun SettingsScreen(
                 Text(
                     text = "Paramètres",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = palette.inkPrimary.toComposeColor()
+                    color = colorScheme.onSurface
                 )
-                Box(
-                    modifier = Modifier
-                        .sizeIn(minWidth = SeaowTypography.MIN_TOUCH_TARGET_DP.dp, minHeight = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(palette.surfaceContainer.toComposeColor())
-                        .clickable(role = Role.Button, onClick = onDismiss),
-                    contentAlignment = Alignment.Center
+                FilledTonalIconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = colorScheme.surfaceContainerHighest,
+                        contentColor = colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    SeaowIcons.Close(size = 16.dp)
+                    SeaowIcons.Close(size = 16.dp, tint = colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -176,13 +178,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(CircleShape)
-                                .background(palette.accentCrimsonSoft.toComposeColor()),
+                                .background(colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!accountAvatarUrl.isNullOrBlank()) {
                                 SeaowArtworkImage(
                                     coverUrl = accountAvatarUrl,
-                                    hue = 345f,
+                                    hue = 28f,
                                     contentDescription = accountName,
                                     cornerRadiusDp = 999,
                                     modifier = Modifier.size(44.dp)
@@ -191,7 +193,7 @@ fun SettingsScreen(
                                 Text(
                                     text = accountName.take(1).ifBlank { "M" }.uppercase(Locale.ROOT),
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = palette.accentCrimson.toComposeColor()
+                                    color = colorScheme.onPrimaryContainer
                                 )
                             }
                         }
@@ -200,14 +202,14 @@ fun SettingsScreen(
                             Text(
                                 text = accountName,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = palette.inkPrimary.toComposeColor(),
+                                color = colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = accountSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkSecondary.toComposeColor(),
+                                color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -218,72 +220,66 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button, onClick = onSwitchAccount)
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            onClick = onSwitchAccount,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.surfaceContainerHighest,
+                                contentColor = colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                         ) {
                             Text(
                                 text = "Changer de compte",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkPrimary.toComposeColor()
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button, onClick = onSignOut)
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            onClick = onSignOut,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.errorContainer,
+                                contentColor = colorScheme.onErrorContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                         ) {
-                            Text(
-                                text = "Déconnexion",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.error.toComposeColor()
-                            )
+                            Text(text = "Déconnexion", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
             }
 
-            // 2. Appearance (Nocturne / Daylight / System)
+            // 2. Appearance (Espresso / Crema / Système)
             SettingsCardSection(eyebrow = "APPARENCE") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        SeaowThemeMode.NOCTURNE to "Nocturne",
-                        SeaowThemeMode.DAYLIGHT to "Daylight",
-                        SeaowThemeMode.SYSTEM to "Système"
-                    ).forEach { (mode, label) ->
-                        val selected = themeMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (selected) palette.accentCrimson.toComposeColor()
-                                    else palette.surfaceContainerHigh.toComposeColor()
-                                )
-                                .clickable(role = Role.RadioButton) { onSelectThemeMode(mode) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
+                val modes = listOf(
+                    SeaowThemeMode.NOCTURNE to "Espresso",
+                    SeaowThemeMode.DAYLIGHT to "Crema",
+                    SeaowThemeMode.SYSTEM to "Système"
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { idx, (mode, label) ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { onSelectThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = colorScheme.secondaryContainer,
+                                activeContentColor = colorScheme.onSecondaryContainer,
+                                inactiveContainerColor = colorScheme.surfaceContainerHigh,
+                                inactiveContentColor = colorScheme.onSurfaceVariant,
+                                activeBorderColor = colorScheme.outlineVariant,
+                                inactiveBorderColor = colorScheme.outlineVariant
+                            )
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) palette.onAccentCrimson.toComposeColor()
-                                else palette.inkPrimary.toComposeColor()
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -293,35 +289,27 @@ fun SettingsScreen(
             // 3. Audio & 10-Band Equalizer + Car Mode Bluetooth Auto-Off
             SettingsCardSection(eyebrow = "AUDIO & ÉGALISEUR 10 BANDES") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            FfiStreamQuality.LOW to "Basse",
-                            FfiStreamQuality.NORMAL to "Normale",
-                            FfiStreamQuality.HIGH to "Haute"
-                        ).forEach { (q, label) ->
-                            val selected = snapshot.audioSettings.quality == q
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (selected) palette.inkPrimary.toComposeColor()
-                                        else palette.surfaceContainerHigh.toComposeColor()
-                                    )
-                                    .clickable(role = Role.RadioButton) { onSelectStreamQuality(q) }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) palette.background.toComposeColor()
-                                    else palette.inkPrimary.toComposeColor()
+                    val qualities = listOf(
+                        FfiStreamQuality.LOW to "Basse",
+                        FfiStreamQuality.NORMAL to "Normale",
+                        FfiStreamQuality.HIGH to "Haute"
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        qualities.forEachIndexed { idx, (q, label) ->
+                            SegmentedButton(
+                                selected = snapshot.audioSettings.quality == q,
+                                onClick = { onSelectStreamQuality(q) },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = qualities.size),
+                                colors = SegmentedButtonDefaults.colors(
+                                    activeContainerColor = colorScheme.secondaryContainer,
+                                    activeContentColor = colorScheme.onSecondaryContainer,
+                                    inactiveContainerColor = colorScheme.surfaceContainerHigh,
+                                    inactiveContentColor = colorScheme.onSurfaceVariant,
+                                    activeBorderColor = colorScheme.outlineVariant,
+                                    inactiveBorderColor = colorScheme.outlineVariant
                                 )
+                            ) {
+                                Text(text = label, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -358,48 +346,51 @@ fun SettingsScreen(
                             FfiEqPresetId.VOCAL to "Voix"
                         ).forEach { (preset, label) ->
                             val active = snapshot.activePresetId == preset
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (active) palette.accentCrimsonSoft.toComposeColor()
-                                        else palette.surfaceContainerHigh.toComposeColor()
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (active) palette.accentCrimson.toComposeColor()
-                                        else palette.borderHairline.toComposeColor(),
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .clickable(role = Role.Button) { onSelectEqPreset(preset) }
-                                    .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (active) palette.accentCrimson.toComposeColor()
-                                    else palette.inkPrimary.toComposeColor()
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button) { eqExpanded = !eqExpanded }
-                                .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (eqExpanded) "Masquer bandes" else "10 bandes",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.inkPrimary.toComposeColor()
+                            FilterChip(
+                                selected = active,
+                                onClick = { onSelectEqPreset(preset) },
+                                label = { Text(text = label, style = MaterialTheme.typography.labelLarge) },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = colorScheme.surfaceContainerHigh,
+                                    labelColor = colorScheme.onSurface,
+                                    selectedContainerColor = colorScheme.secondaryContainer,
+                                    selectedLabelColor = colorScheme.onSecondaryContainer
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = active,
+                                    borderColor = colorScheme.outlineVariant,
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
                             )
                         }
+
+                        FilterChip(
+                            selected = eqExpanded,
+                            onClick = { eqExpanded = !eqExpanded },
+                            label = {
+                                Text(
+                                    text = if (eqExpanded) "Masquer bandes" else "10 bandes",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colorScheme.surfaceContainerHigh,
+                                labelColor = colorScheme.onSurface,
+                                selectedContainerColor = colorScheme.primaryContainer,
+                                selectedLabelColor = colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = eqExpanded,
+                                borderColor = colorScheme.outlineVariant,
+                                selectedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
+                        )
                     }
 
                     if (eqExpanded) {
@@ -410,7 +401,7 @@ fun SettingsScreen(
                                     Text(
                                         text = freqLabel,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.inkSecondary.toComposeColor(),
+                                        color = colorScheme.onSurfaceVariant,
                                         modifier = Modifier.width(56.dp)
                                     )
                                     Slider(
@@ -418,9 +409,9 @@ fun SettingsScreen(
                                         onValueChange = { nextVal -> onChangeEqBandGain(band.index.toInt(), nextVal.toDouble()) },
                                         valueRange = -12f..12f,
                                         colors = SliderDefaults.colors(
-                                            thumbColor = palette.accentCrimson.toComposeColor(),
-                                            activeTrackColor = palette.accentCrimson.toComposeColor(),
-                                            inactiveTrackColor = palette.waveTrack.toComposeColor()
+                                            thumbColor = colorScheme.primary,
+                                            activeTrackColor = colorScheme.primary,
+                                            inactiveTrackColor = colorScheme.surfaceContainerHighest
                                         ),
                                         modifier = Modifier.weight(1f)
                                     )
@@ -428,7 +419,7 @@ fun SettingsScreen(
                                         text = String.format(Locale.ROOT, "%+.1f dB", band.gainDb),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
-                                        color = palette.inkPrimary.toComposeColor(),
+                                        color = colorScheme.onSurface,
                                         modifier = Modifier.width(62.dp)
                                     )
                                 }
@@ -446,40 +437,40 @@ fun SettingsScreen(
                         Text(
                             text = "$offlineTrackCount titres chiffrés · $offlineMb",
                             style = MaterialTheme.typography.titleSmall,
-                            color = palette.inkPrimary.toComposeColor()
+                            color = colorScheme.onSurface
                         )
                     }
                     Text(
                         text = offlineDirectoryPath,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkSecondary.toComposeColor(),
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (offlineTrackCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.surfaceContainerHigh.toComposeColor())
-                                    .clickable(role = Role.Button, onClick = onClearOfflineStorage)
-                                    .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                                contentAlignment = Alignment.Center
+                            FilledTonalButton(
+                                onClick = onClearOfflineStorage,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colorScheme.errorContainer,
+                                    contentColor = colorScheme.onErrorContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
-                                Text("Vider hors ligne", style = MaterialTheme.typography.labelLarge, color = palette.error.toComposeColor())
+                                Text("Vider hors ligne", style = MaterialTheme.typography.labelLarge)
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button, onClick = onResetTasteProfile)
-                                .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                            contentAlignment = Alignment.Center
+                        FilledTonalButton(
+                            onClick = onResetTasteProfile,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.surfaceContainerHighest,
+                                contentColor = colorScheme.onSurface
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text("Réinitialiser Smart Flow", style = MaterialTheme.typography.labelLarge, color = palette.inkPrimary.toComposeColor())
+                            Text("Réinitialiser Smart Flow", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -492,7 +483,7 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(MaterialTheme.shapes.medium)
                             .clickable(role = Role.Button) { logsExpanded = !logsExpanded }
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,18 +493,18 @@ fun SettingsScreen(
                             Text(
                                 text = "Seaow Music v$appVersionName",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = palette.inkPrimary.toComposeColor()
+                                color = colorScheme.onSurface
                             )
                             Text(
                                 text = distributionSummary,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkSecondary.toComposeColor()
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
                             text = if (logsExpanded) "Masquer" else "Journaux",
                             style = MaterialTheme.typography.labelLarge,
-                            color = palette.accentCrimson.toComposeColor()
+                            color = colorScheme.primary
                         )
                     }
 
@@ -521,14 +512,14 @@ fun SettingsScreen(
                         if (updateState.stage in setOf("preparing", "downloading", "installing")) {
                             LinearProgressIndicator(
                                 progress = { updateState.percent / 100f },
-                                color = palette.accentCrimson.toComposeColor(),
-                                trackColor = palette.waveTrack.toComposeColor(),
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
+                                color = colorScheme.primary,
+                                trackColor = colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                             )
                             Text(
                                 text = "Mise à jour : ${updateState.stage} (${updateState.percent}%)",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkSecondary.toComposeColor()
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -564,27 +555,29 @@ fun SettingsScreen(
                             Text(
                                 text = "Statut mise à jour : ${updateState.reason}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.inkSecondary.toComposeColor()
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
                     if (logsExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.background.toComposeColor())
-                                .border(1.dp, palette.borderHairline.toComposeColor(), RoundedCornerShape(14.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant)
                         ) {
-                            logsEntries.takeLast(12).forEach { entry ->
-                                Text(
-                                    text = entry,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.inkSecondary.toComposeColor()
-                                )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                logsEntries.takeLast(12).forEach { entry ->
+                                    Text(
+                                        text = entry,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -601,21 +594,33 @@ private fun UpdatePillButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    Box(
-        modifier = Modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (primary) palette.accentCrimson.toComposeColor() else palette.surfaceContainerHigh.toComposeColor())
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .seaowOpticalPillPadding(horizontalDp = 16f, verticalDp = 9f),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (primary) palette.onAccentCrimson.toComposeColor() else palette.inkPrimary.toComposeColor()
-        )
+    val colorScheme = MaterialTheme.colorScheme
+    if (primary) {
+        Button(
+            enabled = enabled,
+            onClick = onClick,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colorScheme.primary,
+                contentColor = colorScheme.onPrimary
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+        ) {
+            Text(text = label, style = MaterialTheme.typography.labelLarge)
+        }
+    } else {
+        FilledTonalButton(
+            enabled = enabled,
+            onClick = onClick,
+            shape = CircleShape,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = colorScheme.surfaceContainerHighest,
+                contentColor = colorScheme.onSurface
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+        ) {
+            Text(text = label, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -624,24 +629,22 @@ private fun SettingsCardSection(
     eyebrow: String,
     content: @Composable () -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    val shape = RoundedCornerShape(20.dp)
+    val colorScheme = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = eyebrow,
             style = MaterialTheme.typography.labelMedium,
-            color = palette.inkMuted.toComposeColor(),
+            color = colorScheme.outline,
             modifier = Modifier.padding(start = 4.dp)
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(palette.surfaceContainerLow.toComposeColor())
-                .border(1.dp, palette.borderHairline.toComposeColor(), shape)
-                .padding(14.dp)
+        Card(
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            content()
+            Box(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                content()
+            }
         }
     }
 }
@@ -653,25 +656,19 @@ private fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary.toComposeColor())
-            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = palette.inkSecondary.toComposeColor())
+            Text(text = title, style = MaterialTheme.typography.titleSmall, color = colorScheme.onSurface)
+            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onAccentCrimson.toComposeColor(),
-                checkedTrackColor = palette.accentCrimson.toComposeColor(),
-                uncheckedThumbColor = palette.inkSecondary.toComposeColor(),
-                uncheckedTrackColor = palette.surfaceContainerHigh.toComposeColor()
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }

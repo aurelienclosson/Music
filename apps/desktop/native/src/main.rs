@@ -95,6 +95,7 @@ fn main() -> iced::Result {
         StorageBanner::sandboxed(&std::env::temp_dir().join("seaow_fallback"), channel)
     });
     let _ = banner.ensure_directories();
+    platform::browser_auth::cleanup_ephemeral_auth_dirs(&banner.cache_dir());
 
     // Delegate transparently to any Minisign-verified newer shadow binary before locking.
     updater::maybe_delegate_to_shadow_bin(&banner);

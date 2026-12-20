@@ -1,11 +1,10 @@
 package com.seaow.music.ui.components
 
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,22 +41,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seaow.music.theme.FusedPillTab
+import com.seaow.music.theme.SeaowExpressiveMotion
 import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.toComposeColor
 
 /**
- * Symmetric 3-tab bottom NowPlaying pill (**`Paroles · Focus · File d'attente`**) with liquid
- * continuous capsule fusion (`Penpot Screens D07/N07 & D08/N08`).
+ * Symmetric 3-tab bottom NowPlaying connected segmented pill (**`Paroles · Focus · File d'attente`**)
+ * styled as a Material 3 Expressive connected segmented capsule with liquid spring fusion.
  *
  * Invariants:
  * - Equal `1/3` grid columns so **`Focus` stays optically centered directly beneath `Pause`**.
- * - When `Focus` is active alongside `Paroles` or `File d'attente`, the background highlight
- *   morphs smoothly (`cubic-bezier(0.32, 0.72, 0, 1)`) into one seamless `2/3` fused capsule.
+ * - When `Focus` is active alongside `Paroles` or `File d'attente`, the `secondaryContainer`
+ *   indicator morphs smoothly with M3 Expressive spring physics into one seamless `2/3` fused pill.
  */
-private val SeaowLiquidPillEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-
 @Composable
 fun FusedNowPlayingPill(
     activeSideTab: FusedPillTab?,
@@ -66,6 +66,7 @@ fun FusedNowPlayingPill(
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val geometry = SeaowTypography.computeFusedPillCapsule(
         activeSideTab = activeSideTab,
         focusActive = focusActive
@@ -73,17 +74,17 @@ fun FusedNowPlayingPill(
 
     val animatedStart by animateFloatAsState(
         targetValue = geometry.startFraction,
-        animationSpec = tween(durationMillis = 320, easing = SeaowLiquidPillEasing),
+        animationSpec = SeaowExpressiveMotion.spatialSpring(),
         label = "fusedCapsuleStart"
     )
     val animatedWidth by animateFloatAsState(
         targetValue = geometry.widthFraction,
-        animationSpec = tween(durationMillis = 320, easing = SeaowLiquidPillEasing),
+        animationSpec = SeaowExpressiveMotion.spatialSpring(),
         label = "fusedCapsuleWidth"
     )
     val animatedAlpha by animateFloatAsState(
         targetValue = if (geometry.visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 220, easing = SeaowLiquidPillEasing),
+        animationSpec = SeaowExpressiveMotion.effectsSpring(),
         label = "fusedCapsuleAlpha"
     )
 
@@ -94,65 +95,71 @@ fun FusedNowPlayingPill(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        BoxWithConstraints(
+        Surface(
             modifier = Modifier
-                .widthIn(max = 318.dp)
+                .widthIn(max = 324.dp)
                 .fillMaxWidth()
-                .height(SeaowTypography.FUSED_PILL_HEIGHT_DP.dp)
-                .clip(outerShape)
-                .background(palette.navCapsuleBackground.toComposeColor())
-                .border(1.dp, palette.navCapsuleRim.toComposeColor(), outerShape)
-                .padding(4.dp)
+                .height(SeaowTypography.FUSED_PILL_HEIGHT_DP.dp),
+            shape = outerShape,
+            color = palette.navCapsuleBackground.toComposeColor(),
+            border = BorderStroke(1.dp, palette.navCapsuleRim.toComposeColor()),
+            shadowElevation = 6.dp
         ) {
-            val innerWidth: Dp = maxWidth
-
-            if (animatedAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = innerWidth * animatedStart)
-                        .width(innerWidth * animatedWidth)
-                        .fillMaxHeight()
-                        .alpha(animatedAlpha)
-                        .clip(innerCapsuleShape)
-                        .background(palette.navActivePill.toComposeColor())
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
             ) {
-                val lyricsSelected = activeSideTab == FusedPillTab.LYRICS
-                val queueSelected = activeSideTab == FusedPillTab.QUEUE
+                val innerWidth: Dp = maxWidth
 
-                PillTabItem(
-                    label = "Paroles",
-                    selected = lyricsSelected,
-                    accentActive = false,
-                    onClick = onToggleLyrics,
-                    modifier = Modifier.weight(1f)
-                ) { tint ->
-                    LyricsMicGlyph(tint = tint)
+                if (animatedAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = innerWidth * animatedStart)
+                            .width(innerWidth * animatedWidth)
+                            .fillMaxHeight()
+                            .alpha(animatedAlpha)
+                            .clip(innerCapsuleShape)
+                            .background(colorScheme.secondaryContainer)
+                    )
                 }
 
-                PillTabItem(
-                    label = "Focus",
-                    selected = focusActive,
-                    accentActive = focusActive,
-                    onClick = onToggleFocus,
-                    modifier = Modifier.weight(1f)
-                ) { tint ->
-                    FocusCrosshairGlyph(tint = tint)
-                }
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val lyricsSelected = activeSideTab == FusedPillTab.LYRICS
+                    val queueSelected = activeSideTab == FusedPillTab.QUEUE
 
-                PillTabItem(
-                    label = "File d'attente",
-                    selected = queueSelected,
-                    accentActive = false,
-                    onClick = onToggleQueue,
-                    modifier = Modifier.weight(1f)
-                ) { tint ->
-                    QueueStackGlyph(tint = tint)
+                    PillTabItem(
+                        label = "Paroles",
+                        selected = lyricsSelected,
+                        accentActive = false,
+                        onClick = onToggleLyrics,
+                        modifier = Modifier.weight(1f)
+                    ) { tint ->
+                        LyricsMicGlyph(tint = tint)
+                    }
+
+                    PillTabItem(
+                        label = "Focus",
+                        selected = focusActive,
+                        accentActive = focusActive,
+                        onClick = onToggleFocus,
+                        modifier = Modifier.weight(1f)
+                    ) { tint ->
+                        FocusCrosshairGlyph(tint = tint)
+                    }
+
+                    PillTabItem(
+                        label = "File d'attente",
+                        selected = queueSelected,
+                        accentActive = false,
+                        onClick = onToggleQueue,
+                        modifier = Modifier.weight(1f)
+                    ) { tint ->
+                        QueueStackGlyph(tint = tint)
+                    }
                 }
             }
         }
@@ -168,12 +175,17 @@ private fun PillTabItem(
     modifier: Modifier = Modifier,
     icon: @Composable (Color) -> Unit
 ) {
-    val palette = SeaowTheme.palette
-    val ink = when {
-        accentActive -> palette.accentCrimson.toComposeColor()
-        selected -> palette.inkPrimary.toComposeColor()
-        else -> palette.inkMuted.toComposeColor()
+    val colorScheme = MaterialTheme.colorScheme
+    val targetInk = when {
+        accentActive -> colorScheme.primary
+        selected -> colorScheme.onSecondaryContainer
+        else -> colorScheme.onSurfaceVariant
     }
+    val ink by animateColorAsState(
+        targetValue = targetInk,
+        animationSpec = SeaowExpressiveMotion.effectsSpring(),
+        label = "fusedTabInk"
+    )
 
     Column(
         modifier = modifier

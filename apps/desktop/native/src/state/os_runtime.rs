@@ -381,6 +381,11 @@ impl AppState {
                 self.sync_os_presence_and_media();
             }
             Message::SignOutAccount => {
+                if let Some(flag) = self.onboarding.google_auth_cancel.take() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.onboarding.google_auth_in_progress = false;
+                self.onboarding.google_status = None;
                 let _ = self.runtime.sign_out();
                 self.sync_auth_snapshot(self.runtime.auth_snapshot());
                 self.player.reset_for_sign_out();

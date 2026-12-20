@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,7 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -35,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.seaow.music.theme.SeaowExpressiveMotion
 import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
@@ -43,9 +47,10 @@ import java.util.Locale
 import kotlin.math.ceil
 
 /**
- * Living sinusoidal **PixelWave** waveform scrubber for Seaow Music Native Android.
+ * Living sinusoidal **Material 3 Expressive PixelWave** waveform scrubber for Seaow Music Native Android.
  *
- * Ports the exact cubic-Bezier sinusoidal waveform geometry of `PixelWaveProgress.svelte`:
+ * Ports the exact cubic-Bezier sinusoidal waveform geometry with Espresso primary wave ink,
+ * expressive vertical capsule handle, and M3 Expressive spring amplitude settling:
  * - Fixed `24dp` wavelength computed against the live Canvas pixel width so the waveform never
  *   stretches across portrait, landscape, or tablet widths.
  * - Smooth animated phase drift while `playing == true`, gracefully settling to a flat line when
@@ -63,6 +68,7 @@ fun PixelWaveScrubber(
     showTimestamps: Boolean = !mini
 ) {
     val palette = SeaowTheme.palette
+    val colorScheme = MaterialTheme.colorScheme
     val safeDuration = if (durationSeconds.isFinite() && durationSeconds > 0.0) durationSeconds else 0.0
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -77,7 +83,7 @@ fun PixelWaveScrubber(
     val targetAmplitudeFactor = if (playing) 1f else 0f
     val amplitudeFactor by animateFloatAsState(
         targetValue = targetAmplitudeFactor,
-        animationSpec = tween(durationMillis = 280),
+        animationSpec = SeaowExpressiveMotion.effectsSpring(),
         label = "pixelWaveAmplitude"
     )
 
@@ -92,9 +98,9 @@ fun PixelWaveScrubber(
         label = "pixelWavePhaseShift"
     )
 
-    val waveColor = palette.inkPrimary.toComposeColor()
+    val waveColor = colorScheme.primary
     val trackColor = palette.waveTrack.toComposeColor()
-    val thumbColor = palette.inkPrimary.toComposeColor()
+    val thumbColor = colorScheme.primary
 
     if (mini) {
         Canvas(
@@ -107,7 +113,7 @@ fun PixelWaveScrubber(
             val playedX = (widthPx * activeFraction).coerceIn(0f, widthPx)
             val periodPx = 24.dp.toPx()
             val ampPx = 2.5.dp.toPx() * amplitudeFactor
-            val strokePx = 2.1.dp.toPx()
+            val strokePx = 2.2.dp.toPx()
 
             if (playedX < widthPx) {
                 drawLine(
@@ -186,8 +192,8 @@ fun PixelWaveScrubber(
             val playedX = (widthPx * activeFraction).coerceIn(0f, widthPx)
             val periodPx = 24.dp.toPx()
             val ampPx = 4.8.dp.toPx() * amplitudeFactor
-            val strokePx = 3.0.dp.toPx()
-            val thumbGapPx = 5.dp.toPx()
+            val strokePx = 3.2.dp.toPx()
+            val thumbGapPx = 6.dp.toPx()
 
             val remainStart = (playedX + thumbGapPx).coerceAtMost(widthPx)
             if (remainStart < widthPx) {
@@ -200,7 +206,7 @@ fun PixelWaveScrubber(
                 )
             }
 
-            val waveEnd = (playedX - thumbGapPx * 0.5f).coerceAtLeast(0f)
+            val waveEnd = (playedX - thumbGapPx * 0.6f).coerceAtLeast(0f)
             if (waveEnd > 0f) {
                 val path = buildSinusoidalWavePath(
                     widthPx = widthPx,
@@ -218,12 +224,14 @@ fun PixelWaveScrubber(
                 }
             }
 
-            // Interactive vertical capsule thumb matching Pixel MediaPlayer scrubber aesthetic
-            val thumbRadiusPx = if (isDragging) 6.5.dp.toPx() else 5.2.dp.toPx()
-            drawCircle(
+            // M3 Expressive vertical pill thumb matching Pixel MediaPlayer scrubber aesthetic
+            val thumbWidthPx = if (isDragging) 5.dp.toPx() else 4.dp.toPx()
+            val thumbHeightPx = if (isDragging) 20.dp.toPx() else 16.dp.toPx()
+            drawRoundRect(
                 color = thumbColor,
-                radius = thumbRadiusPx,
-                center = Offset(playedX, centerY)
+                topLeft = Offset(playedX - thumbWidthPx / 2f, centerY - thumbHeightPx / 2f),
+                size = Size(thumbWidthPx, thumbHeightPx),
+                cornerRadius = CornerRadius(thumbWidthPx / 2f, thumbWidthPx / 2f)
             )
         }
 
@@ -238,14 +246,14 @@ fun PixelWaveScrubber(
                     fontFamily = SeaowInterFontFamily,
                     fontSize = SeaowTypography.Timestamp.fontSizeSp.sp,
                     fontWeight = FontWeight.Medium,
-                    color = palette.inkMuted.toComposeColor()
+                    color = colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = formatTimestamp(safeDuration),
                     fontFamily = SeaowInterFontFamily,
                     fontSize = SeaowTypography.Timestamp.fontSizeSp.sp,
                     fontWeight = FontWeight.Medium,
-                    color = palette.inkMuted.toComposeColor()
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
