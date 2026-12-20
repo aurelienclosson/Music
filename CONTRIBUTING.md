@@ -142,6 +142,7 @@ If you are an AI agent (or a human prompting an AI agent) working in this reposi
    - Android / Mobile: `apps/android/tests/run_native_tests.sh` (or `.ps1 -CheckAndroidApi`) and `node --test tools/android/tests/*.test.cjs`
    - Backend Services: `node --test services/*/*.test.mjs`
    - Modularity & Hygiene: verify no newly added/edited production file exceeds 700 lines, no hyphens/spaces were introduced in paths, and no private IPs/secrets exist in the diff.
+5. **GitHub Releases on Every Production Tag**: Every production release (`vX.Y.Z`) published to `cdn.seaow.com` must also publish a matching GitHub Release attaching the signed Windows Setup `.exe`, Android `.apk`, Linux `.deb`, and `SHA256SUMS.txt`.
 
 ---
 

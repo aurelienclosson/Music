@@ -22,7 +22,7 @@ Before editing code, read:
   - **Legacy Compatibility (`apps/desktop/shell/`, `apps/desktop/web/`)**: Retained version-aligned (`2.0.0`) so workspace checks, `manifest_verifier`, and web tests remain green.
 - **Private Specs & Roadmap (Outline)**: Use the personal `seaowoutline` skill to read and update the **`Seaow Music`** master document (collection `Projects`).
 - **Design Source of Truth (Penpot-First)**: Never alter production UI before updating and visually auditing (`export_shape`) the corresponding screen on self-hosted Penpot (`seaowpenpot` skill, team `Seaow`, project `Seaow Music`: `Seaow Music · Desktop UI` and `Seaow Music · Mobile UI`) and getting explicit user approval. Never use Penpot Cloud.
-- **Zero-Trust Delivery & Cloud VM Release**: Operator signing keys (Minisign, Android keystore) and production SSH credentials are never stored inside the Cloud sandbox. Deliver verified changes via modular SSH-signed commits on `main`, sign release artifacts out-of-tree via `seaowsign` (`desktop`, `androidui`, `androidapk`, `discordid`), and publish atomically to `music.seaow.com` / `cdn.seaow.com`.
+- **Zero-Trust Delivery, Cloud VM Release & GitHub Releases**: Operator signing keys (Minisign, Android keystore) and production SSH credentials are never stored inside the Cloud sandbox. Deliver verified changes via modular SSH-signed commits and tags on `main`, sign release artifacts out-of-tree via `seaowsign` (`desktop`, `androidui`, `androidapk`, `discordid`), publish atomically to `music.seaow.com` / `cdn.seaow.com`, **and always publish a matching GitHub Release (`vX.Y.Z`) on `aurelienclosson/Music` attaching the signed Windows Setup `.exe`, Android `.apk`, Linux `.deb`, and `SHA256SUMS.txt`**.
 
 ---
 
