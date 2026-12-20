@@ -12,7 +12,7 @@ use super::artwork::{blurred_aura_backdrop, cover_art, full_bleed_sharp_cover};
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
     ghost_button_style, m3_filled_button_style, m3_icon_button_style, m3_tonal_button_style,
-    INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
+    GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
     M3_SHAPE_SM,
 };
 use crate::state::navigation::ViewRoute;
@@ -138,7 +138,7 @@ pub fn immersive_collection_header<'a>(
                 container(
                     row![
                         icon_rgb(Icon::Play, 14.0, tokens.on_primary),
-                        text(lbl).size(14).font(INTER_BOLD),
+                        text(lbl).size(14).font(GOOGLE_SANS_BOLD),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
@@ -195,7 +195,7 @@ pub fn immersive_collection_header<'a>(
     for (lbl, msg) in pill_actions {
         actions = actions.push(
             button(
-                container(text(lbl).size(12.5).font(INTER_SEMIBOLD))
+                container(text(lbl).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                     .height(Length::Fixed(38.0))
                     .center_y(Length::Fixed(38.0)),
             )
@@ -209,15 +209,15 @@ pub fn immersive_collection_header<'a>(
         Space::with_height(Length::Fill),
         text(overline)
             .size(11)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.primary, 1.0)),
         text(title)
             .size(36)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(subtitle)
             .size(13.5)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         Space::with_height(8.0),
         actions,
@@ -270,19 +270,19 @@ pub fn editorial_track_table<'a>(
     let table_header = column![
         container(
             row![
-                container(text("#").size(11).font(INTER_BOLD).color(header_ink))
+                container(text("#").size(11).font(GOOGLE_SANS_BOLD).color(header_ink))
                     .width(Length::Fixed(30.0)),
                 container(
                     text(tr.table_col_title)
                         .size(11)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(header_ink)
                 )
                 .width(Length::FillPortion(6)),
                 container(
                     text(tr.table_col_album)
                         .size(11)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(header_ink)
                 )
                 .width(Length::FillPortion(4)),
@@ -290,7 +290,7 @@ pub fn editorial_track_table<'a>(
                 container(
                     text(tr.table_col_duration)
                         .size(11)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(header_ink)
                 )
                 .width(Length::Fixed(52.0))
@@ -336,7 +336,7 @@ pub fn editorial_track_table<'a>(
         let num_col = container(
             text(format!("{}", idx + 1))
                 .size(12.5)
-                .font(if is_current { INTER_BOLD } else { INTER_MEDIUM })
+                .font(if is_current { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
                 .color(rgb_to_iced(
                     if is_current { tokens.primary } else { muted_ink },
                     1.0,
@@ -363,7 +363,7 @@ pub fn editorial_track_table<'a>(
                 dl_badge,
                 text(track.artist.clone())
                     .size(12)
-                    .font(INTER_REGULAR)
+                    .font(GOOGLE_SANS_REGULAR)
                     .color(rgb_to_iced(muted_ink, 0.92)),
             ]
             .spacing(5)
@@ -371,7 +371,7 @@ pub fn editorial_track_table<'a>(
         } else {
             row![text(track.artist.clone())
                 .size(12)
-                .font(INTER_REGULAR)
+                .font(GOOGLE_SANS_REGULAR)
                 .color(rgb_to_iced(muted_ink, 0.92))]
         };
 
@@ -390,7 +390,7 @@ pub fn editorial_track_table<'a>(
                 column![
                     text(track.title.clone())
                         .size(13.5)
-                        .font(if is_current { INTER_BOLD } else { INTER_SEMIBOLD })
+                        .font(if is_current { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
                         .color(rgb_to_iced(primary_ink, 1.0)),
                     artist_line,
                 ]
@@ -415,7 +415,7 @@ pub fn editorial_track_table<'a>(
             button(
                 text(album_label)
                     .size(12.5)
-                    .font(INTER_REGULAR)
+                    .font(GOOGLE_SANS_REGULAR)
                     .color(rgb_to_iced(muted_ink, 0.90)),
             )
             .on_press(Message::Navigate(ViewRoute::Collection(aid)))
@@ -427,7 +427,7 @@ pub fn editorial_track_table<'a>(
             container(
                 text(album_label)
                     .size(12.5)
-                    .font(INTER_REGULAR)
+                    .font(GOOGLE_SANS_REGULAR)
                     .color(rgb_to_iced(muted_ink, 0.90)),
             )
             .width(Length::FillPortion(4))
@@ -473,7 +473,7 @@ pub fn editorial_track_table<'a>(
         let dur_col = container(
             text(format_duration(track.duration_secs))
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(muted_ink, 0.90)),
         )
         .width(Length::Fixed(52.0))

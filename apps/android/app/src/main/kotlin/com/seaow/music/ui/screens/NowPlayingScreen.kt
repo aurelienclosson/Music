@@ -46,7 +46,7 @@ import com.seaow.music.media.NativeRepeatMode
 import com.seaow.music.media.NativeShuffleMode
 import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.FusedPillTab
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.ui.LyricsUiState
 import com.seaow.music.ui.SleepTimerUiState
@@ -344,7 +344,7 @@ private fun NowPlayingLowerControlsStage(
         if (snapshot.focusMode && activeLyric != null) {
             Text(
                 text = activeLyric.text,
-                fontFamily = SeaowInterFontFamily,
+                fontFamily = SeaowFontFamily,
                 fontSize = 18.sp,
                 lineHeight = 24.sp,
                 fontWeight = FontWeight.Bold,
@@ -367,7 +367,7 @@ private fun NowPlayingLowerControlsStage(
             ) {
                 Text(
                     text = track.title,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 25.sp,
                     lineHeight = 31.sp,
                     fontWeight = FontWeight.Bold,
@@ -380,7 +380,7 @@ private fun NowPlayingLowerControlsStage(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = track.artist,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium,
@@ -455,7 +455,7 @@ private fun NowPlayingLowerControlsStage(
                 }
                 Text(
                     text = outputAnnotated,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

@@ -20,8 +20,8 @@ pub use super::settings_panes::ABOUT_BRAND_TITLE;
 use super::widgets::{
     m3_card_style, m3_dialog_style, m3_icon_button_style, m3_nav_item_style,
     m3_outlined_button_style, m3_segmented_group_style, m3_segmented_item_style, m3_slider_style,
-    m3_switch_row, m3_switch_widget, m3_tonal_button_style, INTER_BOLD, INTER_MEDIUM,
-    INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_XL,
+    m3_switch_row, m3_switch_widget, m3_tonal_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM,
+    GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_XL,
 };
 use crate::catalog::solver_status_label;
 use crate::state::navigation::SettingsSection;
@@ -38,11 +38,11 @@ pub(super) fn section_heading<'a>(
     column![
         text(title)
             .size(19)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(subtitle)
             .size(12.5)
-            .font(INTER_REGULAR)
+            .font(GOOGLE_SANS_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
     ]
     .spacing(4)
@@ -58,13 +58,13 @@ fn segmented_group<'a>(
         let content: Element<'a, Message> = if active {
             row![
                 icon_rgb(Icon::Check, 12.5, tokens.on_secondary_container),
-                text(label).size(12.5).font(INTER_BOLD),
+                text(label).size(12.5).font(GOOGLE_SANS_BOLD),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
             .into()
         } else {
-            text(label).size(12.5).font(INTER_MEDIUM).into()
+            text(label).size(12.5).font(GOOGLE_SANS_MEDIUM).into()
         };
         r = r.push(
             button(container(content).width(Length::Fill).center_x(Length::Fill))
@@ -128,17 +128,17 @@ fn appearance_pane<'a>(state: &AppState) -> Element<'a, Message> {
         section_heading(state, tr.sec_appearance, tr.appearance_sub),
         text(tr.appearance_theme)
             .size(13)
-            .font(INTER_SEMIBOLD)
+            .font(GOOGLE_SANS_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         segmented_group(tokens, theme_items),
         text(tr.appearance_density)
             .size(13)
-            .font(INTER_SEMIBOLD)
+            .font(GOOGLE_SANS_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         segmented_group(tokens, density_items),
         text(tr.appearance_language)
             .size(13)
-            .font(INTER_SEMIBOLD)
+            .font(GOOGLE_SANS_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         segmented_group(tokens, lang_items),
     ]
@@ -180,7 +180,7 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 container(
                     text(freq_lbl)
                         .size(11.5)
-                        .font(INTER_MEDIUM)
+                        .font(GOOGLE_SANS_MEDIUM)
                         .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
                 )
                 .width(Length::Fixed(64.0)),
@@ -198,7 +198,7 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 container(
                     text(format!("{gain:+.1} dB"))
                         .size(11.5)
-                        .font(INTER_MEDIUM)
+                        .font(GOOGLE_SANS_MEDIUM)
                         .color(rgb_to_iced(tokens.on_surface, 1.0))
                 )
                 .width(Length::Fixed(62.0)),
@@ -212,7 +212,7 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         section_heading(state, tr.sec_sound, tr.sound_sub),
         text(tr.sound_quality)
             .size(13)
-            .font(INTER_SEMIBOLD)
+            .font(GOOGLE_SANS_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         segmented_group(tokens, quality_items),
         m3_switch_row(
@@ -224,7 +224,7 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         row![
             text(tr.sound_crossfade)
                 .size(13)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             m3_switch_widget(tokens, audio.crossfade, Message::ToggleCrossfade),
             horizontal_space(),
@@ -240,7 +240,7 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 }),
             text(format!("{} s", audio.crossfade_seconds))
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
         .spacing(10)
@@ -248,10 +248,10 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         row![
             text(tr.sound_eq)
                 .size(13)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             horizontal_space(),
-            button(text(tr.sound_eq_reset).size(11.5).font(INTER_SEMIBOLD))
+            button(text(tr.sound_eq_reset).size(11.5).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::ResetEqualizer)
                 .padding([5, 12])
                 .style(move |_, status| m3_tonal_button_style(tokens, status)),
@@ -294,11 +294,11 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
             Message::ToggleLaunchAtStartup,
         ),
         row![
-            button(text(tr.sys_mini_player).size(12.5).font(INTER_SEMIBOLD))
+            button(text(tr.sys_mini_player).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::ToggleMiniPlayer)
                 .padding([8, 16])
                 .style(move |_, status| m3_tonal_button_style(tokens, status)),
-            button(text(tr.sys_quit).size(12.5).font(INTER_SEMIBOLD))
+            button(text(tr.sys_quit).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::QuitApplication)
                 .padding([8, 16])
                 .style(move |_, status| m3_outlined_button_style(tokens, status)),
@@ -306,7 +306,7 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
         .spacing(10),
         text(tr.sys_shortcuts_hint)
             .size(11.5)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface_variant, 0.92)),
         container(
             column![
@@ -317,7 +317,7 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
                     state.network.local_device_id()
                 ))
                 .size(12.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 text(format!(
                     "{}: {} ({} \u{2022} DesktopEntry: {})",
@@ -367,7 +367,7 @@ fn offline_pane<'a>(state: &AppState) -> Element<'a, Message> {
             column![
                 text(format!("{count} {}", tr.offline_stored_suffix))
                     .size(13.5)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 text(format!(
                     "{}: {}",
@@ -388,7 +388,7 @@ fn offline_pane<'a>(state: &AppState) -> Element<'a, Message> {
         .padding(14)
         .width(Length::Fill)
         .style(move |_| m3_card_style(tokens, false)),
-        button(text(tr.offline_purge).size(12.5).font(INTER_SEMIBOLD))
+        button(text(tr.offline_purge).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
             .on_press(Message::PurgeOfflineCache)
             .padding([9, 18])
             .style(move |_, status| m3_outlined_button_style(tokens, status)),
@@ -409,7 +409,7 @@ pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Elemen
             button(
                 text(sec.label_for(tr))
                     .size(13)
-                    .font(if selected { INTER_BOLD } else { INTER_MEDIUM }),
+                    .font(if selected { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM }),
             )
             .on_press(Message::SelectSettingsSection(sec))
             .width(Length::Fill)
@@ -430,7 +430,7 @@ pub fn modal<'a>(state: &'a AppState, active_section: SettingsSection) -> Elemen
     let header = row![
         text(tr.settings_title)
             .size(16)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
         button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))

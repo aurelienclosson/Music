@@ -20,7 +20,9 @@ apps/desktop/shell/playback/
 *.appinstaller
 *.tar.gz
 apps/desktop/assets/linux/out/
+apps/desktop/assets/linux/out_native/
 apps/desktop/assets/windows/out/
+apps/desktop/assets/windows/out_native/
 apps/android/out/
 apps/android/uiout/
 apps/android/.gradle/

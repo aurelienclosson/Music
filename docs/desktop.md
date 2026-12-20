@@ -10,13 +10,13 @@ Platform guide dedicated exclusively to the **Desktop (Windows & Linux)** builds
 
 - **Repository**: `https://github.com/aurelienclosson/Music` — **Seaow Music Desktop (`v2.0.0`)**.
 - **v2.0.0 Full Native Production Stack (`apps/desktop/native/`, crate `seaowdesktop`, binary `seaowmusic` — full spec in [docs/native_desktop.md](./native_desktop.md))**:
-  - Pure-Rust GPU-accelerated single-process Desktop client powered by **`iced 0.13` + `wgpu`** (`tiny-skia` software fallback), embedded static `Inter` TTF fonts, unified **`SeaowRuntime`**, **`oxc_parser` + persistent QuickJS-NG (`rquickjs`)** 185 ms JS challenge solver, automatic stereo non-DRM **FLAC/ALAC Lossless** selection on `Quality::High`, on-device **`TasteEngine` Smart Flow** (Anti-15-Skips session pivot, Markov transitions, search re-ranking, `"Pour toi maintenant"` shelf), GPU artwork + WCAG AA contrast, and dynamic **`libmpv` FFI** (`config=no`, `ytdl=no`, in-RAM `seao://` `.seao` v2 decryption).
+  - Pure-Rust GPU-accelerated single-process Desktop client powered by **`iced 0.13` + `wgpu`** (`tiny-skia` software fallback), embedded static `Google Sans` TTF fonts, unified **`SeaowRuntime`**, **`oxc_parser` + persistent QuickJS-NG (`rquickjs`)** 185 ms JS challenge solver, automatic stereo non-DRM **FLAC/ALAC Lossless** selection on `Quality::High`, on-device **`TasteEngine` Smart Flow** (Anti-15-Skips session pivot, Markov transitions, search re-ranking, `"Pour toi maintenant"` shelf), GPU artwork + WCAG AA contrast, and dynamic **`libmpv` FFI** (`config=no`, `ytdl=no`, in-RAM `seao://` `.seao` v2 decryption).
   - Executes as **1 single `"Seaow Music"` OS process** (~60–85 MB RAM) with **zero WebView2, zero WebKit2GTK, zero Chromium/Crashpad, zero Deno, and zero `yt-dlp`**.
   - Seamlessly reads existing `v1.0.x` `Seaow/Music/{identity.json,master.key}` and `.seao` v2 offline vaults on first launch without re-authentication or re-downloading offline tracks.
 - **Legacy Compatibility Shell (`apps/desktop/shell/` + `apps/desktop/web/`)**:
-  - Version-aligned at `2.0.0` and kept compiling cleanly in the Cargo workspace for regression continuity (`manifest_verifier` and web unit tests).
+  - Version-aligned and kept compiling cleanly in the Cargo workspace for regression continuity (`manifest_verifier` and web unit tests).
 - **Channel Identifiers & Single-Banner `Seaow/Music` Storage Hierarchy** (`core/src/library/paths.rs`, `apps/desktop/native/src/storage/`):
-  - **Release** (`com.seaow.music`, version `2.0.0` aligned across `core/Cargo.toml`, `apps/desktop/native/Cargo.toml`, `apps/desktop/shell/Cargo.toml`, `apps/desktop/shell/tauri.conf.json`, `apps/desktop/web/package.json`):
+  - **Release** (`com.seaow.music`, aligned across `core/Cargo.toml`, `apps/desktop/native/Cargo.toml`, `apps/desktop/shell/Cargo.toml`, `apps/desktop/shell/tauri.conf.json`, `apps/desktop/web/package.json`):
     - Windows: `%APPDATA%\Seaow\Music` (config) and `%LOCALAPPDATA%\Seaow\Music` (local data, `identity.json`, `master.key`, `taste.json`, `offline/`, `logs/`, `cache/covers/`, single-instance lock, Shadow Updater `bin\seaow-music.exe`). Default NSIS install path: `$LOCALAPPDATA\Programs\Seaow Music`.
     - Linux: `~/.config/Seaow/Music` (`$XDG_CONFIG_HOME/Seaow/Music`) and `~/.local/share/Seaow/Music` (`$XDG_DATA_HOME/Seaow/Music`).
   - **PTB** (`com.seaow.music.ptb`) and **Canary** (`com.seaow.music.canary`): isolated siblings `Seaow/Music PTB` and `Seaow/Music Canary`.
@@ -32,21 +32,21 @@ Platform guide dedicated exclusively to the **Desktop (Windows & Linux)** builds
 - **Pure Rust Core (`core/src/`)**:
   - `audio/`, `auth/`, `catalog/`, `ytm/`, `resolver/` (`oxc_parser` + QuickJS-NG 185 ms solver, FLAC/ALAC lossless readiness, `InnerTubeStreamResolver`), `taste/` (`TasteEngine` Smart Flow), `offline/` (`.seao` v2 `OfflineManager`), `connect/` (Connect + Listen Together E2E WS), `sync/` (Last.fm HTTP + `AccountSessionGuard`), `library/` (`fs_secure`, `paths`), `runtime.rs` (`SeaowRuntime`), `ffi/`.
 - **Production Native Single-Process Desktop Client (`apps/desktop/native/`, see [docs/native_desktop.md](./native_desktop.md))**:
-  - `build.rs` & `assets/fonts/`: Windows PE metadata (`"Seaow Music"`), `icon.ico`, and embedded static `Inter` v4.1 TTFs (`inter_{regular,medium,semibold,bold}.ttf`, `OFL.txt`).
+  - `build.rs` & `assets/fonts/`: Windows PE metadata (`"Seaow Music"`), `PerMonitorV2` HiDPI manifest, `icon.ico`, and embedded static `Google Sans` OFL TTFs (`google_sans_{regular,medium,semibold,bold}.ttf`, `OFL.txt`).
   - `src/main.rs` & `src/storage/`: Boot Shadow Updater trampoline (`maybe_delegate_to_shadow_bin`), `--minimized`, single-instance lock, diagnostics logs, and atomic JSON configuration confined inside `Seaow/<channel>`.
   - `src/catalog/mod.rs` & `src/network/`: `SeaowRuntime` adapter, live `iced::Subscription` bridges for Connect and Listen Together WebSockets (`live_ws.rs`), and Last.fm scrobbling.
   - `src/audio/`: Dynamic in-process `libmpv` FFI (`mpv_ffi.rs`: `config=no`, `ytdl=no`, `mpv_client_api_version` arity adaptation, `mpv_wait_event` loop), custom `mpv_stream_cb_add_ro` `seao://` RAM-only decryptor (`seao_stream.rs`), 10-band EQ & loudness filter chain, and headless CI fallback.
   - `src/platform/`: Windows SMTC & Linux MPRIS2 (`media_transport.rs`), autostart & `close_to_tray` (`autostart.rs`), pure-Rust Discord Rich Presence IPC (`discord_ipc.rs`), and `372×128` Mini-Player / `--wid` video surface binding (`window_modes.rs`).
   - `src/updater/`: Minisign + SHA-256 Shadow Updater (`mod.rs`, `staging.rs`, `trampoline.rs`) confined strictly to `Seaow/<channel>/bin`.
-  - `src/theme/`, `src/state/`, & `src/ui/`: Nocturne & Daylight tokens, 4-zone WCAG 2.1 cover luminance contrast, GPU artwork & pre-blurred Sanctuary aura (`artwork.rs`), zero-WebView2 onboarding (`onboarding.rs` — QR pairing + OS browser cookie import), live catalog/detail/overlay views, 120 Hz `PixelWave` scrubber, 2-tab `Lyrics | Queue` Sanctuary, `372×128` Mini-Player, and `Settings` modal (`"Seaow Music"` exclusively in `Settings -> About`).
+  - `src/theme/`, `src/state/`, & `src/ui/`: Espresso Dark & Crema Light tokens, 4-zone WCAG 2.1 cover luminance contrast, GPU artwork & pre-blurred Sanctuary aura (`artwork.rs`), dithered GPU ambient glow (`glow.rs`), zero-WebView2 onboarding (`onboarding.rs` — QR pairing + OS browser cookie import), live catalog/detail/overlay views, 120 Hz `PixelWave` scrubber, 2-tab `Lyrics | Queue` Sanctuary, `372×128` Mini-Player, and `Settings` modal (`"Seaow Music"` exclusively in `Settings -> About`).
 - **Desktop Packaging Tooling (`tools/desktop/`)**:
   - `build_native_linux.sh`, `build_native_windows.ps1`, `build_native_windows_nsis.sh`, `native_installer.nsi`, `tests/native_packaging.test.mjs`, `deploy_updates.mjs`.
 
 ---
 
-## 2. Design System & Ergonomics ("Seaow Nocturne & Daylight")
+## 2. Design System & Ergonomics ("Espresso x Material 3 Expressive")
 
-- **Proprietary Design System**: Exact Nocturne (dark) and Daylight (light, WCAG AA contrast) token parity (`apps/desktop/native/src/theme/tokens.rs` matching `tokens.css`), static `Inter` typography (never `Inter Tight`), and unified iconography (`download-done`, `playlist-done` vs `list-plus`, uniform track row actions `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`).
+- **Proprietary Design System**: Exact Espresso Dark and Crema Light (WCAG AA contrast) token parity (`apps/desktop/native/src/theme/tokens.rs`), static `Google Sans` (SIL OFL 1.1) typography, and unified iconography (`download-done`, `playlist-done` vs `list-plus`, uniform track row actions `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`).
 - **Penpot-First Rule**: Never alter production UI layouts, styles, icons, typography, or visible copy without matching an approved design mockup (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
 - **Non-Negotiable Desktop UI Invariants**:
   - **Emblem-only main chrome**: Never display `"Seaow"` or `"Seaow Music"` text in the sidebar, top bar, content views, or Mini-Player (text branding and `"Check for updates"` / `"Install & Restart"` belong exclusively in `Settings -> About`).

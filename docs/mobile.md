@@ -14,7 +14,7 @@ Platform guide dedicated exclusively to the **Mobile (Android)** build of **Seao
   - Standalone Version Source of Truth: `apps/android/version.json` (`{"version": "2.0.0", "versionCode": 2000000}`, aligned with `apps/desktop/shell/tauri.android.conf.json`).
   - SDK targets: `compileSdk = 36`, `targetSdk = 35`, `minSdk = 26`.
   - Internal app name (`app_name`): `Seaow Music`; launcher label (`launcher_name` on `MainActivity`): `Music`.
-  - Typography: Bundled static `Inter` v4.1 TTFs in `apps/android/app/src/main/res/font/inter_{regular,medium,semibold,bold}.ttf` (never `Inter Tight`).
+  - Typography: Bundled static `Google Sans` (SIL OFL 1.1) TTFs in `apps/android/app/src/main/res/font/google_sans_{regular,medium,semibold,bold}.ttf`.
 - **Scoped Storage Hierarchy (`Seaow/Music/...`)**:
   - Jointly implemented in `AndroidStoragePaths.kt` and `core/src/library/paths.rs` under app-private Scoped Storage (`filesDir/Seaow/Music/...`, `cacheDir/Seaow/Music/...`) for config, `identity.json`, `master.key`, `taste.json`, `.seao` v2 offline vault, APK update staging, and `FileProvider` shares (`res/xml/file_paths.xml`).
   - Auto-migrates existing `v1.0.x` `identity.json`, `master.key`, and `.seao` v2 vaults seamlessly on upgrade.

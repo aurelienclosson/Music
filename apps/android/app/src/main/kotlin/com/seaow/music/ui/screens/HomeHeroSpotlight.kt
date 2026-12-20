@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.seaow.music.AndroidArtworkPolicy
 import com.seaow.music.bridge.FfiTrack
 import com.seaow.music.theme.SeaowExpressiveMotion
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowEmblem
@@ -192,7 +192,7 @@ internal fun HomeLightweightMoodTabs(
             ) {
                 Text(
                     text = mood,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                     color = inkColor,
@@ -269,7 +269,7 @@ internal fun HomeFullBleedHeroPager(
                     ) {
                         Text(
                             text = slide.eyebrow,
-                            fontFamily = SeaowInterFontFamily,
+                            fontFamily = SeaowFontFamily,
                             fontSize = 11.sp,
                             lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
@@ -279,7 +279,7 @@ internal fun HomeFullBleedHeroPager(
                         )
                         Text(
                             text = slide.title,
-                            fontFamily = SeaowInterFontFamily,
+                            fontFamily = SeaowFontFamily,
                             fontSize = 25.sp,
                             lineHeight = 30.sp,
                             fontWeight = FontWeight.Bold,
@@ -291,7 +291,7 @@ internal fun HomeFullBleedHeroPager(
                         if (slide.subtitle.isNotBlank()) {
                             Text(
                                 text = slide.subtitle,
-                                fontFamily = SeaowInterFontFamily,
+                                fontFamily = SeaowFontFamily,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,

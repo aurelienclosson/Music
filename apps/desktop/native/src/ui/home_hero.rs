@@ -15,7 +15,7 @@ use seaowcore::catalog::model::Kind;
 use super::artwork::{cover_art, full_bleed_sharp_cover};
 use super::icons::{icon, icon_rgb, Icon};
 use super::widgets::{
-    ghost_button_style, m3_filled_button_style, m3_icon_button_style, INTER_BOLD, INTER_MEDIUM,
+    ghost_button_style, m3_filled_button_style, m3_icon_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM,
     M3_SHAPE_FULL, M3_SHAPE_MD, M3_SHAPE_SM, M3_SHAPE_XL,
 };
 use crate::catalog::current_local_hour;
@@ -133,7 +133,7 @@ pub fn typographic_tabs<'a, T: Copy + PartialEq>(
             column![
                 text(label)
                     .size(14)
-                    .font(if selected { INTER_BOLD } else { INTER_MEDIUM })
+                    .font(if selected { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
                     .color(label_color),
                 indicator,
             ]
@@ -294,7 +294,7 @@ pub fn hero_spotlight_card<'a>(
         container(
             row![
                 icon_rgb(Icon::Play, 14.0, tokens.on_primary),
-                text(tr.hero_listen_cta).size(14).font(INTER_BOLD),
+                text(tr.hero_listen_cta).size(14).font(GOOGLE_SANS_BOLD),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -345,7 +345,7 @@ pub fn hero_spotlight_card<'a>(
         button(
             text(slide.title.clone())
                 .size(31)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(Color::WHITE),
         )
         .on_press(Message::Navigate(ViewRoute::Collection(nav_id)))
@@ -359,7 +359,7 @@ pub fn hero_spotlight_card<'a>(
     } else {
         text(slide.title.clone())
             .size(31)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(Color::WHITE)
             .into()
     };
@@ -367,7 +367,7 @@ pub fn hero_spotlight_card<'a>(
     let mut left_info = column![
         text(kicker)
             .size(11)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(Color::from_rgba(1.0, 1.0, 1.0, 0.82)),
         title_el,
     ]
@@ -378,7 +378,7 @@ pub fn hero_spotlight_card<'a>(
         left_info = left_info.push(
             text(slide.subtitle.clone())
                 .size(13.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(Color::from_rgba(1.0, 1.0, 1.0, 0.85)),
         );
     }
@@ -497,7 +497,7 @@ pub fn editorial_track_row<'a>(
         container(
             text(format!("{r}"))
                 .size(13.5)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(
                     if is_current {
                         tokens.primary
@@ -533,7 +533,7 @@ pub fn editorial_track_row<'a>(
             dot,
             text(track.artist.clone())
                 .size(12.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(sub_ink, if is_current { 0.88 } else { 1.0 })),
         ]
         .spacing(5)
@@ -541,7 +541,7 @@ pub fn editorial_track_row<'a>(
     } else {
         row![text(track.artist.clone())
             .size(12.5)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(sub_ink, if is_current { 0.88 } else { 1.0 }))]
     };
 
@@ -559,7 +559,7 @@ pub fn editorial_track_row<'a>(
             column![
                 text(track.title.clone())
                     .size(14)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(title_ink, 1.0)),
                 artist_row,
             ]

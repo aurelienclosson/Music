@@ -19,7 +19,7 @@ use super::icons::{icon_rgb, Icon};
 use super::widgets::{
     floating_dock_style, ghost_button_style, m3_icon_button_style, m3_play_fab_style,
     m3_segmented_group_style, m3_segmented_item_style, m3_slider_style, PixelWaveScrubber,
-    INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
+    GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
     M3_SHAPE_SM, M3_SHAPE_XS,
 };
 use crate::state::navigation::{SettingsSection, ViewRoute};
@@ -39,7 +39,7 @@ fn two_tab_capsule<'a>(state: &AppState) -> Element<'a, Message> {
             container(
                 text(tab.label_for(tr))
                     .size(12.5)
-                    .font(if selected { INTER_BOLD } else { INTER_MEDIUM }),
+                    .font(if selected { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM }),
             )
             .width(Length::Fill)
             .center_x(Length::Fill),
@@ -100,7 +100,7 @@ pub fn docked_right_panel<'a>(state: &'a AppState) -> Element<'a, Message> {
                         let is_active = active_idx == Some(idx);
                         let line_txt = text(line.text.clone())
                             .size(if is_active { 16.0 } else { 13.5 })
-                            .font(if is_active { INTER_BOLD } else { INTER_MEDIUM })
+                            .font(if is_active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
                             .color(if is_active {
                                 rgb_to_iced(tokens.on_secondary_container, 1.0)
                             } else {
@@ -172,9 +172,9 @@ pub fn docked_right_panel<'a>(state: &'a AppState) -> Element<'a, Message> {
                                         text(trk.title.clone())
                                             .size(12.5)
                                             .font(if is_playing {
-                                                INTER_BOLD
+                                                GOOGLE_SANS_BOLD
                                             } else {
-                                                INTER_SEMIBOLD
+                                                GOOGLE_SANS_SEMIBOLD
                                             })
                                             .color(title_color),
                                         text(trk.artist.clone()).size(11).color(artist_color),
@@ -273,7 +273,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         button(
             text(artist)
                 .size(11.5)
-                .font(INTER_REGULAR)
+                .font(GOOGLE_SANS_REGULAR)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         )
         .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
@@ -283,7 +283,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     } else {
         text(artist)
             .size(11.5)
-            .font(INTER_REGULAR)
+            .font(GOOGLE_SANS_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
             .into()
     };
@@ -291,7 +291,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let meta_col = column![
         text(title)
             .size(13.5)
-            .font(INTER_SEMIBOLD)
+            .font(GOOGLE_SANS_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         artist_el,
     ]
@@ -425,12 +425,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let scrubber_row = row![
         text(format_duration(state.player.position_secs.round() as u32))
             .size(11)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         wave_canvas,
         text(format_duration(duration_secs))
             .size(11)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
     ]
     .spacing(10)
@@ -465,7 +465,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             icon_rgb(Icon::Devices, 13.0, tokens.success),
             text(state.active_connect_output_label().to_owned())
                 .size(11.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 0.94)),
         ]
         .spacing(5)

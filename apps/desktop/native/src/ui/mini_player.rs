@@ -12,8 +12,8 @@ use iced::{Alignment, Element, Length};
 use super::artwork::cover_art;
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
-    floating_dock_style, m3_icon_button_style, m3_play_fab_style, PixelWaveScrubber, INTER_BOLD,
-    INTER_MEDIUM, INTER_REGULAR, M3_SHAPE_MD,
+    floating_dock_style, m3_icon_button_style, m3_play_fab_style, PixelWaveScrubber, GOOGLE_SANS_BOLD,
+    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, M3_SHAPE_MD,
 };
 use crate::platform::window_modes::{MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH};
 use crate::state::player::format_duration;
@@ -64,11 +64,11 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         column![
             text(title)
                 .size(13)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(artist)
                 .size(11)
-                .font(INTER_REGULAR)
+                .font(GOOGLE_SANS_REGULAR)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
         .spacing(2)
@@ -156,7 +156,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         format_duration(duration_secs)
     ))
     .size(10.5)
-    .font(INTER_MEDIUM)
+    .font(GOOGLE_SANS_MEDIUM)
     .color(rgb_to_iced(tokens.on_surface_variant, 1.0));
 
     let bottom_row = row![

@@ -1,9 +1,10 @@
 //! Pure-Rust GPU vector Canvas icons (`src/ui/icons.rs`) matching Lucide / Penpot geometry.
 //!
-//! Eliminates all missing Unicode symbol glyphs ("tofu bars") from bundled `Inter` static TTF
-//! fonts by drawing every UI icon on a normalized `24x24` grid with anti-aliased rounded strokes.
-//! Enforces a strict unit-test invariant parsing `inter_regular.ttf` `cmap` (formats 4 and 12) to
-//! guarantee zero missing Unicode literals or `\u{...}` escapes exist anywhere in `src/ui/`.
+//! Eliminates all missing Unicode symbol glyphs ("tofu bars") from bundled `Google Sans` static
+//! TTF fonts by drawing every UI icon on a normalized `24x24` grid with anti-aliased rounded
+//! strokes. Enforces a strict unit-test invariant parsing `google_sans_regular.ttf` `cmap`
+//! (formats 4 and 12) to guarantee zero missing Unicode literals or `\u{...}` escapes exist
+//! anywhere in `src/ui/`.
 
 use std::f32::consts::{FRAC_PI_4, PI};
 
@@ -360,7 +361,8 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    const INTER_REGULAR_TTF: &[u8] = include_bytes!("../../assets/fonts/inter_regular.ttf");
+    const GOOGLE_SANS_REGULAR_TTF: &[u8] =
+        include_bytes!("../../assets/fonts/google_sans_regular.ttf");
 
     fn read_u16(d: &[u8], o: usize) -> u16 {
         u16::from_be_bytes([d[o], d[o + 1]])
@@ -432,20 +434,23 @@ mod tests {
     }
 
     #[test]
-    fn inter_ttf_cmap_parser_validates_known_french_and_missing_symbol_codepoints() {
-        let cmap = parse_ttf_cmap(INTER_REGULAR_TTF);
-        assert!(cmap.len() > 1000, "Inter cmap should contain >1000 glyphs");
+    fn google_sans_ttf_cmap_parser_validates_known_french_and_missing_symbol_codepoints() {
+        let cmap = parse_ttf_cmap(GOOGLE_SANS_REGULAR_TTF);
+        assert!(cmap.len() > 1000, "Google Sans cmap should contain >1000 glyphs");
         for ch in ['é', 'è', 'ê', 'à', 'ç', 'œ', 'É', 'À', '…', '•', '×', '«', '»', '—'] {
-            assert!(cmap.contains(&(ch as u32)), "Inter must support U+{:04X}", ch as u32);
+            assert!(cmap.contains(&(ch as u32)), "Google Sans must support U+{:04X}", ch as u32);
         }
         for missing in [0x2699_u32, 0x2750, 0x29C9, 0x2922, 0x23EE, 0x23F8, 0x1F50A, 0x2263, 0x22EE] {
-            assert!(!cmap.contains(&missing), "U+{missing:04X} must be absent from inter_regular.ttf");
+            assert!(
+                !cmap.contains(&missing),
+                "U+{missing:04X} must be absent from google_sans_regular.ttf"
+            );
         }
     }
 
     #[test]
-    fn zero_ui_source_files_reference_glyphs_missing_from_inter_regular_ttf() {
-        let cmap = parse_ttf_cmap(INTER_REGULAR_TTF);
+    fn zero_ui_source_files_reference_glyphs_missing_from_google_sans_regular_ttf() {
+        let cmap = parse_ttf_cmap(GOOGLE_SANS_REGULAR_TTF);
         let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("ui");
         let mut violations = Vec::new();
 
@@ -489,7 +494,7 @@ mod tests {
 
         assert!(
             violations.is_empty(),
-            "Found Unicode glyphs missing from inter_regular.ttf (use icons::icon instead!):\n{}",
+            "Found Unicode glyphs missing from google_sans_regular.ttf (use icons::icon instead!):\n{}",
             violations.join("\n")
         );
     }

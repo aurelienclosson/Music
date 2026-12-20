@@ -36,7 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.ui.AuthUiState
 import com.seaow.music.ui.components.SeaowEmblem
 import com.seaow.music.ui.components.SeaowIcons
@@ -108,7 +108,7 @@ fun SignInScreen(
 
             Text(
                 text = "Connectez-vous pour écouter",
-                fontFamily = SeaowInterFontFamily,
+                fontFamily = SeaowFontFamily,
                 fontSize = 30.sp,
                 lineHeight = 36.sp,
                 fontWeight = FontWeight.ExtraBold,

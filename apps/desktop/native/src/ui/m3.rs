@@ -9,7 +9,7 @@ use iced::widget::{button, container, horizontal_space, row, slider, text, Space
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
 
 use super::icons::{icon_rgb, Icon};
-use super::widgets::INTER_MEDIUM;
+use super::widgets::GOOGLE_SANS_MEDIUM;
 use crate::state::Message;
 use crate::theme::{mix_rgb, rgb_to_iced, AdaptiveStagePalette, DesignTokens, Rgb};
 
@@ -571,7 +571,7 @@ pub fn m3_switch_row<'a>(
     row![
         text(label)
             .size(13)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
         m3_switch_widget(tokens, enabled, on_toggle),

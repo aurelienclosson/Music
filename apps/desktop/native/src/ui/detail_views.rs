@@ -10,7 +10,7 @@ use super::detail_table::{
 use super::editorial_cards::{artist_card, collection_card, render_shelf, track_row};
 use super::icons::Icon;
 use super::widgets::{
-    m3_filter_chip_style, m3_tonal_button_style, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD,
+    m3_filter_chip_style, m3_tonal_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD,
 };
 use crate::state::library::CatalogShelfEntry;
 use crate::state::navigation::ViewRoute;
@@ -130,7 +130,7 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
                     tr.action_load_more
                 })
                 .size(12.5)
-                .font(INTER_SEMIBOLD),
+                .font(GOOGLE_SANS_SEMIBOLD),
             )
             .on_press(Message::LoadCollectionContinuation(col.id))
             .padding([9, 18])
@@ -219,7 +219,7 @@ pub(super) fn artist_detail_view<'a>(state: &'a AppState, id: &str) -> Element<'
         body = body.push(
             text(tr.artist_top_songs)
                 .size(20)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
         );
         body = body.push(editorial_track_table(state, &art.top_tracks));
@@ -237,7 +237,7 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
     page = page.push(
         text(format!("{} \"{query}\"", tr.search_results_for))
             .size(24)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
     );
 
@@ -246,7 +246,7 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
         for suggestion in state.library.search_suggestions.iter().take(6) {
             let s = suggestion.clone();
             chips = chips.push(
-                button(text(suggestion.clone()).size(12).font(INTER_MEDIUM))
+                button(text(suggestion.clone()).size(12).font(GOOGLE_SANS_MEDIUM))
                     .on_press(Message::ApplySearchSuggestion(s))
                     .padding([6, 12])
                     .style(move |_, status| m3_filter_chip_style(tokens, false, status)),
@@ -291,7 +291,7 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
             page = page.push(
                 text(tr.search_collections_heading)
                     .size(18)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
             );
             page = page.push(

@@ -6,7 +6,7 @@
 //!   in `Settings -> About`).
 //! - Strictly 2 player tabs (`Paroles` / `File d'attente` in FR; `Lyrics` / `Queue` in EN) — zero
 //!   Focus mode or Sleep Timer labels on Desktop.
-//! - Every accented character and punctuation mark is verified present in `inter_regular.ttf`.
+//! - Every accented character and punctuation mark is verified present in `google_sans_regular.ttf`.
 
 use super::i18n_en::EN;
 use super::i18n_fr::FR;

@@ -40,7 +40,7 @@ import com.seaow.music.R
 
 /**
  * Jetpack Compose Material 3 Expressive theme binding [SeaowColors] (Espresso Dark & Crema Light),
- * [SeaowMaterialShapes], [SeaowExpressiveMotion], and [SeaowTypography] (`Inter` with
+ * [SeaowMaterialShapes], [SeaowExpressiveMotion], and [SeaowTypography] (`Google Sans` with
  * `includeFontPadding = false` optical centering).
  */
 fun Long.toComposeColor(): Color = Color(this)
@@ -48,12 +48,12 @@ fun Long.toComposeColor(): Color = Color(this)
 val LocalSeaowPalette = staticCompositionLocalOf { SeaowColors.EspressoDark }
 val LocalSeaowThemeMode = staticCompositionLocalOf { SeaowThemeMode.NOCTURNE }
 
-/** Bundled Inter font family (`res/font/inter_{regular,medium,semibold,bold}.ttf`, never Inter Tight). */
-val SeaowInterFontFamily: FontFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold)
+/** Bundled Google Sans font family (`res/font/google_sans_{regular,medium,semibold,bold}.ttf`, SIL OFL 1.1). */
+val SeaowFontFamily: FontFamily = FontFamily(
+    Font(R.font.google_sans_regular, FontWeight.Normal),
+    Font(R.font.google_sans_medium, FontWeight.Medium),
+    Font(R.font.google_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.google_sans_bold, FontWeight.Bold)
 )
 
 /** Material 3 Expressive shape scale (`XS 4 · SM 8 · MD 12 · LG 16 · XL 28`). */
@@ -84,7 +84,7 @@ object SeaowExpressiveMotion {
 }
 
 private fun SeaowTextSpec.toComposeTextStyle(): TextStyle = TextStyle(
-    fontFamily = SeaowInterFontFamily,
+    fontFamily = SeaowFontFamily,
     fontSize = fontSizeSp.sp,
     lineHeight = lineHeightSp.sp,
     fontWeight = FontWeight(weight),

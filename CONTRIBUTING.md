@@ -99,7 +99,7 @@ If you are an AI agent (or a human prompting an AI agent) working in this reposi
 3. **Design Invariants (Non-Negotiable)**:
    - **Minimalist, premium craft**: Clean, atmospheric, zero visual clutter, and zero generic template chrome (no gratuitous neon borders, arbitrary glowing gradients, or SaaS dashboard cards).
    - **Zero App Name in Main Chrome**: Never display `"Seaow"` or `"Seaow Music"` text in the sidebar, top bar, or main screens (keep the emblem logo only; text branding belongs exclusively in Settings → About).
-   - **Typography**: `Inter` everywhere (never `Inter Tight`), with optical centering on buttons/pills and descender-safe line-heights (`leading-[1.2..1.25]`).
+   - **Typography**: `Google Sans` (SIL OFL 1.1) everywhere (reject condensed/tight variants), with optical centering on buttons/pills and descender-safe line-heights (`leading-[1.2..1.25]`).
    - **Zero AI UI & Zero User API Key Fields**: Never add AI chat widgets, AI-labeled UI badges, or user-facing API key inputs (Gemini, Last.fm, Discord, etc.).
    - **Unified Icon Language**:
      - Completed offline download: `download-done` (green solid badge + white check).

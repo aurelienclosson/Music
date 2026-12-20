@@ -12,8 +12,8 @@ use super::onboarding::{browser_cookie_form, connect_pairing_card};
 use super::settings::section_heading;
 use super::widgets::{
     m3_card_style, m3_filled_button_style, m3_filter_chip_style, m3_icon_button_style,
-    m3_outlined_button_style, m3_switch_row, m3_tonal_button_style, search_input_style, INTER_BOLD,
-    INTER_MEDIUM, INTER_SEMIBOLD,
+    m3_outlined_button_style, m3_switch_row, m3_tonal_button_style, search_input_style, GOOGLE_SANS_BOLD,
+    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD,
 };
 use crate::state::{AppState, Message, UpdateStatus};
 use crate::theme::rgb_to_iced;
@@ -34,13 +34,13 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
     let local_content: Element<'a, Message> = if local_active {
         row![
             icon_rgb(Icon::Check, 12.0, tokens.on_secondary_container),
-            text(local_label).size(12).font(INTER_BOLD),
+            text(local_label).size(12).font(GOOGLE_SANS_BOLD),
         ]
         .spacing(5)
         .align_y(Alignment::Center)
         .into()
     } else {
-        text(local_label).size(12).font(INTER_MEDIUM).into()
+        text(local_label).size(12).font(GOOGLE_SANS_MEDIUM).into()
     };
     device_row = device_row.push(
         button(local_content)
@@ -58,7 +58,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         let peer_content: Element<'a, Message> = if active {
             row![
                 icon_rgb(Icon::Check, 12.0, tokens.on_secondary_container),
-                text(peer.device_name.clone()).size(12).font(INTER_BOLD),
+                text(peer.device_name.clone()).size(12).font(GOOGLE_SANS_BOLD),
             ]
             .spacing(5)
             .align_y(Alignment::Center)
@@ -66,7 +66,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         } else {
             text(peer.device_name.clone())
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .into()
         };
         device_row = device_row.push(
@@ -119,14 +119,14 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
             button(
                 row![
                     icon_rgb(Icon::Refresh, 13.0, tokens.on_primary),
-                    text(tr.onboarding_google_busy).size(11.5).font(INTER_BOLD),
+                    text(tr.onboarding_google_busy).size(11.5).font(GOOGLE_SANS_BOLD),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
             )
             .padding([7, 14])
             .style(move |_, status| m3_filled_button_style(tokens, status)),
-            button(text(tr.common_cancel).size(11.5).font(INTER_MEDIUM))
+            button(text(tr.common_cancel).size(11.5).font(GOOGLE_SANS_MEDIUM))
                 .on_press(Message::CancelGoogleSignIn)
                 .padding([7, 12])
                 .style(move |_, status| m3_outlined_button_style(tokens, status)),
@@ -138,7 +138,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         let mut b = button(
             row![
                 icon_rgb(Icon::User, 13.0, tokens.on_primary),
-                text(tr.onboarding_google_cta).size(11.5).font(INTER_BOLD),
+                text(tr.onboarding_google_cta).size(11.5).font(GOOGLE_SANS_BOLD),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -155,7 +155,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         row![
             text(account_summary)
                 .size(12.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             horizontal_space(),
         ],
@@ -168,12 +168,12 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
                     tr.conn_manual_show
                 })
                 .size(11.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
             )
             .on_press(Message::ToggleSwitchAccountForm)
             .padding([7, 14])
             .style(move |_, status| m3_tonal_button_style(tokens, status)),
-            button(text(tr.conn_sign_out).size(11.5).font(INTER_SEMIBOLD))
+            button(text(tr.conn_sign_out).size(11.5).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::SignOutAccount)
                 .padding([7, 14])
                 .style(move |_, status| m3_outlined_button_style(tokens, status)),
@@ -187,7 +187,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         account_card_col = account_card_col.push(
             text(err.clone())
                 .size(11.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.error, 1.0)),
         );
     }
@@ -219,7 +219,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         .push(
             text(tr.conn_active_output)
                 .size(12.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
         )
         .push(device_row)
@@ -244,7 +244,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         .push(
             text(tr.conn_lastfm_handle)
                 .size(12)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         )
         .push(
@@ -312,7 +312,7 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
         button(
             row![
                 icon_rgb(Icon::Refresh, 13.5, tokens.on_primary),
-                text(tr.about_check_updates).size(12.5).font(INTER_BOLD),
+                text(tr.about_check_updates).size(12.5).font(GOOGLE_SANS_BOLD),
             ]
             .spacing(7)
             .align_y(Alignment::Center),
@@ -326,7 +326,7 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     if can_install_restart {
         update_row = update_row.push(
-            button(text(tr.about_install_restart).size(12.5).font(INTER_BOLD))
+            button(text(tr.about_install_restart).size(12.5).font(GOOGLE_SANS_BOLD))
                 .on_press(Message::InstallAndRestartUpdate)
                 .padding([9, 18])
                 .style(move |_, status| m3_tonal_button_style(tokens, status)),
@@ -337,7 +337,7 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
         // Sole place in the application showing `"Seaow Music"` brand text.
         text(ABOUT_BRAND_TITLE)
             .size(24)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(format!(
             "Version {} ({}) \u{2022} {}",
@@ -346,7 +346,7 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
             tr.about_runtime_tagline
         ))
         .size(13)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         update_row,
         text(status_text)

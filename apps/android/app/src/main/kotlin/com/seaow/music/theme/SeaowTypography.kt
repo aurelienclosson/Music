@@ -6,7 +6,7 @@ import java.util.Locale
  * Typography specifications and optical-centering geometry for Seaow Music Mobile (Android).
  *
  * Enforces non-negotiable Seaow design invariants (`CONTRIBUTING.md` & Penpot `Seaow Music · Mobile UI`):
- * - **`Inter` everywhere** (explicitly rejects condensed/tight variants and third-party display fonts).
+ * - **`Google Sans` everywhere** (SIL OFL 1.1; rejects condensed/tight variants and fallback fonts).
  * - **Optical centering** on pill buttons, play triangle glyphs, and the 3-tab bottom NowPlaying pill
  *   (`Paroles · Focus · File d'attente`) where `Focus` stays centered directly beneath `Pause` and
  *   fuses seamlessly into a `2/3` capsule when combined with `Paroles` or `File d'attente`.
@@ -40,7 +40,7 @@ data class FusedCapsuleGeometry(
 )
 
 object SeaowTypography {
-    const val FONT_FAMILY_NAME = "Inter"
+    const val FONT_FAMILY_NAME = "Google Sans"
 
     const val WEIGHT_REGULAR = 400
     const val WEIGHT_MEDIUM = 500
@@ -143,11 +143,11 @@ object SeaowTypography {
         Timestamp
     )
 
-    /** Returns `true` exclusively for the canonical `Inter` family (rejecting condensed/tight variants). */
+    /** Returns `true` exclusively for the canonical `Google Sans` family (rejecting condensed/tight variants). */
     fun isAllowedFontFamily(familyName: String?): Boolean {
         val normalized = familyName?.trim()?.lowercase(Locale.ROOT) ?: return false
-        if (normalized.contains("tight")) return false
-        return normalized == "inter"
+        if (normalized.contains("tight") || normalized.contains("condensed")) return false
+        return normalized == "google sans"
     }
 
     /**
@@ -161,7 +161,7 @@ object SeaowTypography {
     ): SeaowOpticalInsetsDp {
         val start = if (hasLeadingIcon) (horizontalDp - 2f).coerceAtLeast(8f) else horizontalDp
         val end = if (hasLeadingIcon) horizontalDp + 1.5f else horizontalDp
-        // Nudge baseline up by 0.5dp so Inter uppercase/ascender cap-height looks optically centered.
+        // Nudge baseline up by 0.5dp so Google Sans uppercase/ascender cap-height looks optically centered.
         val top = (verticalDp - 0.5f).coerceAtLeast(0f)
         val bottom = verticalDp + 0.5f
         return SeaowOpticalInsetsDp(startDp = start, topDp = top, endDp = end, bottomDp = bottom)

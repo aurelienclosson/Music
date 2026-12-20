@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seaow.music.media.NativePlayerTrack
 import com.seaow.music.media.SeaowPlayerSnapshot
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.ui.LyricsUiState
 import com.seaow.music.ui.components.PixelWaveScrubber
 import com.seaow.music.ui.components.SeaowArtworkImage
@@ -120,7 +120,7 @@ internal fun NowPlayingLyricsBody(
                         val isCurrent = !synced || idx == activeIdx
                         Text(
                             text = line.text,
-                            fontFamily = SeaowInterFontFamily,
+                            fontFamily = SeaowFontFamily,
                             fontSize = if (synced && isCurrent) 24.sp else 19.sp,
                             lineHeight = if (synced && isCurrent) 31.sp else 26.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
@@ -299,7 +299,7 @@ private fun NowPlayingPanelHeader(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface,

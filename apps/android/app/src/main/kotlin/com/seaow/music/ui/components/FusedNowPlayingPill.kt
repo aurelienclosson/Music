@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seaow.music.theme.FusedPillTab
 import com.seaow.music.theme.SeaowExpressiveMotion
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.toComposeColor
@@ -200,7 +200,7 @@ private fun PillTabItem(
         icon(ink)
         Text(
             text = label,
-            fontFamily = SeaowInterFontFamily,
+            fontFamily = SeaowFontFamily,
             fontSize = SeaowTypography.PillTabLabel.fontSizeSp.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = ink,

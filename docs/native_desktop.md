@@ -34,15 +34,15 @@ Seaow Music Desktop (`v2.0.0`) enforces a strict **Single-Banner Invariant**:
 
 ```mermaid
 flowchart TD
-    UI["apps/desktop/native (seaowdesktop v2.0.0)<br/>iced 0.13 + wgpu + Inter TTFs + GPU Artwork + 372x128 Mini-Player"]
+    UI["apps/desktop/native (seaowdesktop)<br/>iced 0.13 + wgpu + Google Sans TTFs + GPU Artwork + 372x128 Mini-Player"]
     OS["seaowdesktop::platform & updater<br/>SMTC/MPRIS + Autostart + Discord IPC + Minisign Shadow Trampoline"]
     MPV["In-Process libmpv FFI (libloading)<br/>libmpv-2.dll / libmpv.so.2 (config=no, ytdl=no, seao:// RAM stream, --wid)"]
-    CORE["core/ (seaowcore v2.0.0 :: SeaowRuntime)<br/>Unified Pure-Rust Shared Domain Core"]
+    CORE["core/ (seaowcore :: SeaowRuntime)<br/>Unified Pure-Rust Shared Domain Core"]
     SOLVER["seaowcore::resolver<br/>oxc_parser + Tree-Shaker + Persistent QuickJS-NG (185 ms) + FLAC/ALAC"]
     TASTE["seaowcore::taste<br/>On-Device TasteEngine (Smart Flow Anti-15-Skips + Markov + Search Rerank)"]
     NET["seaowcore::auth, ytm, connect & sync<br/>InnerTube HTTP + v1.0.x Migration + Connect/Together E2E WS + Last.fm"]
     SEAO["seaowcore::offline & library<br/>.seao v2 ChaCha20-Poly1305 OfflineManager + Seaow/Music (0600/0700)"]
-    ANDROID["apps/android (v2.0.0 Jetpack Compose + Media3)<br/>Direct UniFFI FfiSeaowRuntime (libseaowcore.so)"]
+    ANDROID["apps/android (Jetpack Compose + Media3)<br/>Direct UniFFI FfiSeaowRuntime (libseaowcore.so)"]
 
     UI --> OS
     UI --> CORE
@@ -74,29 +74,30 @@ flowchart TD
 
 ```text
 apps/desktop/native/
-├── Cargo.toml                  # Package seaowdesktop v2.0.0, binary seaowmusic
-├── build.rs                    # Windows PE metadata ("Seaow Music") & icon.ico embedding
-├── assets/fonts/               # Embedded static Inter v4.1 TTFs (Regular/Medium/SemiBold/Bold) + OFL.txt
+├── Cargo.toml                  # Package seaowdesktop, binary seaowmusic
+├── build.rs                    # Windows PE metadata ("Seaow Music"), PerMonitorV2 manifest & icon.ico
+├── assets/fonts/               # Embedded static Google Sans OFL TTFs (Regular/Medium/SemiBold/Bold) + OFL.txt
 └── src/
-    ├── main.rs                 # Entry point, Shadow trampoline, --minimized, embedded Inter & window icon
+    ├── main.rs                 # Entry point, Shadow trampoline, --minimized, embedded Google Sans & window icon
     ├── storage/mod.rs          # Single-banner Seaow/<channel> config/data & atomic JSON store
     ├── catalog/mod.rs          # Arc<SeaowRuntime> facade (zero mock fixtures)
     ├── network/                # Connect & Listen Together E2E state + live iced WS subscriptions (live_ws.rs)
-    ├── theme/                  # Nocturne/Daylight tokens.rs & 4-zone WCAG 2.1 luminance contrast.rs
+    ├── theme/                  # Espresso Dark / Crema Light tokens.rs & 4-zone WCAG 2.1 luminance contrast.rs
     ├── audio/                  # Dynamic libmpv FFI (mpv_ffi.rs, API arity guard) + in-RAM seao:// (seao_stream.rs)
     ├── platform/               # SMTC/MPRIS2, Autostart/tray, Discord IPC, 372x128 Mini-Player & --wid video
     ├── updater/                # Minisign + SHA-256 Shadow Updater (mod.rs, staging.rs, trampoline.rs)
     ├── state/                  # AppState, actions, catalog_reducers, library, player, navigation, os_runtime
-    └── ui/                     # artwork.rs (GPU covers + 3-pass aura), onboarding.rs (QR + OS browser auth),
-                                # sidebar, topbar, views, detail_views, overlays, player_bar, sanctuary,
-                                # mini_player, settings, settings_panes, tasks, catalog_tasks, widgets
+    └── ui/                     # artwork.rs (GPU covers + 3-pass aura), glow.rs (dithered GPU aura),
+                                # onboarding.rs (QR + OS browser auth), sidebar, topbar, views, detail_views,
+                                # overlays, player_bar, sanctuary, mini_player, settings, settings_panes,
+                                # tasks, catalog_tasks, widgets
 ```
 
 ---
 
 ## 3. Native UI, Typography, Contrast & Audio Invariants
 
-1. **Nocturne & Daylight Token Parity (`src/theme/tokens.rs`)**: Exact token parity with the Penpot **Desktop UI v3 ("Le Sanctuaire Sonore")** design system and embedded static `Inter` v4.1 TTFs (`include_bytes!`, never `Inter Tight`).
+1. **Espresso Dark & Crema Light Token Parity (`src/theme/tokens.rs`)**: Exact token parity with the Penpot **Desktop UI (Espresso x Material 3 Expressive)** design system and embedded static `Google Sans` (SIL OFL 1.1) TTFs (`include_bytes!`).
 2. **Real 4-Zone GPU Artwork & WCAG AA Contrast (`src/ui/artwork.rs`, `src/theme/contrast.rs`)**: Async cover loader prioritizes RAM-decrypted `.seao` offline covers before confined `cache/covers/` and allowlisted HTTPS fetches, generating a 3-pass pre-blurred `64×64` Sanctuary aura and 4-zone (`top`, `right`, `bottom`, `overall`) WCAG 2.1 luminance samples (`>= 4.5:1` primary ink, `>= 3.0:1` secondary pills).
 3. **120 Hz Sinusoidal `PixelWave` & Desktop 2-Tab `Lyrics | Queue` Rule**: Floating `PlayerBar` and `372×128` Mini-Player render a smooth 120 Hz Canvas `PixelWave` scrubber; both the right dock and fullscreen Sanctuary expose **strictly 2 tabs (`Lyrics` and `Queue`)** — never Mobile's `Focus` or `Sleep Timer`.
 4. **Zero Brand Text in Main Chrome & Zero AI / API Key UI**: `"Seaow Music"` appears exclusively in `Settings -> About` alongside `"Check for updates"` and `"Install & Restart"`.

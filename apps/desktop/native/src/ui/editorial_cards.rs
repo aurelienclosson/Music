@@ -11,8 +11,8 @@ use super::artwork::cover_art;
 use super::home_hero::editorial_track_row;
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
-    ghost_button_style, m3_icon_button_style, m3_play_fab_style, m3_text_button_style, INTER_BOLD,
-    INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG, M3_SHAPE_MD,
+    ghost_button_style, m3_icon_button_style, m3_play_fab_style, m3_text_button_style, GOOGLE_SANS_BOLD,
+    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG, M3_SHAPE_MD,
     M3_SHAPE_SM,
 };
 use crate::state::library::{ArtistProfile, CatalogShelf, CatalogShelfEntry, CollectionCard};
@@ -61,7 +61,7 @@ pub fn track_row<'a>(
         container(
             text(lbl)
                 .size(12)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(muted_ink, 1.0)),
         )
         .width(Length::Fixed(28.0))
@@ -89,11 +89,11 @@ pub fn track_row<'a>(
             column![
                 text(track.title.clone())
                     .size(13.5)
-                    .font(if is_current { INTER_BOLD } else { INTER_SEMIBOLD })
+                    .font(if is_current { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
                     .color(rgb_to_iced(primary_ink, 1.0)),
                 text(subline)
                     .size(12)
-                    .font(INTER_REGULAR)
+                    .font(GOOGLE_SANS_REGULAR)
                     .color(rgb_to_iced(muted_ink, muted_alpha)),
             ]
             .spacing(2),
@@ -110,7 +110,7 @@ pub fn track_row<'a>(
         button(
             text(track.artist.clone())
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(muted_ink, muted_alpha)),
         )
         .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
@@ -178,7 +178,7 @@ pub fn track_row<'a>(
 
     let duration_txt = text(format_duration(track.duration_secs))
         .size(12)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .color(rgb_to_iced(muted_ink, 0.90));
 
     container(
@@ -322,11 +322,11 @@ pub(super) fn collection_card<'a>(
         column![
             text(card.title.clone())
                 .size(14)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(sub)
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
         .spacing(2)
@@ -362,11 +362,11 @@ pub(super) fn artist_card<'a>(state: &'a AppState, art: &ArtistProfile) -> Eleme
             Space::with_height(4.0),
             text(art.name.clone())
                 .size(14)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(art.subscribers_label.clone())
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
         .spacing(2)
@@ -443,7 +443,7 @@ pub(super) fn render_shelf_opts<'a>(
         header_row = header_row.push(
             text(heading_text)
                 .size(21)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
         );
         if override_title.is_some() || shelf.entries.len() > 5 {
@@ -465,7 +465,7 @@ pub(super) fn render_shelf_opts<'a>(
                 .collect();
             if !track_vec.is_empty() {
                 header_row = header_row.push(
-                    button(text(tr.play_all).size(12.5).font(INTER_SEMIBOLD))
+                    button(text(tr.play_all).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                         .on_press(Message::PlayTrackList(track_vec, 0))
                         .padding([4, 10])
                         .style(move |_, status| m3_text_button_style(tokens, status)),
@@ -506,11 +506,11 @@ pub(super) fn render_shelf_opts<'a>(
                             Space::with_height(4.0),
                             text(t.title.clone())
                                 .size(14)
-                                .font(INTER_BOLD)
+                                .font(GOOGLE_SANS_BOLD)
                                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
                             text(t.artist.clone())
                                 .size(12)
-                                .font(INTER_MEDIUM)
+                                .font(GOOGLE_SANS_MEDIUM)
                                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                         ]
                         .spacing(2)

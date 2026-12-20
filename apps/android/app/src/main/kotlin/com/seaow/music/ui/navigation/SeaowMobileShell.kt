@@ -59,7 +59,7 @@ import com.seaow.music.bridge.FfiEqPresetId
 import com.seaow.music.bridge.FfiStreamQuality
 import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.SeaowExpressiveMotion
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.SeaowAppViewModel
@@ -651,7 +651,7 @@ private fun FloatingBottomNavigationCapsule(
                     NavTabGlyph(tab = tab, tint = ink)
                     Text(
                         text = tab.label,
-                        fontFamily = SeaowInterFontFamily,
+                        fontFamily = SeaowFontFamily,
                         fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = ink,

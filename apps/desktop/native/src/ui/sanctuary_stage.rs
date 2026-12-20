@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectang
 
 use super::artwork::cover_art;
 use super::icons::{icon_rgb, Icon};
-use super::widgets::{INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD};
+use super::widgets::{GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD};
 use crate::state::player::{format_duration, TrackItem};
 use crate::state::{AppState, Message};
 use crate::theme::{mix_rgb, rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, Rgb};
@@ -188,7 +188,7 @@ pub fn adaptive_capsule_pair<'a>(
                 icon_rgb(ic, 13.5, ink_rgb),
                 text(half.label)
                     .size(12.5)
-                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+                    .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM }),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -196,7 +196,7 @@ pub fn adaptive_capsule_pair<'a>(
         } else {
             text(half.label)
                 .size(12.5)
-                .font(if active { INTER_BOLD } else { INTER_MEDIUM })
+                .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
                 .into()
         };
 
@@ -321,7 +321,7 @@ pub fn stage_text_btn<'a>(
     active: bool,
     msg: Message,
 ) -> Element<'a, Message> {
-    button(text(label).size(12).font(INTER_SEMIBOLD))
+    button(text(label).size(12).font(GOOGLE_SANS_SEMIBOLD))
         .on_press(msg)
         .padding([6, 12])
         .style(move |_, status| stage_btn_style(stage, active, status))
@@ -361,7 +361,7 @@ pub fn queue_track_button<'a>(
             column![
                 text(trk.title.clone())
                     .size(14)
-                    .font(if active { INTER_BOLD } else { INTER_SEMIBOLD })
+                    .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
                     .color(fg_title),
                 text(trk.artist.clone()).size(12).color(fg_sub),
             ]
@@ -369,7 +369,7 @@ pub fn queue_track_button<'a>(
             .width(Length::Fill),
             text(format_duration(trk.duration_secs))
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(fg_sub),
         ]
         .spacing(12)

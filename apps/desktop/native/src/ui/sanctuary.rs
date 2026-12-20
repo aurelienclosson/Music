@@ -25,7 +25,7 @@ use super::sanctuary_stage::{
 use super::topbar::frameless_window_controls;
 use super::widgets::{
     m3_slider_style, m3_stage_play_fab_ink, m3_stage_play_fab_style, LivingCoverCanvas,
-    PixelWaveScrubber, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG,
+    PixelWaveScrubber, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG,
     M3_SHAPE_MD,
 };
 use crate::state::player::{
@@ -167,7 +167,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             green_dot,
             text(state.active_connect_output_label().to_owned())
                 .size(11.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(stage.pill_active_ink, 1.0)),
         ]
         .spacing(6)
@@ -255,7 +255,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     icon_rgb(Icon::Play, 14.0, stage.pill_active_ink),
                     text(tr.video_stage_title)
                         .size(15)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(rgb_to_iced(stage.pill_active_ink, 1.0)),
                 ]
                 .spacing(8)
@@ -265,7 +265,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     .color(rgb_to_iced(stage.pill_inactive_ink, 1.0)),
                 text(surface_status)
                     .size(11)
-                    .font(INTER_MEDIUM)
+                    .font(GOOGLE_SANS_MEDIUM)
                     .color(rgb_to_iced(stage.muted_ink, 1.0)),
                 stage_text_btn(stage, float_label, floating, Message::ToggleFloatingVideoStage),
             ]
@@ -343,7 +343,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 }),
             text(artist)
                 .size(14.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(stage.muted_ink, 1.0)),
         ]
         .spacing(6)
@@ -352,7 +352,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     } else {
         text(artist)
             .size(14.5)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(stage.muted_ink, 1.0))
             .into()
     };
@@ -373,7 +373,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             column![
                 text(title)
                     .size(28)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(stage.body_ink, 1.0)),
                 artist_line,
             ]
@@ -416,12 +416,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             row![
                 text(format_duration(state.player.position_secs.round() as u32))
                     .size(11.5)
-                    .font(INTER_MEDIUM)
+                    .font(GOOGLE_SANS_MEDIUM)
                     .color(rgb_to_iced(stage.muted_ink, 1.0)),
                 horizontal_space(),
                 text(format_duration(duration_secs))
                     .size(11.5)
-                    .font(INTER_MEDIUM)
+                    .font(GOOGLE_SANS_MEDIUM)
                     .color(rgb_to_iced(stage.muted_ink, 1.0)),
             ],
         ]
@@ -505,7 +505,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     lines_col = lines_col.push(
                         text(msg)
                             .size(16)
-                            .font(INTER_MEDIUM)
+                            .font(GOOGLE_SANS_MEDIUM)
                             .color(rgb_to_iced(stage.muted_ink, 1.0)),
                     );
                 } else {
@@ -522,7 +522,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                         let mut btn = button(
                             text(line.text.clone())
                                 .size(if active { 23.0 } else { 17.0 })
-                                .font(if active { INTER_BOLD } else { INTER_SEMIBOLD })
+                                .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
                                 .color(fg),
                         )
                         .width(Length::Fill)
@@ -565,7 +565,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             let mut q_hdr = row![
                 text(tr.queue_heading_upper)
                     .size(12)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(stage.muted_ink, 1.0)),
                 horizontal_space(),
             ]
@@ -596,7 +596,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                         container(
                             text(tr.queue_up_next_upper)
                                 .size(11.5)
-                                .font(INTER_BOLD)
+                                .font(GOOGLE_SANS_BOLD)
                                 .color(rgb_to_iced(stage.muted_ink, 0.92)),
                         )
                         .padding([8, 4]),

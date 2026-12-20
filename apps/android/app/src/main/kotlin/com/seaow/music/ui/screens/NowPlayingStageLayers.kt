@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.seaow.music.AndroidArtworkPolicy
 import com.seaow.music.media.NativePlayerTrack
 import com.seaow.music.theme.SeaowExpressiveMotion
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.ui.components.AdaptiveNowPlayingPalette
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
@@ -367,7 +367,7 @@ private fun NowPlayingGlassModeCapsule(
             ) {
                 Text(
                     text = label,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (selected) pillInk else pillInk.copy(alpha = 0.82f),

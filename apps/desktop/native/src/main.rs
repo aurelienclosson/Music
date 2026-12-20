@@ -2,9 +2,9 @@
 //!
 //! Enforces strict `Seaow/<channel>` single-banner directory confinement, Minisign-verified shadow
 //! binary boot delegation (`updater::maybe_delegate_to_shadow_bin`), kernel-backed single-instance
-//! locking (`Seaow/<channel>/instance.lock`), bundled static `Inter` typography, decoded OS window
-//! icon, scrubbed diagnostics logging, and launches the pure-Rust GPU-accelerated `iced` app with
-//! zero WebView2, zero Chromium, zero Deno, and zero yt-dlp processes.
+//! locking (`Seaow/<channel>/instance.lock`), bundled static `Google Sans` typography, decoded OS
+//! window icon, scrubbed diagnostics logging, and launches the pure-Rust GPU-accelerated `iced` app
+//! with zero WebView2, zero Chromium, zero Deno, and zero yt-dlp processes.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -30,10 +30,10 @@ use platform::window_modes::WindowMode;
 use state::AppState;
 use storage::{ReleaseChannel, SingleInstanceGuard, StorageBanner};
 
-const INTER_REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/inter_regular.ttf");
-const INTER_MEDIUM_TTF: &[u8] = include_bytes!("../assets/fonts/inter_medium.ttf");
-const INTER_SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/inter_semibold.ttf");
-const INTER_BOLD_TTF: &[u8] = include_bytes!("../assets/fonts/inter_bold.ttf");
+const GOOGLE_SANS_REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_regular.ttf");
+const GOOGLE_SANS_MEDIUM_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_medium.ttf");
+const GOOGLE_SANS_SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_semibold.ttf");
+const GOOGLE_SANS_BOLD_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_bold.ttf");
 
 static DIAGNOSTIC_BANNER: OnceLock<StorageBanner> = OnceLock::new();
 
@@ -156,11 +156,11 @@ fn main() -> iced::Result {
     iced::application("Seaow Music", ui::update, ui::view)
         .subscription(ui::subscription)
         .theme(ui::theme)
-        .font(INTER_REGULAR_TTF)
-        .font(INTER_MEDIUM_TTF)
-        .font(INTER_SEMIBOLD_TTF)
-        .font(INTER_BOLD_TTF)
-        .default_font(ui::widgets::INTER_REGULAR)
+        .font(GOOGLE_SANS_REGULAR_TTF)
+        .font(GOOGLE_SANS_MEDIUM_TTF)
+        .font(GOOGLE_SANS_SEMIBOLD_TTF)
+        .font(GOOGLE_SANS_BOLD_TTF)
+        .default_font(ui::widgets::GOOGLE_SANS_REGULAR)
         .antialiasing(true)
         .window(win_settings)
         .centered()
@@ -185,14 +185,17 @@ mod tests {
     }
 
     #[test]
-    fn all_four_bundled_inter_static_fonts_are_embedded() {
+    fn all_four_bundled_google_sans_static_fonts_are_embedded() {
         for font in [
-            INTER_REGULAR_TTF,
-            INTER_MEDIUM_TTF,
-            INTER_SEMIBOLD_TTF,
-            INTER_BOLD_TTF,
+            GOOGLE_SANS_REGULAR_TTF,
+            GOOGLE_SANS_MEDIUM_TTF,
+            GOOGLE_SANS_SEMIBOLD_TTF,
+            GOOGLE_SANS_BOLD_TTF,
         ] {
-            assert!(font.len() > 100_000, "bundled Inter TTF must be non-empty");
+            assert!(
+                font.len() > 100_000,
+                "bundled Google Sans TTF must be non-empty"
+            );
         }
     }
 }

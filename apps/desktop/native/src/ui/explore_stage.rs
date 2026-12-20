@@ -12,7 +12,7 @@ use super::artwork::full_bleed_sharp_cover;
 use super::editorial_cards::collection_card;
 use super::home_hero::{editorial_track_row, CinematicVignetteCanvas};
 use super::icons::{icon, icon_rgb, Icon};
-use super::widgets::{m3_text_button_style, INTER_BOLD, INTER_SEMIBOLD, M3_SHAPE_FULL};
+use super::widgets::{m3_text_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL};
 use crate::state::library::{CatalogShelf, CatalogShelfEntry};
 use crate::state::navigation::{ExploreSection, HomeMood};
 use crate::state::{AppState, Message};
@@ -230,9 +230,9 @@ pub fn explore_editorial_banners<'a>(state: &'a AppState) -> Element<'a, Message
                     column![
                         text(kicker)
                             .size(10.5)
-                            .font(INTER_BOLD)
+                            .font(GOOGLE_SANS_BOLD)
                             .color(Color::from_rgba(1.0, 1.0, 1.0, 0.80)),
-                        text(title).size(20).font(INTER_BOLD).color(Color::WHITE),
+                        text(title).size(20).font(GOOGLE_SANS_BOLD).color(Color::WHITE),
                     ]
                     .spacing(3)
                     .width(Length::Fill),
@@ -367,7 +367,7 @@ pub fn explore_featured_split<'a>(state: &'a AppState) -> Option<Element<'a, Mes
                         row![
                             text(tr.explore_notable_releases)
                                 .size(20)
-                                .font(INTER_BOLD)
+                                .font(GOOGLE_SANS_BOLD)
                                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
                             icon_rgb(Icon::ChevronRight, 16.0, tokens.on_surface_variant),
                         ]
@@ -394,7 +394,7 @@ pub fn explore_featured_split<'a>(state: &'a AppState) -> Option<Element<'a, Mes
                 column![
                     text(tr.explore_trending_podcasts)
                         .size(18.5)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(rgb_to_iced(tokens.on_surface, 1.0)),
                     pod_cards,
                 ]
@@ -421,10 +421,10 @@ pub fn explore_featured_split<'a>(state: &'a AppState) -> Option<Element<'a, Mes
             row![
                 text(tr.explore_trending_charts)
                     .size(20)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 horizontal_space(),
-                button(text(tr.common_view_all).size(12.5).font(INTER_SEMIBOLD))
+                button(text(tr.common_view_all).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                     .on_press(Message::SelectExploreSection(ExploreSection::Charts))
                     .padding([4, 10])
                     .style(move |_, status| m3_text_button_style(tokens, status)),

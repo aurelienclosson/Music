@@ -26,7 +26,7 @@ use super::topbar::frameless_window_controls;
 use super::widgets::{
     m3_card_style, m3_filled_button_style, m3_icon_button_style, m3_outlined_button_style,
     m3_text_button_style, m3_tonal_button_style, search_input_style, waveform_bars_emblem,
-    waveform_emblem, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
+    waveform_emblem, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL,
     M3_SHAPE_MD,
 };
 use crate::state::navigation::SettingsSection;
@@ -128,7 +128,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
     let open_browser_btn = button(
         row![
             icon_rgb(Icon::ArrowRight, 13.0, tokens.primary),
-            text(tr.auth_open_browser).size(12).font(INTER_SEMIBOLD),
+            text(tr.auth_open_browser).size(12).font(GOOGLE_SANS_SEMIBOLD),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -142,7 +142,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
         .on_submit(Message::SubmitBrowserCookies)
         .secure(!ob.cookie_visible)
         .size(12.5)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .padding([8, 14])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
@@ -154,7 +154,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
             tr.auth_show
         })
         .size(11.5)
-        .font(INTER_MEDIUM),
+        .font(GOOGLE_SANS_MEDIUM),
     )
     .on_press(Message::ToggleAuthCookieVisibility)
     .padding([8, 12])
@@ -163,7 +163,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
     let authuser_input = text_input("0", &ob.authuser_input)
         .on_input(Message::AuthUserInputChanged)
         .size(12)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .padding([7, 12])
         .width(Length::Fixed(56.0))
         .style(move |_, status| search_input_style(tokens, status));
@@ -173,7 +173,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
     } else {
         tr.auth_verify_signin
     };
-    let mut submit_btn = button(text(submit_label).size(12).font(INTER_BOLD))
+    let mut submit_btn = button(text(submit_label).size(12).font(GOOGLE_SANS_BOLD))
         .padding([9, 18])
         .style(move |_, status| m3_filled_button_style(tokens, status));
     if !ob.auth_busy && !ob.cookie_input.trim().is_empty() {
@@ -183,7 +183,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
     column![
         text(tr.auth_manual_hint)
             .size(11.5)
-            .font(INTER_REGULAR)
+            .font(GOOGLE_SANS_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         open_browser_btn,
         row![cookie_input, toggle_vis]
@@ -192,7 +192,7 @@ pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
         row![
             text(tr.auth_user_index)
                 .size(11.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
             authuser_input,
             horizontal_space(),
@@ -221,7 +221,7 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
                     tr.pair_generate_btn
                 })
                 .size(12)
-                .font(INTER_SEMIBOLD),
+                .font(GOOGLE_SANS_SEMIBOLD),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -239,13 +239,13 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
         .on_input(Message::ConnectPairCodeInputChanged)
         .on_submit(Message::ConnectClaimPairCode)
         .size(12.5)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .padding([8, 14])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
 
     let claim_btn = {
-        let b = button(text(tr.pair_submit).size(12).font(INTER_BOLD))
+        let b = button(text(tr.pair_submit).size(12).font(GOOGLE_SANS_BOLD))
             .padding([8, 16])
             .style(move |_, status| m3_filled_button_style(tokens, status));
         if ob.pair_busy || ob.pair_code_input.trim().is_empty() {
@@ -258,7 +258,7 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
     let mut col = column![
         text(tr.pair_desc)
             .size(11.5)
-            .font(INTER_REGULAR)
+            .font(GOOGLE_SANS_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         gen_btn,
     ]
@@ -277,11 +277,11 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
                 column![
                     text(tr.pair_scan_hint)
                         .size(12)
-                        .font(INTER_SEMIBOLD)
+                        .font(GOOGLE_SANS_SEMIBOLD)
                         .color(rgb_to_iced(tokens.on_surface, 1.0)),
                     text(display_code)
                         .size(20)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(rgb_to_iced(tokens.primary, 1.0)),
                     text(tr.pair_expires)
                         .size(11)
@@ -309,7 +309,7 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
         col = col.push(
             text(status)
                 .size(11.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.success, 1.0)),
         );
     }
@@ -318,7 +318,7 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
         col = col.push(
             text(err.clone())
                 .size(11.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.error, 1.0)),
         );
     }
@@ -394,7 +394,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     icon_rgb(Icon::Refresh, 15.0, tokens.on_primary),
                     text(tr.onboarding_google_busy)
                         .size(14)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(rgb_to_iced(tokens.on_primary, 1.0)),
                 ]
                 .spacing(10)
@@ -413,7 +413,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 ..container::Style::default()
             }),
             button(
-                container(text(tr.common_cancel).size(13).font(INTER_SEMIBOLD))
+                container(text(tr.common_cancel).size(13).font(GOOGLE_SANS_SEMIBOLD))
                     .center_y(Length::Fixed(48.0)),
             )
             .on_press(Message::CancelGoogleSignIn)
@@ -434,7 +434,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             container(
                 row![
                     icon_rgb(Icon::User, 16.5, tokens.on_primary),
-                    text(label).size(14).font(INTER_BOLD),
+                    text(label).size(14).font(GOOGLE_SANS_BOLD),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -459,13 +459,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         Space::with_height(18.0),
         text(tr.onboarding_title)
             .size(32)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .width(Length::Fill)
             .align_x(Horizontal::Center)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(tr.onboarding_subtitle)
             .size(14.5)
-            .font(INTER_REGULAR)
+            .font(GOOGLE_SANS_REGULAR)
             .width(Length::Fill)
             .align_x(Horizontal::Center)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
@@ -479,7 +479,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         let err_banner = container(
             text(err.clone())
                 .size(12.5)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .width(Length::Fill)
                 .align_x(Horizontal::Center)
                 .color(rgb_to_iced(tokens.error, 1.0)),
@@ -502,7 +502,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 row![
                     text(tr.onboarding_manual_link)
                         .size(11.5)
-                        .font(INTER_MEDIUM)
+                        .font(GOOGLE_SANS_MEDIUM)
                         .color(rgb_to_iced(tokens.on_surface_variant, 0.88)),
                     icon_rgb(Icon::ChevronDown, 12.0, tokens.on_surface_variant),
                 ]

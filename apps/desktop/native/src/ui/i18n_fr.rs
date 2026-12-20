@@ -1,6 +1,6 @@
 //! French (`fr`, default) static UI string catalog (`src/ui/i18n_fr.rs`).
 //!
-//! Every accented character and punctuation symbol here is verified present in `inter_regular.ttf`
+//! Every accented character and punctuation symbol here is verified present in `google_sans_regular.ttf`
 //! by the `icons.rs` TrueType `cmap` unit test. Zero `"Seaow"` brand text appears in main chrome.
 
 use super::i18n::UiStrings;

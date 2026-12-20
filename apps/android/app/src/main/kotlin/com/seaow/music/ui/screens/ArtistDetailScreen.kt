@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.seaow.music.bridge.FfiItemKind
 import com.seaow.music.bridge.FfiTrack
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.ArtistDetailUiState
@@ -178,7 +178,7 @@ fun ArtistDetailScreen(
                     ) {
                         Text(
                             text = artistName,
-                            fontFamily = SeaowInterFontFamily,
+                            fontFamily = SeaowFontFamily,
                             fontSize = 26.sp,
                             lineHeight = 32.sp,
                             fontWeight = FontWeight.Bold,
@@ -231,7 +231,7 @@ fun ArtistDetailScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Écouter",
-                                    fontFamily = SeaowInterFontFamily,
+                                    fontFamily = SeaowFontFamily,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -256,7 +256,7 @@ fun ArtistDetailScreen(
                         if (bioText.isNotEmpty()) {
                             Text(
                                 text = bioText,
-                                fontFamily = SeaowInterFontFamily,
+                                fontFamily = SeaowFontFamily,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp,
                                 color = colorScheme.onSurfaceVariant,

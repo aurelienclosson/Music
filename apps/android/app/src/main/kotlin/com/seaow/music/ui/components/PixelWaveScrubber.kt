@@ -39,7 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seaow.music.theme.SeaowExpressiveMotion
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.toComposeColor
@@ -243,14 +243,14 @@ fun PixelWaveScrubber(
             ) {
                 Text(
                     text = formatTimestamp(displaySeconds),
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = SeaowTypography.Timestamp.fontSizeSp.sp,
                     fontWeight = FontWeight.Medium,
                     color = colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = formatTimestamp(safeDuration),
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = SeaowTypography.Timestamp.fontSizeSp.sp,
                     fontWeight = FontWeight.Medium,
                     color = colorScheme.onSurfaceVariant

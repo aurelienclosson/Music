@@ -1,7 +1,7 @@
 //! Custom GPU Canvas widgets (`WaveformEmblemCanvas`, `PixelWaveScrubber`, `LivingCoverCanvas`,
 //! `ArtworkSwatchCanvas`) and reusable Espresso x Material 3 Expressive styling helpers.
 //!
-//! Uses the `Inter` font family exclusively (never `Inter Tight`) and enforces zero text branding
+//! Uses the `Google Sans` font family exclusively (SIL OFL 1.1) and enforces zero text branding
 //! inside the sidebar emblem badge.
 
 use std::f32::consts::TAU;
@@ -20,29 +20,29 @@ pub use super::m3::*;
 use crate::state::Message;
 use crate::theme::{rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, Rgb};
 
-pub const INTER_REGULAR: Font = Font {
-    family: font::Family::Name("Inter"),
+pub const GOOGLE_SANS_REGULAR: Font = Font {
+    family: font::Family::Name("Google Sans"),
     weight: font::Weight::Normal,
     stretch: font::Stretch::Normal,
     style: font::Style::Normal,
 };
 
-pub const INTER_MEDIUM: Font = Font {
-    family: font::Family::Name("Inter"),
+pub const GOOGLE_SANS_MEDIUM: Font = Font {
+    family: font::Family::Name("Google Sans"),
     weight: font::Weight::Medium,
     stretch: font::Stretch::Normal,
     style: font::Style::Normal,
 };
 
-pub const INTER_SEMIBOLD: Font = Font {
-    family: font::Family::Name("Inter"),
+pub const GOOGLE_SANS_SEMIBOLD: Font = Font {
+    family: font::Family::Name("Google Sans"),
     weight: font::Weight::Semibold,
     stretch: font::Stretch::Normal,
     style: font::Style::Normal,
 };
 
-pub const INTER_BOLD: Font = Font {
-    family: font::Family::Name("Inter"),
+pub const GOOGLE_SANS_BOLD: Font = Font {
+    family: font::Family::Name("Google Sans"),
     weight: font::Weight::Bold,
     stretch: font::Stretch::Normal,
     style: font::Style::Normal,

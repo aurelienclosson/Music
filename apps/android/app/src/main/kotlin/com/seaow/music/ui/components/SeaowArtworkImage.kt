@@ -53,7 +53,7 @@ import coil3.request.crossfade
 import coil3.toBitmap
 import com.seaow.music.AndroidArtworkPolicy
 import com.seaow.music.theme.SeaowColors
-import com.seaow.music.theme.SeaowInterFontFamily
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
@@ -439,7 +439,7 @@ fun SeaowCatalogCoverTile(
         ) {
             Text(
                 text = title,
-                fontFamily = SeaowInterFontFamily,
+                fontFamily = SeaowFontFamily,
                 fontSize = 14.sp,
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -451,7 +451,7 @@ fun SeaowCatalogCoverTile(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    fontFamily = SeaowInterFontFamily,
+                    fontFamily = SeaowFontFamily,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.Normal,

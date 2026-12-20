@@ -10,7 +10,7 @@ use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
     m3_dialog_style, m3_filled_button_style, m3_icon_button_style, m3_tonal_button_style,
-    search_input_style, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_SM,
+    search_input_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_SM,
     M3_SHAPE_XL,
 };
 use crate::state::navigation::SettingsSection;
@@ -132,7 +132,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .on_input(Message::SearchInputChanged)
         .on_submit(Message::SubmitSearch)
         .size(12.5)
-        .font(INTER_MEDIUM)
+        .font(GOOGLE_SANS_MEDIUM)
         .padding([8, 14])
         .width(Length::Fill)
         .style(move |_, status| search_input_style(tokens, status));
@@ -182,7 +182,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             icon_rgb(Icon::ListenTogether, 14.0, lt_icon_color),
             text(tr.listen_together)
                 .size(12)
-                .font(if lt_active { INTER_SEMIBOLD } else { INTER_MEDIUM }),
+                .font(if lt_active { GOOGLE_SANS_SEMIBOLD } else { GOOGLE_SANS_MEDIUM }),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -248,7 +248,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         let inner: Element<'a, Message> = if !state.account_initials.is_empty() {
             text(state.account_initials.clone())
                 .size(11.5)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_primary, 1.0))
                 .into()
         } else {
@@ -276,7 +276,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         account_row = account_row.push(
             text(compact_account_name(&state.auth.full_name))
                 .size(12)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 0.94)),
         );
     }
@@ -339,7 +339,7 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
         column![
             text(tr.lt_active_room)
                 .size(13.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(format!(
                 "{}: {code} \u{2022} {} {}",
@@ -352,7 +352,7 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
             ))
             .size(11)
             .color(rgb_to_iced(tokens.success, 1.0)),
-            button(text(tr.lt_leave).size(12).font(INTER_SEMIBOLD))
+            button(text(tr.lt_leave).size(12).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::LeaveListenTogetherRoom)
                 .padding([8, 16])
                 .style(move |_, status| m3_tonal_button_style(tokens, status)),
@@ -364,12 +364,12 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
             .on_input(Message::JoinListenTogetherInputChanged)
             .on_submit(Message::JoinListenTogetherRoom)
             .size(12)
-            .font(INTER_MEDIUM)
+            .font(GOOGLE_SANS_MEDIUM)
             .padding([8, 12])
             .width(Length::Fill)
             .style(move |_, status| search_input_style(tokens, status));
 
-        let join_btn = button(text(tr.lt_join_btn).size(12).font(INTER_SEMIBOLD))
+        let join_btn = button(text(tr.lt_join_btn).size(12).font(GOOGLE_SANS_SEMIBOLD))
             .on_press(Message::JoinListenTogetherRoom)
             .padding([8, 14])
             .style(move |_, status| m3_tonal_button_style(tokens, status));
@@ -377,12 +377,12 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
         column![
             text(tr.listen_together)
                 .size(14.5)
-                .font(INTER_SEMIBOLD)
+                .font(GOOGLE_SANS_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(tr.lt_desc)
                 .size(12)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            button(text(tr.lt_start_session).size(12).font(INTER_SEMIBOLD))
+            button(text(tr.lt_start_session).size(12).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::StartListenTogetherRoom)
                 .padding([9, 16])
                 .style(move |_, status| m3_filled_button_style(tokens, status)),

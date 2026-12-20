@@ -15,7 +15,7 @@ use super::icons::{icon_rgb, Icon};
 use super::widgets::{
     ghost_button_style, m3_dialog_style, m3_error_button_style, m3_filled_button_style,
     m3_icon_button_style, m3_segmented_group_style, m3_segmented_item_style, m3_text_button_style,
-    search_input_style, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
+    search_input_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL,
     M3_SHAPE_MD, M3_SHAPE_SM, M3_SHAPE_XL,
 };
 use crate::state::library::OverlayModal;
@@ -115,7 +115,7 @@ fn menu_action_btn<'a>(
                 .center_x(Length::Fixed(22.0)),
             text(label)
                 .size(13)
-                .font(INTER_MEDIUM)
+                .font(GOOGLE_SANS_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
         ]
         .spacing(10)
@@ -149,11 +149,11 @@ fn track_overflow_card<'a>(
         column![
             text(track.title.clone())
                 .size(14)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(track.artist.clone())
                 .size(12)
-                .font(INTER_REGULAR)
+                .font(GOOGLE_SANS_REGULAR)
                 .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
         .spacing(2),
@@ -240,7 +240,7 @@ fn playlist_picker_card<'a>(
         column![
             text(tr.menu_add_playlist)
                 .size(16)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(format!("{} \u{2022} {}", track.title, track.artist))
                 .size(12)
@@ -303,7 +303,7 @@ fn playlist_picker_card<'a>(
                         }),
                         text(choice.title.clone())
                             .size(13)
-                            .font(if contains { INTER_SEMIBOLD } else { INTER_MEDIUM })
+                            .font(if contains { GOOGLE_SANS_SEMIBOLD } else { GOOGLE_SANS_MEDIUM })
                             .color(title_ink),
                     ]
                     .spacing(10)
@@ -331,7 +331,7 @@ fn playlist_picker_card<'a>(
         .style(move |_, status| search_input_style(tokens, status));
 
     let create_btn = {
-        let b = button(text(tr.picker_create_add).size(12).font(INTER_BOLD))
+        let b = button(text(tr.picker_create_add).size(12).font(GOOGLE_SANS_BOLD))
             .padding([8, 14])
             .style(move |_, status| m3_filled_button_style(tokens, status));
         if new_title.trim().is_empty() {
@@ -381,7 +381,7 @@ fn playlist_editor_card<'a>(
     let header = row![
         text(heading)
             .size(16)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
         button(icon_rgb(Icon::Close, 14.0, tokens.on_surface_variant))
@@ -419,7 +419,7 @@ fn playlist_editor_card<'a>(
                     container(
                         text(label)
                             .size(11.5)
-                            .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+                            .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM }),
                     )
                     .width(Length::Fill)
                     .center_x(Length::Fill),
@@ -454,7 +454,7 @@ fn playlist_editor_card<'a>(
                 cta_label
             })
             .size(12.5)
-            .font(INTER_BOLD),
+            .font(GOOGLE_SANS_BOLD),
         )
         .padding([9, 18])
         .style(move |_, status| m3_filled_button_style(tokens, status));
@@ -468,7 +468,7 @@ fn playlist_editor_card<'a>(
     body = body.push(
         row![
             horizontal_space(),
-            button(text(tr.common_cancel).size(12).font(INTER_MEDIUM))
+            button(text(tr.common_cancel).size(12).font(GOOGLE_SANS_MEDIUM))
                 .on_press(Message::CloseOverlay)
                 .padding([9, 14])
                 .style(move |_, status| m3_text_button_style(tokens, status)),
@@ -499,7 +499,7 @@ fn delete_confirm_card<'a>(
                 tr.delete_playlist_cta
             })
             .size(12.5)
-            .font(INTER_BOLD),
+            .font(GOOGLE_SANS_BOLD),
         )
         .padding([9, 18])
         .style(move |_, status| m3_error_button_style(tokens, status));
@@ -514,7 +514,7 @@ fn delete_confirm_card<'a>(
         column![
             text(tr.delete_playlist_title)
                 .size(17)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(format!(
                 "{} \"{title}\" {}",
@@ -524,7 +524,7 @@ fn delete_confirm_card<'a>(
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
             row![
                 horizontal_space(),
-                button(text(tr.common_cancel).size(12).font(INTER_MEDIUM))
+                button(text(tr.common_cancel).size(12).font(GOOGLE_SANS_MEDIUM))
                     .on_press(Message::CloseOverlay)
                     .padding([9, 14])
                     .style(move |_, status| m3_text_button_style(tokens, status)),

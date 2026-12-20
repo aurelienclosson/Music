@@ -28,7 +28,7 @@ Before editing code, read:
 
 ## 3. Non-Negotiable Product & Engineering Invariants
 
-- **Design craft**: Minimalist premium UI, strict Nocturne/Daylight parity, static `Inter` font everywhere (never `Inter Tight`), zero `"Seaow"` / `"Seaow Music"` text in main UI chrome (reserved for Settings -> About), zero AI UI or user API key fields.
+- **Design craft**: Minimalist premium UI, strict Espresso Dark / Crema Light parity, static `Google Sans` (SIL OFL 1.1) font everywhere, zero `"Seaow"` / `"Seaow Music"` text in main UI chrome (reserved for Settings -> About), zero marketing tags, zero AI UI or user API key fields.
 - **Platform separation**: Keep `apps/desktop/native/`, `apps/android/`, and `core/` strictly isolated. Desktop player uses 2 tabs (`Lyrics · Queue`, no Focus/SleepTimer); Mobile player uses 3 tabs (`Lyrics · Focus · Queue`).
 - **Security & playback**: Hermetic `oxc_parser` + QuickJS-NG solver (zero `deno`/`yt-dlp`), `.seao` v2 AEAD encryption (`ChaCha20-Poly1305`, RAM-only decryption), Listen Together E2E (`AES-256-GCM`), private on-device `TasteEngine` (`taste.json` `0600`, wiped on sign-out/account switch), strict CSP (`script-src 'self'`, 0 inline `<script>` in legacy web build), and Media3 `ExoPlayer` inside `SeaowMediaService` as the sole Android `AudioFocus` owner.
 

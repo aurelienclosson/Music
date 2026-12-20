@@ -7,8 +7,8 @@ import org.junit.Test
 
 /**
  * JVM unit tests verifying **Espresso Dark & Crema Light** Material 3 Expressive color tokens,
- * exhaustive WCAG 2.1 AA/AAA contrast ratios across every M3 pair, `Inter` font family enforcement,
- * optical centering offsets, and 3-tab fused capsule math.
+ * exhaustive WCAG 2.1 AA/AAA contrast ratios across every M3 pair, `Google Sans` font family
+ * enforcement, optical centering offsets, and 3-tab fused capsule math.
  */
 class SeaowThemeTokensTest {
 
@@ -140,18 +140,19 @@ class SeaowThemeTokensTest {
     }
 
     @Test
-    fun typographyEnforcesInterEverywhereAndRejectsInterTight() {
-        assertEquals("Inter", SeaowTypography.FONT_FAMILY_NAME)
-        assertTrue(SeaowTypography.isAllowedFontFamily("Inter"))
-        assertTrue(SeaowTypography.isAllowedFontFamily("  inter  "))
+    fun typographyEnforcesGoogleSansEverywhereAndRejectsCondensedVariants() {
+        assertEquals("Google Sans", SeaowTypography.FONT_FAMILY_NAME)
+        assertTrue(SeaowTypography.isAllowedFontFamily("Google Sans"))
+        assertTrue(SeaowTypography.isAllowedFontFamily("  google sans  "))
+        assertFalse(SeaowTypography.isAllowedFontFamily("Google Sans Condensed"))
         assertFalse(SeaowTypography.isAllowedFontFamily("Inter Tight"))
-        assertFalse(SeaowTypography.isAllowedFontFamily("inter-tight"))
+        assertFalse(SeaowTypography.isAllowedFontFamily("Inter"))
         assertFalse(SeaowTypography.isAllowedFontFamily("Roboto"))
         assertFalse(SeaowTypography.isAllowedFontFamily(""))
         assertFalse(SeaowTypography.isAllowedFontFamily(null))
 
         for (spec in SeaowTypography.allSpecs()) {
-            assertEquals("Inter", spec.fontFamily)
+            assertEquals("Google Sans", spec.fontFamily)
             assertTrue(SeaowTypography.isAllowedFontFamily(spec.fontFamily))
             assertTrue(spec.lineHeightSp >= spec.fontSizeSp)
         }

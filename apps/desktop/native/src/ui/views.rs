@@ -22,7 +22,7 @@ use super::home_hero::{
     home_greeting_headline, typographic_tabs,
 };
 use super::icons::{icon_rgb, Icon};
-use super::widgets::{m3_filled_button_style, m3_text_button_style, INTER_BOLD, INTER_SEMIBOLD};
+use super::widgets::{m3_filled_button_style, m3_text_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_SEMIBOLD};
 use crate::state::library::CatalogShelfEntry;
 use crate::state::navigation::{ExploreSection, HomeMood, LibraryFilterTab, ViewRoute};
 use crate::state::{AppState, Message};
@@ -38,7 +38,7 @@ fn home_view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let header = row![
         text(home_greeting_headline(state))
             .size(30)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
         typographic_tabs(tokens, &mood_items, active_mood, Message::SelectHomeMood),
@@ -75,13 +75,13 @@ fn home_view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 let mut r_hdr = Row::new().align_y(Alignment::Center).push(
                     text(tr.home_on_rotation)
                         .size(20)
-                        .font(INTER_BOLD)
+                        .font(GOOGLE_SANS_BOLD)
                         .color(rgb_to_iced(tokens.on_surface, 1.0)),
                 );
                 r_hdr = r_hdr.push(horizontal_space());
                 if rotation_pool.len() > 4 {
                     r_hdr = r_hdr.push(
-                        button(text(tr.common_view_all).size(12.5).font(INTER_SEMIBOLD))
+                        button(text(tr.common_view_all).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                             .on_press(Message::PlayTrackList(rotation_pool.clone(), 0))
                             .padding([4, 10])
                             .style(move |_, status| m3_text_button_style(tokens, status)),
@@ -111,10 +111,10 @@ fn home_view<'a>(state: &'a AppState) -> Element<'a, Message> {
                         icon_rgb(Icon::SparkFlow, 17.0, tokens.primary),
                         text(tr.home_for_you_now)
                             .size(21)
-                            .font(INTER_BOLD)
+                            .font(GOOGLE_SANS_BOLD)
                             .color(rgb_to_iced(tokens.on_surface, 1.0)),
                         horizontal_space(),
-                        button(text(tr.play_all).size(12.5).font(INTER_SEMIBOLD))
+                        button(text(tr.play_all).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                             .on_press(Message::PlayTrackList(fy.clone(), 0))
                             .padding([4, 10])
                             .style(move |_, status| m3_text_button_style(tokens, status)),
@@ -195,7 +195,7 @@ fn explore_view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let header = row![
         text(tr.nav_explore)
             .size(30)
-            .font(INTER_BOLD)
+            .font(GOOGLE_SANS_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         horizontal_space(),
         typographic_tabs(tokens, &tab_items, active_sec, Message::SelectExploreSection),
@@ -295,13 +295,13 @@ fn library_view<'a>(state: &'a AppState) -> Element<'a, Message> {
         row![
             text(tr.nav_library)
                 .size(30)
-                .font(INTER_BOLD)
+                .font(GOOGLE_SANS_BOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             horizontal_space(),
             button(
                 row![
                     icon_rgb(Icon::Plus, 13.0, tokens.on_primary),
-                    text(tr.lib_new_playlist).size(12.5).font(INTER_BOLD),
+                    text(tr.lib_new_playlist).size(12.5).font(GOOGLE_SANS_BOLD),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -400,7 +400,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             let mut col = Column::new().spacing(22).padding([12, 24]).push(
                 text(tr.nav_podcasts)
                     .size(30)
-                    .font(INTER_BOLD)
+                    .font(GOOGLE_SANS_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
             );
             if state.library.loading_podcasts && state.library.podcasts_shelves.is_empty() {

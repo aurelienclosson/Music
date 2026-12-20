@@ -12,7 +12,7 @@ use super::artwork::cover_art;
 use super::i18n::UiStrings;
 use super::icons::{icon, Icon};
 use super::widgets::{
-    m3_icon_button_style, m3_nav_item_style, waveform_emblem, INTER_MEDIUM, INTER_SEMIBOLD,
+    m3_icon_button_style, m3_nav_item_style, waveform_emblem, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD,
     M3_SHAPE_SM,
 };
 use crate::state::navigation::{SettingsSection, ViewRoute};
@@ -72,7 +72,7 @@ fn nav_entry<'a>(state: &AppState, spec: NavItemSpec) -> Element<'a, Message> {
             .center_y(Length::Fill)
             .into()
     } else {
-        let label_font = if active { INTER_SEMIBOLD } else { INTER_MEDIUM };
+        let label_font = if active { GOOGLE_SANS_SEMIBOLD } else { GOOGLE_SANS_MEDIUM };
         let label_color = if active {
             rgb_to_iced(tokens.on_secondary_container, 1.0)
         } else {
@@ -94,7 +94,7 @@ fn nav_entry<'a>(state: &AppState, spec: NavItemSpec) -> Element<'a, Message> {
             } else {
                 rgb_to_iced(tokens.on_surface_variant, 0.85)
             };
-            r = r.push(text(format!("{count}")).size(11.5).font(INTER_MEDIUM).color(badge_color));
+            r = r.push(text(format!("{count}")).size(11.5).font(GOOGLE_SANS_MEDIUM).color(badge_color));
         }
         r.into()
     };
@@ -236,7 +236,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             row![
                 text(tr.sidebar_playlists)
                     .size(11)
-                    .font(INTER_SEMIBOLD)
+                    .font(GOOGLE_SANS_SEMIBOLD)
                     .color(rgb_to_iced(tokens.outline, 1.0)),
                 horizontal_space(),
                 button(icon(
@@ -291,9 +291,9 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     text(pl.title.clone())
                         .size(12.5)
                         .font(if is_active {
-                            INTER_SEMIBOLD
+                            GOOGLE_SANS_SEMIBOLD
                         } else {
-                            INTER_MEDIUM
+                            GOOGLE_SANS_MEDIUM
                         })
                         .color(title_color),
                     text(sub_text).size(11).color(sub_color),
