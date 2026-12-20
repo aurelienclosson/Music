@@ -543,3 +543,111 @@ test('build_native_linux.sh honors isolated CARGO_TARGET_DIR and SOURCE_DATE_EPO
     await fx.cleanup();
   }
 });
+
+test('build_native_windows_nsis.sh and native_installer.nsi build a clean NSIS setup and refuse forbidden files', async () => {
+  const nsiPath = path.join(repository, 'tools/desktop/native_installer.nsi');
+  const scriptPath = path.join(repository, 'tools/desktop/build_native_windows_nsis.sh');
+  const nsi = await fs.readFile(nsiPath, 'utf8');
+
+  // Verify French + English MUI2, per-user LocalAppData install, process stop, launch on finish, and zero legacy bloat.
+  assert.match(nsi, /!include\s+"MUI2\.nsh"/);
+  assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"English"/);
+  assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"French"/);
+  assert.match(nsi, /\$LOCALAPPDATA\\Programs\\\$\{PRODUCT_NAME\}/);
+  assert.match(nsi, /taskkill\.exe"\s+\/F\s+\/IM\s+\$\{APP_EXE\}/);
+  assert.match(nsi, /MUI_FINISHPAGE_RUN\s+"\$INSTDIR\\\$\{APP_EXE\}"/);
+  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/\$\{APP_EXE\}"/);
+  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-2\.dll"/);
+  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-source\.txt"/);
+  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/icons\/icon\.ico"/);
+  assert.doesNotMatch(nsi, /webview2|deno\.exe|yt-dlp/i);
+
+  const tmpRoot = await fs.realpath(os.tmpdir());
+  const work = await fs.mkdtemp(path.join(tmpRoot, 'seaow_nsis_test_'));
+  try {
+    const exeFile = path.join(work, 'seaow-music.exe');
+    const mpvFile = path.join(work, 'libmpv-2.dll');
+    const srcFile = path.join(work, 'libmpv-source.txt');
+    const outDir = path.join(work, 'out');
+    await fs.writeFile(exeFile, 'MZ_FAKE_NATIVE_EXE');
+    await fs.writeFile(mpvFile, 'MZ_FAKE_LIBMPV_DLL');
+    await fs.writeFile(srcFile, 'libmpv LGPL source notice\n');
+
+    // Refuses forbidden files passed directly or lurking in output directory.
+    for (const badName of ['WebView2Loader.dll', 'deno.exe', 'yt-dlp.exe']) {
+      const badFile = path.join(work, badName);
+      await fs.writeFile(badFile, 'forbidden');
+      const rejectArg = spawnSync(
+        bash,
+        [
+          shellPath(scriptPath),
+          '--exe',
+          shellPath(badFile),
+          '--libmpv',
+          shellPath(mpvFile),
+          '--libmpv-source',
+          shellPath(srcFile),
+          '--version',
+          '2.0.0',
+          '--out',
+          shellPath(outDir),
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.equal(rejectArg.status, 1, `Expected refusal for ${badName}`);
+      assert.match(rejectArg.stderr, /Refusing forbidden/);
+
+      const dirtyOut = path.join(work, `dirty_${badName}`);
+      await fs.mkdir(dirtyOut, { recursive: true });
+      await fs.writeFile(path.join(dirtyOut, badName), 'forbidden');
+      const rejectDirty = spawnSync(
+        bash,
+        [
+          shellPath(scriptPath),
+          '--exe',
+          shellPath(exeFile),
+          '--libmpv',
+          shellPath(mpvFile),
+          '--libmpv-source',
+          shellPath(srcFile),
+          '--version',
+          '2.0.0',
+          '--out',
+          shellPath(dirtyOut),
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.equal(rejectDirty.status, 1, `Expected refusal for dirty out dir with ${badName}`);
+      assert.match(rejectDirty.stderr, /Refusing directory containing forbidden/);
+    }
+
+    // Builds SeaowMusic_2.0.0_x64-setup.exe when makensis is available.
+    const probeMakensis = spawnSync('makensis', ['-VERSION'], { encoding: 'utf8' });
+    if (probeMakensis.status === 0) {
+      const buildRes = spawnSync(
+        bash,
+        [
+          shellPath(scriptPath),
+          '--exe',
+          shellPath(exeFile),
+          '--libmpv',
+          shellPath(mpvFile),
+          '--libmpv-source',
+          shellPath(srcFile),
+          '--version',
+          '2.0.0',
+          '--out',
+          shellPath(outDir),
+        ],
+        { encoding: 'utf8', timeout: 30_000 }
+      );
+      assert.equal(buildRes.status, 0, `${buildRes.stderr}\n${buildRes.stdout}`);
+      const setupPath = path.join(outDir, 'SeaowMusic_2.0.0_x64-setup.exe');
+      const stat = await fs.stat(setupPath);
+      assert.ok(stat.size > 0, 'Expected non-empty NSIS installer binary');
+    }
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+});
+
