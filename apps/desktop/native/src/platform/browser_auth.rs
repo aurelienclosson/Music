@@ -167,7 +167,7 @@ fn build_browser_launch_args(profile_dir: &Path, port: u16) -> Vec<OsString> {
         "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check",
         "--disable-extensions", "--disable-default-apps", "--disable-sync",
         "--disable-features=Translate,msImplicitSignin,msEdgeAccountConsistency,OptimizationHints",
-        "--window-size=480,700",
+        "--window-size=520,740",
     ];
     let mut args = Vec::with_capacity(static_flags.len() + 3);
     args.push(user_data_arg);
@@ -244,11 +244,16 @@ pub async fn run_ephemeral_google_session(
         return Err(BrowserAuthError::Cancelled);
     }
     let browser_exe = detect_system_chromium_browser().ok_or(BrowserAuthError::NoBrowserFound)?;
+    let browser_name = browser_exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("chromium");
     let port = pick_free_loopback_port()
         .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to allocate loopback port: {e}")))?;
     let profile_dir = create_ephemeral_profile_dir(&cache_dir)
         .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to create auth profile dir: {e}")))?;
 
+    log::info!("browser_auth: spawning ephemeral {browser_name} sign-in popup on loopback CDP");
     let mut guard = EphemeralBrowserGuard::new(profile_dir.clone());
     let child = Command::new(&browser_exe)
         .args(build_browser_launch_args(&profile_dir, port))
@@ -256,10 +261,13 @@ pub async fn run_ephemeral_google_session(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to spawn {browser_exe:?}: {e}")))?;
+        .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to spawn {browser_name}: {e}")))?;
     guard.child = Some(child);
 
     let poll_result = poll_cdp_for_ytm_session(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT).await;
+    if let Err(ref err) = poll_result {
+        log::info!("browser_auth: ephemeral sign-in ended without session ({err})");
+    }
     guard.graceful_wait_first = matches!(
         poll_result,
         Ok(_) | Err(CdpLoginError::Cancelled | CdpLoginError::Timeout)
@@ -340,7 +348,7 @@ mod tests {
             .collect();
         for required in [
             "--user-data-dir=/tmp/c/auth_ephemeral_42_1", "--remote-debugging-port=49152",
-            "--remote-allow-origins=*", "--window-size=480,700", "--no-first-run",
+            "--remote-allow-origins=*", "--window-size=520,740", "--no-first-run",
             "--no-default-browser-check", "--disable-extensions", "--disable-default-apps",
             "--disable-sync",
             "--disable-features=Translate,msImplicitSignin,msEdgeAccountConsistency,OptimizationHints",

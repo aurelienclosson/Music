@@ -61,8 +61,6 @@ pub struct UiStrings {
     // TopBar & Listen Together
     pub search_placeholder: &'static str,
     pub listen_together: &'static str,
-    pub plan_premium: &'static str,
-    pub plan_free: &'static str,
     pub lt_active_room: &'static str,
     pub lt_relay_connected: &'static str,
     pub lt_relay_connecting: &'static str,
@@ -194,9 +192,6 @@ pub struct UiStrings {
     pub onboarding_google_cta: &'static str,
     pub onboarding_google_busy: &'static str,
     pub onboarding_manual_link: &'static str,
-    pub onboarding_pill_hifi: &'static str,
-    pub onboarding_pill_offline: &'static str,
-    pub onboarding_pill_lyrics: &'static str,
     pub auth_verifying: &'static str,
     pub auth_open_browser: &'static str,
     pub auth_cookie_placeholder: &'static str,

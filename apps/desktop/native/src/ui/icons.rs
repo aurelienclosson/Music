@@ -69,7 +69,7 @@ impl Grid {
 
     fn stroke(&self, color: Color, weight: f32) -> Stroke<'static> {
         Stroke::default()
-            .with_width((weight * self.s).clamp(1.2, 2.6))
+            .with_width((weight * self.s).clamp(1.35, 2.6))
             .with_color(color)
             .with_line_cap(LineCap::Round)
             .with_line_join(LineJoin::Round)
@@ -110,7 +110,7 @@ impl Grid {
     }
 
     fn arc(&self, frame: &mut Frame, center: (f32, f32), r: f32, angles: (f32, f32), st: Stroke<'static>) {
-        let steps = 14usize;
+        let steps = 28usize;
         let path = Path::new(|b| {
             for i in 0..=steps {
                 let a = angles.0 + (angles.1 - angles.0) * (i as f32) / (steps as f32);

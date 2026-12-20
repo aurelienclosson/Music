@@ -25,7 +25,7 @@ mod tests;
 pub use cdp_login::{
     build_ytm_cookie_header, is_google_account_landing_url, is_ytm_signed_in_url,
     poll_cdp_for_ytm_cookies, poll_cdp_for_ytm_session, CdpCapturedSession, CdpCookie,
-    CdpLoginError, CdpTargetInfo, MUSIC_HOME_URL, YOUTUBE_SSO_URL,
+    CdpLoginError, CdpTargetInfo, GOOGLE_YT_PASSIVE_SSO_URL, MUSIC_HOME_URL, YOUTUBE_SSO_URL,
 };
 pub use profile::{
     account_channel_id, account_handle, account_identity, classify_plan, google_account_full_name,

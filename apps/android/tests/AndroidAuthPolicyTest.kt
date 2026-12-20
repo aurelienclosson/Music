@@ -11,7 +11,8 @@ class AndroidAuthPolicyTest {
     @Test fun signInAndSwitchUrlsUseDesktopContinueTarget() {
         assertTrue(AndroidAuthPolicy.GOOGLE_LOGIN_URL.contains("app%3Ddesktop"))
         assertTrue(AndroidAuthPolicy.GOOGLE_SWITCH_URL.contains("app%3Ddesktop"))
-        assertTrue(AndroidAuthPolicy.YOUTUBE_SSO_URL.contains("app=desktop"))
+        assertTrue(AndroidAuthPolicy.YOUTUBE_SSO_URL.contains("passive=true"))
+        assertTrue(AndroidAuthPolicy.YOUTUBE_SSO_URL.contains("app%3Ddesktop"))
         assertTrue(AndroidSecurityPolicy.isTrustedAuthUrl(AndroidAuthPolicy.GOOGLE_LOGIN_URL))
         assertTrue(AndroidSecurityPolicy.isTrustedAuthUrl(AndroidAuthPolicy.GOOGLE_SWITCH_URL))
         assertTrue(AndroidSecurityPolicy.isTrustedAuthUrl(AndroidAuthPolicy.YOUTUBE_SSO_URL))

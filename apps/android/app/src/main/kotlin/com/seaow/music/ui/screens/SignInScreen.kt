@@ -120,7 +120,7 @@ fun SignInScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Retrouvez votre bibliothèque YouTube Music, vos playlists et votre écoute hors-ligne chiffrée.",
+                text = "Retrouvez votre bibliothèque YouTube Music et vos playlists.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

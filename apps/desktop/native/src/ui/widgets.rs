@@ -7,18 +7,18 @@
 use std::f32::consts::TAU;
 
 use iced::mouse;
-use iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Program, Stroke};
-use iced::widget::{button, container, text_input};
+use iced::widget::canvas::{
+    self, gradient::Linear, Canvas, Event, Frame, Geometry, Path, Program, Stroke,
+};
+use iced::widget::{button, container, text_input, Row, Space};
 use iced::{
-    font, Background, Border, Color, Element, Font, Length, Point, Rectangle, Shadow, Size, Theme,
-    Vector,
+    font, Alignment, Background, Border, Color, Element, Font, Length, Point, Rectangle, Shadow,
+    Size, Theme, Vector,
 };
 
 pub use super::m3::*;
 use crate::state::Message;
-use crate::theme::{
-    mix_rgb, rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, Rgb,
-};
+use crate::theme::{rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, Rgb};
 
 pub const INTER_REGULAR: Font = Font {
     family: font::Family::Name("Inter"),
@@ -48,85 +48,68 @@ pub const INTER_BOLD: Font = Font {
     style: font::Style::Normal,
 };
 
-/// Pictogram-only Espresso waveform disc emblem rendered in the Sidebar header (zero app name text).
-#[derive(Debug, Clone, Copy)]
-pub struct WaveformEmblemCanvas {
-    pub disc_rgb: Rgb,
-    pub ring_rgb: Rgb,
-    pub wave_rgb: Rgb,
-    pub accent_rgb: Rgb,
-}
+/// Bare 5-bar rounded waveform emblem rendered with analytical GPU SDF capsules (`M3_SHAPE_FULL`),
+/// guaranteeing razor-sharp subpixel anti-aliasing at any HiDPI scale factor (zero inner ring).
+pub fn waveform_bars_emblem<'a>(tokens: &DesignTokens, size: f32) -> Element<'a, Message> {
+    let heights = [0.34_f32, 0.62, 0.88, 0.62, 0.34];
+    let bar_w = (size * 0.115).max(2.2);
+    let gap = (size * 0.088).max(1.8);
+    let wave_rgb = tokens.on_surface;
+    let accent_rgb = tokens.primary;
 
-impl Program<Message> for WaveformEmblemCanvas {
-    type State = ();
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &iced::Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let side = bounds.width.min(bounds.height);
-        let center = Point::new(bounds.width * 0.5, bounds.height * 0.5);
-        let radius = side * 0.46;
-
-        frame.fill(
-            &Path::circle(center, radius),
-            rgb_to_iced(self.disc_rgb, 1.0),
-        );
-        frame.stroke(
-            &Path::circle(center, radius - 0.5),
-            Stroke::default()
-                .with_width(1.0)
-                .with_color(rgb_to_iced(self.ring_rgb, 0.72)),
-        );
-
-        let heights = [0.26_f32, 0.46, 0.62, 0.46, 0.26];
-        let bar_w = (side * 0.082).max(1.8);
-        let step = side * 0.142;
-        for (i, h_ratio) in heights.iter().enumerate() {
-            let offset_x = (i as f32 - 2.0) * step;
-            let bar_h = (side * h_ratio).max(3.0);
-            let top = Point::new(center.x + offset_x, center.y - bar_h * 0.5);
-            let bottom = Point::new(center.x + offset_x, center.y + bar_h * 0.5);
-            let color = if i == 2 {
-                rgb_to_iced(self.accent_rgb, 1.0)
-            } else {
-                rgb_to_iced(self.wave_rgb, 1.0)
-            };
-            frame.stroke(
-                &Path::line(top, bottom),
-                Stroke::default()
-                    .with_width(bar_w)
-                    .with_color(color)
-                    .with_line_cap(canvas::LineCap::Round),
-            );
-        }
-
-        vec![frame.into_geometry()]
+    let mut bars = Row::new().spacing(gap).align_y(Alignment::Center);
+    for (i, &ratio) in heights.iter().enumerate() {
+        let bar_h = (size * ratio).max(bar_w);
+        let bar_color = if i == 2 { accent_rgb } else { wave_rgb };
+        let bar = container(Space::new(Length::Fixed(bar_w), Length::Fixed(bar_h)))
+            .width(Length::Fixed(bar_w))
+            .height(Length::Fixed(bar_h))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(rgb_to_iced(bar_color, 1.0))),
+                border: Border {
+                    radius: M3_SHAPE_FULL.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                ..container::Style::default()
+            });
+        bars = bars.push(bar);
     }
+
+    container(bars)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .center_x(Length::Fixed(size))
+        .center_y(Length::Fixed(size))
+        .into()
 }
 
+/// Pictogram-only Espresso circular waveform disc emblem rendered with analytical GPU SDF rounded
+/// borders and capsules (zero app name text, zero coarse Canvas circle tessellation).
 pub fn waveform_emblem<'a>(tokens: &DesignTokens, size: f32) -> Element<'a, Message> {
-    Canvas::new(WaveformEmblemCanvas {
-        disc_rgb: tokens.surface_container_high,
-        ring_rgb: tokens.outline_variant,
-        wave_rgb: tokens.on_surface,
-        accent_rgb: tokens.primary,
-    })
-    .width(Length::Fixed(size))
-    .height(Length::Fixed(size))
-    .into()
+    let disc_rgb = tokens.surface_container_high;
+    let ring_rgb = tokens.outline_variant;
+    container(waveform_bars_emblem(tokens, size * 0.64))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .center_x(Length::Fixed(size))
+        .center_y(Length::Fixed(size))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(rgb_to_iced(disc_rgb, 1.0))),
+            border: Border {
+                radius: M3_SHAPE_FULL.into(),
+                width: 1.0,
+                color: rgb_to_iced(ring_rgb, 0.72),
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
-/// Rounded album/playlist cover artwork swatch drawn from `CoverPaletteSamples`.
+/// Rounded album/playlist cover artwork swatch drawn with smooth native GPU linear gradients.
 #[derive(Debug, Clone, Copy)]
 pub struct ArtworkSwatchCanvas {
     pub samples: CoverPaletteSamples,
-    pub radius: f32,
 }
 
 impl Program<Message> for ArtworkSwatchCanvas {
@@ -144,36 +127,17 @@ impl Program<Message> for ArtworkSwatchCanvas {
         let w = bounds.width.max(4.0);
         let h = bounds.height.max(4.0);
 
-        // Draw layered horizontal bands approximating a smooth vertical atmospheric cover gradient.
-        let bands = 8usize;
-        let band_h = h / (bands as f32);
-        for idx in 0..bands {
-            let t = (idx as f32) / ((bands - 1) as f32);
-            let c = if t < 0.5 {
-                mix_rgb(self.samples.top, self.samples.right, t * 2.0)
-            } else {
-                mix_rgb(self.samples.right, self.samples.bottom, (t - 0.5) * 2.0)
-            };
-            frame.fill_rectangle(
-                Point::new(0.0, (idx as f32) * band_h),
-                Size::new(w, band_h + 0.8),
-                rgb_to_iced(c, 1.0),
-            );
-        }
+        let base = Linear::new(Point::ORIGIN, Point::new(w * 0.35, h))
+            .add_stop(0.00, rgb_to_iced(self.samples.top, 1.0))
+            .add_stop(0.52, rgb_to_iced(self.samples.right, 1.0))
+            .add_stop(1.00, rgb_to_iced(self.samples.bottom, 1.0));
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), base);
 
-        // Inner vinyl/aura accent motif.
-        let center = Point::new(w * 0.52, h * 0.48);
-        let orb_r = w.min(h) * 0.30;
-        frame.fill(
-            &Path::circle(center, orb_r),
-            rgb_to_iced(self.samples.vibrant, 0.42),
-        );
-        frame.stroke(
-            &Path::circle(center, orb_r * 0.62),
-            Stroke::default()
-                .with_width((self.radius * 0.14).clamp(1.0, 2.2))
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.24)),
-        );
+        let sheen = Linear::new(Point::new(0.0, 0.0), Point::new(w, h))
+            .add_stop(0.00, rgb_to_iced(self.samples.vibrant, 0.30))
+            .add_stop(0.55, rgb_to_iced(self.samples.vibrant, 0.06))
+            .add_stop(1.00, Color::TRANSPARENT);
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), sheen);
 
         vec![frame.into_geometry()]
     }
@@ -186,7 +150,7 @@ pub fn artwork_swatch<'a>(
     radius: f32,
 ) -> Element<'a, Message> {
     container(
-        Canvas::new(ArtworkSwatchCanvas { samples, radius })
+        Canvas::new(ArtworkSwatchCanvas { samples })
             .width(Length::Fill)
             .height(Length::Fill),
     )
@@ -421,44 +385,37 @@ impl Program<Message> for LivingCoverCanvas {
         let w = bounds.width.max(10.0);
         let h = bounds.height.max(10.0);
 
-        // 1. When no GPU pre-blurred aura image is loaded yet, draw a smooth full-bleed base gradient.
+        // 1. When no GPU pre-blurred aura image is loaded yet, draw a smooth full-bleed GPU gradient.
         if !self.has_aura_backdrop {
-            let strips = 18usize;
-            let strip_h = h / (strips as f32);
-            for idx in 0..strips {
-                let t = (idx as f32) / ((strips - 1) as f32);
-                let row_rgb = if t < 0.45 {
-                    mix_rgb(self.samples.top, self.samples.right, t / 0.45)
-                } else {
-                    mix_rgb(self.samples.right, self.samples.bottom, (t - 0.45) / 0.55)
-                };
-                frame.fill_rectangle(
-                    Point::new(-4.0, (idx as f32) * strip_h),
-                    Size::new(w + 8.0, strip_h + 1.5),
-                    rgb_to_iced(row_rgb, 1.0),
-                );
-            }
+            let base = Linear::new(Point::ORIGIN, Point::new(0.0, h))
+                .add_stop(0.00, rgb_to_iced(self.samples.top, 1.0))
+                .add_stop(0.45, rgb_to_iced(self.samples.right, 1.0))
+                .add_stop(1.00, rgb_to_iced(self.samples.bottom, 1.0));
+            frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), base);
         }
 
-        // 2. Counter-flowing overscanned liquid aura orbs driven by `phase` + 3D pointer parallax.
-        let orb_alpha_a = if self.has_aura_backdrop { 0.16 } else { 0.34 };
-        let orb_alpha_b = if self.has_aura_backdrop { 0.14 } else { 0.28 };
-        let orb_a = Point::new(
-            w * 0.28 + self.phase.cos() * 26.0 - self.parallax_x * 16.0,
-            h * 0.36 + self.phase.sin() * 20.0 - self.parallax_y * 12.0,
-        );
-        let orb_b = Point::new(
-            w * 0.72 - (self.phase * 0.8).sin() * 30.0 + self.parallax_x * 14.0,
-            h * 0.64 + (self.phase * 0.8).cos() * 22.0 + self.parallax_y * 10.0,
-        );
-        frame.fill(
-            &Path::circle(orb_a, w.max(h) * 0.34),
-            rgb_to_iced(self.samples.vibrant, orb_alpha_a),
-        );
-        frame.fill(
-            &Path::circle(orb_b, w.max(h) * 0.38),
-            rgb_to_iced(self.samples.top, orb_alpha_b),
-        );
+        // 2. Subtle animated diagonal light washes driven by `phase` + pointer parallax (zero hard edges).
+        let wash_a = if self.has_aura_backdrop { 0.14 } else { 0.28 };
+        let wash_b = if self.has_aura_backdrop { 0.12 } else { 0.22 };
+        let drift_x = self.phase.cos() * (w * 0.08) - self.parallax_x * (w * 0.05);
+        let drift_y = self.phase.sin() * (h * 0.08) - self.parallax_y * (h * 0.05);
+        let grad_a = Linear::new(
+            Point::new(drift_x, drift_y),
+            Point::new(w * 0.78 + drift_x, h * 0.85 + drift_y),
+        )
+        .add_stop(0.00, rgb_to_iced(self.samples.vibrant, wash_a))
+        .add_stop(0.55, rgb_to_iced(self.samples.vibrant, wash_a * 0.22))
+        .add_stop(1.00, Color::TRANSPARENT);
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), grad_a);
+
+        let grad_b = Linear::new(
+            Point::new(w - drift_x * 0.8, h - drift_y * 0.8),
+            Point::new(w * 0.20 - drift_x * 0.8, h * 0.15 - drift_y * 0.8),
+        )
+        .add_stop(0.00, rgb_to_iced(self.samples.top, wash_b))
+        .add_stop(0.55, rgb_to_iced(self.samples.top, wash_b * 0.20))
+        .add_stop(1.00, Color::TRANSPARENT);
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), grad_b);
 
         // 3. WCAG AA contrast-verified atmospheric scrim veil across the entire stage.
         frame.fill_rectangle(

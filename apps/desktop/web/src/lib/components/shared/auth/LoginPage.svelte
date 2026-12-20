@@ -66,13 +66,6 @@
 		</button>
 
 		{#if !isAndroid}
-			<div class="mt-8 flex flex-wrap items-center justify-center gap-2">
-				{#each [t('desktop.login.pillHifi'), t('desktop.login.pillOffline'), t('desktop.login.pillLyrics')] as pill (pill)}
-					<span class="inline-flex h-7 items-center rounded-full border border-outline-variant/65 bg-surface-container-low/85 px-3 text-[11.5px] font-medium text-on-surface-variant">
-						{pill}
-					</span>
-				{/each}
-			</div>
 			<p class="mt-6 text-[11.5px] font-medium text-on-surface-variant/75">
 				{t('desktop.login.footer')}
 			</p>

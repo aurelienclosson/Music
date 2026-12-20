@@ -2,7 +2,7 @@
 //! editorial track table (`src/ui/detail_table.rs` — `CollectionHeader.svelte` parity).
 
 use iced::mouse;
-use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
+use iced::widget::canvas::{gradient::Linear, Canvas, Frame, Geometry, Program};
 use iced::widget::{
     button, column, container, row, stack, text, Column, Row, Space,
 };
@@ -20,7 +20,7 @@ use crate::state::player::{format_duration, TrackItem};
 use crate::state::{AppState, Message};
 use crate::theme::{mix_rgb, rgb_to_iced, CoverPaletteSamples, Rgb};
 
-/// Directional gradient veil melting the bottom of the `288px` full-bleed HD cover wallpaper
+/// Directional GPU gradient veil melting the bottom of the `288px` full-bleed HD cover wallpaper
 /// seamlessly (`alpha -> 1.0`) into `tokens.background` with zero seam and WCAG AA contrast.
 #[derive(Debug, Clone, Copy)]
 struct HeaderDissolveVeilCanvas {
@@ -51,45 +51,22 @@ impl Program<Message> for HeaderDissolveVeilCanvas {
             rgb_to_iced(tint, if self.is_dark { 0.24 } else { 0.28 }),
         );
 
-        let strips = 36usize;
-        let strip_h = h / (strips as f32);
-        for i in 0..strips {
-            let t = (i as f32) / ((strips - 1) as f32);
-            let alpha = if t < 0.22 {
-                let u = t / 0.22;
-                if self.is_dark {
-                    0.38 - 0.20 * u
-                } else {
-                    0.44 - 0.22 * u
-                }
-            } else {
-                let u = (t - 0.22) / 0.78;
-                let smooth = u * u * (3.0 - 2.0 * u);
-                let base = if self.is_dark { 0.18 } else { 0.22 };
-                (base + (1.0 - base) * smooth).clamp(0.0, 1.0)
-            };
-            frame.fill_rectangle(
-                Point::new(0.0, (i as f32) * strip_h),
-                Size::new(w, strip_h + 1.2),
-                rgb_to_iced(self.background, alpha),
-            );
-        }
+        let (top_a, mid_a) = if self.is_dark { (0.38, 0.18) } else { (0.44, 0.22) };
+        let vertical = Linear::new(Point::ORIGIN, Point::new(0.0, h))
+            .add_stop(0.00, rgb_to_iced(self.background, top_a))
+            .add_stop(0.22, rgb_to_iced(self.background, mid_a))
+            .add_stop(0.55, rgb_to_iced(self.background, mid_a + (1.0 - mid_a) * 0.40))
+            .add_stop(0.82, rgb_to_iced(self.background, mid_a + (1.0 - mid_a) * 0.84))
+            .add_stop(1.00, rgb_to_iced(self.background, 1.0));
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), vertical);
 
-        let h_strips = 20usize;
         let span_w = w * 0.72;
-        let band_w = span_w / (h_strips as f32);
-        for i in 0..h_strips {
-            let t = 1.0 - (i as f32) / ((h_strips - 1) as f32);
-            let smooth = t * t * (3.0 - 2.0 * t);
-            frame.fill_rectangle(
-                Point::new((i as f32) * band_w, 0.0),
-                Size::new(band_w + 1.0, h),
-                rgb_to_iced(
-                    self.background,
-                    (if self.is_dark { 0.46 } else { 0.54 }) * smooth,
-                ),
-            );
-        }
+        let left_peak = if self.is_dark { 0.46 } else { 0.54 };
+        let horizontal = Linear::new(Point::ORIGIN, Point::new(span_w, 0.0))
+            .add_stop(0.00, rgb_to_iced(self.background, left_peak))
+            .add_stop(0.45, rgb_to_iced(self.background, left_peak * 0.52))
+            .add_stop(1.00, rgb_to_iced(self.background, 0.0));
+        frame.fill_rectangle(Point::ORIGIN, Size::new(span_w, h), horizontal);
 
         vec![frame.into_geometry()]
     }

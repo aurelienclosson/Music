@@ -468,7 +468,7 @@ fun CollectionDetailScreen(
                     label = if (isCollectionDownloaded) {
                         "Retirer le téléchargement hors-ligne"
                     } else {
-                        "Télécharger hors-ligne (.seao v2)"
+                        "Télécharger hors-ligne"
                     }
                 ) {
                     actionsSheetOpen = false

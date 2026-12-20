@@ -13,10 +13,20 @@ use tokio::time::{sleep, timeout as tokio_timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 
-use super::sapisid::{extract_authuser_from_url, is_trusted_auth_navigation, is_valid_cookie_header, MAX_COOKIE_HEADER_BYTES};
+use super::sapisid::{
+    extract_authuser_from_url, is_trusted_auth_navigation, is_valid_cookie_header,
+    GOOGLE_LOGIN_URL, MAX_COOKIE_HEADER_BYTES,
+};
 
-/// YouTube SSO token-exchange URL forwarding an authenticated Google session into YouTube Music.
-pub const YOUTUBE_SSO_URL: &str = "https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=https%3A%2F%2Fmusic.youtube.com%2F";
+/// Passive Google -> YouTube cross-domain SSO token-exchange URL (`ServiceLogin?passive=true`).
+///
+/// Unlike a bare `www.youtube.com/signin?action_handle_signin=true` navigation (which returns
+/// `303 https://www.youtube.com/oops` when `.youtube.com` auth cookies have not yet been minted),
+/// `ServiceLogin?passive=true` uses the browser's active `.google.com` session to run
+/// `accounts.youtube.com/accounts/SetSID` silently and land signed in on `music.youtube.com`.
+pub const GOOGLE_YT_PASSIVE_SSO_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+/// Backwards-compatible alias pointing to [`GOOGLE_YT_PASSIVE_SSO_URL`].
+pub const YOUTUBE_SSO_URL: &str = GOOGLE_YT_PASSIVE_SSO_URL;
 /// Canonical YouTube Music home destination URL.
 pub const MUSIC_HOME_URL: &str = "https://music.youtube.com/";
 
@@ -30,10 +40,17 @@ const BOUNCE_COOLDOWN: Duration = Duration::from_millis(2000);
 const MAX_AUTH_BOUNCES: u8 = 5;
 const MAX_EMPTY_PAGE_POLLS: u8 = 3;
 const MAX_YTM_HYDRATION_POLLS: u8 = 4;
+const SIGNED_OUT_YTM_BOUNCE_POLLS: u8 = 2;
 const YTCFG_PROBE_JS: &str = "(() => { try { const c = window.ytcfg; const g = (k) => (c && typeof c.get === 'function' ? c.get(k) : (c && c.data_ ? c.data_[k] : undefined)); return JSON.stringify({ loggedIn: !!g('LOGGED_IN'), sessionIndex: g('SESSION_INDEX') != null ? String(g('SESSION_INDEX')) : null, pageId: g('DELEGATED_SESSION_ID') ? String(g('DELEGATED_SESSION_ID')) : null }); } catch (_) { return '{}'; } })()";
 const ESSENTIAL_AUTH_COOKIES: &[&str] = &[
     "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "APISID", "SID", "__Secure-3PSID", "__Secure-1PSID",
     "HSID", "SSID", "LOGIN_INFO", "SIDCC", "__Secure-1PSIDCC", "__Secure-3PSIDCC", "__Secure-1PSIDTS", "__Secure-3PSIDTS", "SOCS", "CONSENT",
+];
+const CDP_COOKIE_URLS: &[&str] = &[
+    "https://music.youtube.com/",
+    "https://www.youtube.com/",
+    "https://accounts.google.com/",
+    "https://accounts.youtube.com/",
 ];
 
 /// Errors returned while polling a local Chromium CDP endpoint for YouTube Music authentication.
@@ -79,21 +96,38 @@ struct CdpVersionInfo { #[serde(rename = "webSocketDebuggerUrl", default)] ws_ur
 #[derive(Default)]
 struct YtcfgProbe { logged_in: bool, session_index: Option<String>, page_id: Option<String> }
 
+fn scrub_url_for_log(raw: &str) -> String {
+    match Url::parse(raw.trim()) {
+        Ok(p) => format!("{}{}", p.host_str().unwrap_or("unknown"), p.path()),
+        Err(_) => "unparseable".to_owned(),
+    }
+}
+
 fn is_google_tld_suffix(suffix: &str) -> bool {
     suffix == "google.com" || matches!(suffix.split('.').collect::<Vec<_>>().as_slice(),
         ["google", cc] | ["google", "co" | "com", cc] if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 fn parse_trusted_yt_host(url: &str) -> Option<String> {
-    const BLOCKED: &[&str] = &["/signin", "/logout", "/signout", "/servicelogin", "/accountchooser", "/checkcookie", "/setsid", "/channel_switcher", "/account"];
+    const BLOCKED: &[&str] = &["/signin", "/logout", "/signout", "/servicelogin", "/accountchooser", "/checkcookie", "/setsid", "/channel_switcher", "/account", "/oops"];
     let p = Url::parse(url.trim()).ok()?;
     if p.scheme() != "https" || p.port().is_some() || !p.username().is_empty() || p.password().is_some() { return None; }
     let path = p.path().to_ascii_lowercase();
     (!BLOCKED.iter().any(|b| path == *b || path.strip_prefix(b).is_some_and(|r| r.starts_with('/')))).then(|| p.host_str().map(str::to_ascii_lowercase))?
 }
 
+fn is_youtube_oops_url(url: &str) -> bool {
+    let Ok(p) = Url::parse(url.trim()) else { return false };
+    if p.scheme() != "https" || p.port().is_some() || !p.username().is_empty() || p.password().is_some() { return false; }
+    let host_ok = p.host_str().map(str::to_ascii_lowercase).is_some_and(|h| {
+        matches!(h.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com")
+    });
+    let path = p.path().to_ascii_lowercase();
+    host_ok && (path == "/oops" || path.starts_with("/oops/"))
+}
+
 /// Returns `true` when `url` is a signed-in HTTPS `music.youtube.com` destination (excluding
-/// `/signin`, `/channel_switcher`, `/account`, and `accounts.google.com`).
+/// `/signin`, `/channel_switcher`, `/account`, `/oops`, and `accounts.google.com`).
 pub fn is_ytm_signed_in_url(url: &str) -> bool { parse_trusted_yt_host(url).is_some_and(|h| h == "music.youtube.com") }
 
 fn is_youtube_non_music_landing_url(url: &str) -> bool {
@@ -137,7 +171,7 @@ pub fn is_google_account_landing_url(url: &str) -> bool {
 }
 
 fn has_google_auth_cookies(cookies: &[CdpCookie]) -> bool {
-    const AUTH: &[&str] = &["SID", "__Secure-3PSID", "__Secure-1PSID", "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"];
+    const AUTH: &[&str] = &["SID", "__Secure-3PSID", "__Secure-1PSID", "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "HSID", "SSID"];
     cookies.iter().any(|c| !c.value.trim().is_empty() && AUTH.contains(&c.name.trim()) && {
         let d = c.domain.trim().trim_start_matches('.').to_ascii_lowercase();
         is_google_tld_suffix(&d) || d.split_once('.').is_some_and(|(_, r)| is_google_tld_suffix(r))
@@ -163,8 +197,9 @@ fn append_cookie_bounded(header: &mut String, name: &str, value: &str) {
 }
 
 /// Filters CDP cookies to YouTube domains (`music.youtube.com` > `.youtube.com` > `www.youtube.com`),
-/// deduplicates by name, requires (`SAPISID` | `__Secure-3PAPISID`) and (`SID` | `__Secure-3PSID`
-/// | `HSID` | `SSID`), and returns a validated HTTP `Cookie` header string.
+/// deduplicates by name, requires (`SAPISID` | `__Secure-3PAPISID` | `__Secure-1PAPISID`) and
+/// (`SID` | `__Secure-3PSID` | `__Secure-1PSID` | `HSID` | `SSID`), and returns a validated HTTP
+/// `Cookie` header string.
 pub fn build_ytm_cookie_header(cookies: &[CdpCookie]) -> Option<String> {
     let mut selected: BTreeMap<&str, (u8, usize, &str)> = BTreeMap::new();
     for cookie in cookies {
@@ -177,8 +212,11 @@ pub fn build_ytm_cookie_header(cookies: &[CdpCookie]) -> Option<String> {
         if selected.get(name).is_some_and(|&(p, l, _)| p > priority || (p == priority && l <= path_len)) { continue; }
         selected.insert(name, (priority, path_len, value));
     }
-    if !(selected.contains_key("SAPISID") || selected.contains_key("__Secure-3PAPISID"))
-        || !["SID", "__Secure-3PSID", "HSID", "SSID"].iter().any(|k| selected.contains_key(k)) { return None; }
+    if !["SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"].iter().any(|k| selected.contains_key(k))
+        || !["SID", "__Secure-3PSID", "__Secure-1PSID", "HSID", "SSID"].iter().any(|k| selected.contains_key(k))
+    {
+        return None;
+    }
     let mut header = String::new();
     for (name, (_, _, value)) in &selected {
         if !header.is_empty() { header.push_str("; "); }
@@ -271,31 +309,62 @@ async fn best_effort_browser_close(browser_ws_url: Option<&str>) {
 
 async fn fetch_all_cdp_cookies(browser_ws_url: Option<&str>, page_ws_url: Option<&str>, need_ytm: bool) -> Vec<CdpCookie> {
     let mut cookies = Vec::new();
+    let satisfied = |cs: &[CdpCookie]| {
+        if need_ytm { build_ytm_cookie_header(cs).is_some() } else { has_google_auth_cookies(cs) }
+    };
     if let Some(ws_url) = browser_ws_url {
-        if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Storage.getCookies", None).await { cookies.extend(parse_cookies_result(res)); }
+        if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Storage.getCookies", None).await {
+            cookies.extend(parse_cookies_result(res));
+        }
     }
-    if cookies.is_empty() || (need_ytm && build_ytm_cookie_header(&cookies).is_none()) {
-        if let Some(ws_url) = page_ws_url {
-            if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Network.getAllCookies", None).await { cookies.extend(parse_cookies_result(res)); }
+    if let Some(ws_url) = page_ws_url {
+        if !satisfied(&cookies) {
+            if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Storage.getCookies", None).await {
+                cookies.extend(parse_cookies_result(res));
+            }
+        }
+        if !satisfied(&cookies) {
+            let params = json!({ "urls": CDP_COOKIE_URLS });
+            if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Network.getCookies", Some(params)).await {
+                cookies.extend(parse_cookies_result(res));
+            }
+        }
+        if !satisfied(&cookies) {
+            if let Some(res) = cdp_oneshot(ws_url, CDP_IO_TIMEOUT, 1, "Network.getAllCookies", None).await {
+                cookies.extend(parse_cookies_result(res));
+            }
         }
     }
     cookies
 }
 
-async fn try_bounce_landing_page(pages: &[&CdpTargetInfo], browser_ws: Option<&str>, port: u16, bounce_count: u8) -> bool {
-    let sso_or_home = if bounce_count < 2 { YOUTUBE_SSO_URL } else { MUSIC_HOME_URL };
+async fn try_bounce_landing_page(pages: &[&CdpTargetInfo], browser_ws: Option<&str>, port: u16) -> bool {
+    if let Some(oops_page) = pages.iter().copied().find(|t| is_youtube_oops_url(&t.url)) {
+        let Some(pws) = oops_page.ws_url.as_deref().and_then(|u| normalize_loopback_ws_url(u, port)) else { return false };
+        let cookies = fetch_all_cdp_cookies(browser_ws, Some(&pws), true).await;
+        let dest = if build_ytm_cookie_header(&cookies).is_some() { MUSIC_HOME_URL }
+            else if has_google_auth_cookies(&cookies) { GOOGLE_YT_PASSIVE_SSO_URL }
+            else { GOOGLE_LOGIN_URL };
+        log::info!("cdp_login: recovering from {} -> {}", scrub_url_for_log(&oops_page.url), scrub_url_for_log(dest));
+        return cdp_oneshot(&pws, CDP_IO_TIMEOUT, 1, "Page.navigate", Some(json!({ "url": dest }))).await.is_some();
+    }
     if let Some(yt_page) = pages.iter().copied().find(|t| is_youtube_non_music_landing_url(&t.url)) {
         let Some(pws) = yt_page.ws_url.as_deref().and_then(|u| normalize_loopback_ws_url(u, port)) else { return false };
         let cookies = fetch_all_cdp_cookies(browser_ws, Some(&pws), true).await;
         let dest = if build_ytm_cookie_header(&cookies).is_some() { MUSIC_HOME_URL }
-            else if has_google_auth_cookies(&cookies) { sso_or_home } else { return false };
+            else if has_google_auth_cookies(&cookies) { GOOGLE_YT_PASSIVE_SSO_URL }
+            else { return false };
+        log::info!("cdp_login: bouncing {} -> {}", scrub_url_for_log(&yt_page.url), scrub_url_for_log(dest));
         return cdp_oneshot(&pws, CDP_IO_TIMEOUT, 1, "Page.navigate", Some(json!({ "url": dest }))).await.is_some();
     }
     if let Some(acct_page) = pages.iter().copied().find(|t| is_google_account_landing_url(&t.url)) {
         let Some(pws) = acct_page.ws_url.as_deref().and_then(|u| normalize_loopback_ws_url(u, port)) else { return false };
-        if is_myaccount_google_url(&acct_page.url) || has_google_auth_cookies(&fetch_all_cdp_cookies(browser_ws, Some(&pws), false).await) {
-            return cdp_oneshot(&pws, CDP_IO_TIMEOUT, 1, "Page.navigate", Some(json!({ "url": sso_or_home }))).await.is_some();
-        }
+        let cookies = fetch_all_cdp_cookies(browser_ws, Some(&pws), true).await;
+        let dest = if build_ytm_cookie_header(&cookies).is_some() { MUSIC_HOME_URL }
+            else if is_myaccount_google_url(&acct_page.url) || has_google_auth_cookies(&cookies) { GOOGLE_YT_PASSIVE_SSO_URL }
+            else { return false };
+        log::info!("cdp_login: bouncing {} -> {}", scrub_url_for_log(&acct_page.url), scrub_url_for_log(dest));
+        return cdp_oneshot(&pws, CDP_IO_TIMEOUT, 1, "Page.navigate", Some(json!({ "url": dest }))).await.is_some();
     }
     false
 }
@@ -322,8 +391,9 @@ async fn fetch_targets(client: &reqwest::Client, port: u16) -> Option<Vec<CdpTar
 }
 
 /// Polls a local Chromium CDP endpoint on `127.0.0.1:{port}` until Google Sign-In reaches YouTube
-/// Music with valid `SAPISID` + session cookies (auto-bouncing Google Account landings via
-/// `Page.navigate`), extracts `(authuser, page_id)`, sends `Browser.close`, and returns the session.
+/// Music with valid `SAPISID` + session cookies (auto-bouncing Google Account landings and
+/// signed-out `music.youtube.com` pages via passive Google SSO), extracts `(authuser, page_id)`,
+/// sends `Browser.close`, and returns the session.
 pub async fn poll_cdp_for_ytm_session(
     port: u16, cancel: Arc<AtomicBool>, mut child_alive: impl FnMut() -> bool, timeout: Duration,
 ) -> Result<CdpCapturedSession, CdpLoginError> {
@@ -336,7 +406,10 @@ pub async fn poll_cdp_for_ytm_session(
         if !child_alive() { return Err(CdpLoginError::BrowserClosed); }
         if Instant::now() >= overall_deadline { return Err(CdpLoginError::Timeout); }
         if let Some(ws_opt) = fetch_version_ws(&client, port).await {
-            if fetch_targets(&client, port).await.is_some() { break ws_opt; }
+            if fetch_targets(&client, port).await.is_some() {
+                log::info!("cdp_login: connected to loopback CDP (has_browser_ws={})", ws_opt.is_some());
+                break ws_opt;
+            }
         }
         if Instant::now() >= startup_deadline {
             return Err(if Instant::now() >= overall_deadline { CdpLoginError::Timeout }
@@ -344,8 +417,9 @@ pub async fn poll_cdp_for_ytm_session(
         }
         if sleep_checking_cancel(CDP_STARTUP_POLL_STEP, &cancel).await { return Err(CdpLoginError::Cancelled); }
     };
-    let (mut saw_page_target, mut empty_page_polls, mut ytm_ready_polls) = (false, 0u8, 0u8);
+    let (mut saw_page_target, mut empty_page_polls, mut ytm_ready_polls, mut signed_out_ytm_polls) = (false, 0u8, 0u8, 0u8);
     let (mut bounce_count, mut last_bounce_at): (u8, Option<Instant>) = (0, None);
+    let mut last_logged_page = String::new();
     loop {
         if cancel.load(Ordering::Relaxed) { best_effort_browser_close(browser_ws_url.as_deref()).await; return Err(CdpLoginError::Cancelled); }
         if !child_alive() { return Err(CdpLoginError::BrowserClosed); }
@@ -357,12 +431,20 @@ pub async fn poll_cdp_for_ytm_session(
                     empty_page_polls = empty_page_polls.saturating_add(1);
                     if empty_page_polls >= MAX_EMPTY_PAGE_POLLS { return Err(CdpLoginError::BrowserClosed); }
                 }
-            } else { saw_page_target = true; empty_page_polls = 0; }
+            } else {
+                saw_page_target = true; empty_page_polls = 0;
+                let summary = scrub_url_for_log(&pages[0].url);
+                if summary != last_logged_page {
+                    log::info!("cdp_login: active page {summary} (pages={})", pages.len());
+                    last_logged_page = summary;
+                }
+            }
             if browser_ws_url.is_none() && !pages.is_empty() { browser_ws_url = fetch_version_ws(&client, port).await.flatten(); }
             if let Some(page) = pages.iter().copied().find(|t| is_ytm_signed_in_url(&t.url)) {
                 let page_ws = page.ws_url.as_deref().and_then(|u| normalize_loopback_ws_url(u, port));
                 let cookies = fetch_all_cdp_cookies(browser_ws_url.as_deref(), page_ws.as_deref(), true).await;
                 if let Some(cookie_header) = build_ytm_cookie_header(&cookies) {
+                    signed_out_ytm_polls = 0;
                     ytm_ready_polls = ytm_ready_polls.saturating_add(1);
                     let (url_user, url_page) = Url::parse(&page.url).ok().map(|u| extract_authuser_from_url(&u)).unwrap_or((None, None));
                     let eval_params = json!({ "expression": YTCFG_PROBE_JS, "returnByValue": true });
@@ -374,14 +456,33 @@ pub async fn poll_cdp_for_ytm_session(
                     if probe.logged_in || page_ws.is_none() || ytm_ready_polls >= MAX_YTM_HYDRATION_POLLS {
                         let authuser = probe.session_index.or(url_user).unwrap_or_else(|| "0".to_owned());
                         let page_id = probe.page_id.or(url_page);
+                        log::info!("cdp_login: captured YTM session (logged_in={}, authuser={authuser}, has_page_id={})", probe.logged_in, page_id.is_some());
                         best_effort_browser_close(browser_ws_url.as_deref()).await;
                         return Ok(CdpCapturedSession { cookie_header, authuser, page_id });
                     }
-                } else { ytm_ready_polls = 0; }
+                } else {
+                    ytm_ready_polls = 0;
+                    signed_out_ytm_polls = signed_out_ytm_polls.saturating_add(1);
+                    if signed_out_ytm_polls >= SIGNED_OUT_YTM_BOUNCE_POLLS
+                        && has_google_auth_cookies(&cookies)
+                        && bounce_count < MAX_AUTH_BOUNCES
+                        && last_bounce_at.is_none_or(|t| t.elapsed() >= BOUNCE_COOLDOWN)
+                    {
+                        if let Some(ws) = page_ws.as_deref() {
+                            log::info!("cdp_login: signed-out music.youtube.com with Google cookies; bouncing to passive YouTube SSO");
+                            if cdp_oneshot(ws, CDP_IO_TIMEOUT, 1, "Page.navigate", Some(json!({ "url": GOOGLE_YT_PASSIVE_SSO_URL }))).await.is_some() {
+                                bounce_count += 1;
+                                signed_out_ytm_polls = 0;
+                                last_bounce_at = Some(Instant::now());
+                            }
+                        }
+                    }
+                }
             } else {
                 ytm_ready_polls = 0;
+                signed_out_ytm_polls = 0;
                 if bounce_count < MAX_AUTH_BOUNCES && last_bounce_at.is_none_or(|t| t.elapsed() >= BOUNCE_COOLDOWN)
-                    && try_bounce_landing_page(&pages, browser_ws_url.as_deref(), port, bounce_count).await
+                    && try_bounce_landing_page(&pages, browser_ws_url.as_deref(), port).await
                 {
                     bounce_count += 1; last_bounce_at = Some(Instant::now());
                 }
@@ -414,9 +515,11 @@ mod tests {
     }
 
     #[test]
-    fn ytm_signed_in_url_detection_enforces_host_scheme_and_excludes_signin() {
+    fn ytm_signed_in_url_detection_enforces_host_scheme_and_excludes_signin_and_oops() {
         for ok in ["https://music.youtube.com/", "https://music.youtube.com/library?authuser=0", "https://MUSIC.YOUTUBE.COM/explore"] { assert!(is_ytm_signed_in_url(ok), "should accept {ok}"); }
-        for bad in ["https://music.youtube.com/signin?next=/", "https://music.youtube.com/signin/v2", "https://music.youtube.com/channel_switcher", "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F", "https://www.youtube.com/signin?action_handle_signin=true", "http://music.youtube.com/", "https://music.youtube.com.evil.com/", "about:blank"] { assert!(!is_ytm_signed_in_url(bad), "should reject {bad}"); }
+        for bad in ["https://music.youtube.com/signin?next=/", "https://music.youtube.com/signin/v2", "https://music.youtube.com/oops", "https://www.youtube.com/oops", "https://music.youtube.com/channel_switcher", "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F", "https://www.youtube.com/signin?action_handle_signin=true", "http://music.youtube.com/", "https://music.youtube.com.evil.com/", "about:blank"] { assert!(!is_ytm_signed_in_url(bad), "should reject {bad}"); }
+        assert!(is_youtube_oops_url("https://www.youtube.com/oops") && is_youtube_oops_url("https://music.youtube.com/oops"));
+        assert!(!is_youtube_non_music_landing_url("https://www.youtube.com/oops"));
     }
 
     #[test]
@@ -433,16 +536,20 @@ mod tests {
         assert!(!format!("{:?}", cookies[0]).contains("www_val") && format!("{:?}", cookies[0]).contains("[REDACTED]"));
         assert!(build_ytm_cookie_header(&[mk_cookie("SAPISID", "a", ".youtube.com")]).is_none() && build_ytm_cookie_header(&[mk_cookie("SID", "b", ".youtube.com")]).is_none());
         assert_eq!(build_ytm_cookie_header(&[mk_cookie("__Secure-3PAPISID", "sp3", ".youtube.com"), mk_cookie("__Secure-3PSID", "sid3", ".youtube.com")]).as_deref(), Some("__Secure-3PAPISID=sp3; __Secure-3PSID=sid3"));
+        assert_eq!(build_ytm_cookie_header(&[mk_cookie("__Secure-1PAPISID", "sp1", ".youtube.com"), mk_cookie("__Secure-1PSID", "sid1", ".youtube.com")]).as_deref(), Some("__Secure-1PAPISID=sp1; __Secure-1PSID=sid1"));
     }
 
+    #[derive(Clone, Copy)]
+    enum MockScenario { Direct, PageFallback, MyAccountBounce, SignedOutYtmBounce, YoutubeOopsRecovery }
+
     async fn spawn_mock_cdp_server(
-        use_page_fallback: bool, simulate_myaccount_bounce: bool,
+        scenario: MockScenario,
     ) -> (u16, Arc<AtomicBool>, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (close_received, bounced_to_ytm) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (close_received, sso_completed) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let navigated_urls = Arc::new(Mutex::new(Vec::<String>::new()));
-        let (cf0, bf0, nl0, lp0) = (Arc::clone(&close_received), Arc::clone(&bounced_to_ytm), Arc::clone(&navigated_urls), Arc::new(AtomicUsize::new(0)));
+        let (cf0, bf0, nl0, lp0) = (Arc::clone(&close_received), Arc::clone(&sso_completed), Arc::clone(&navigated_urls), Arc::new(AtomicUsize::new(0)));
         let handle = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let (close_flag, bounce_flag, nav_log, list_polls) = (Arc::clone(&cf0), Arc::clone(&bf0), Arc::clone(&nl0), Arc::clone(&lp0));
@@ -456,20 +563,29 @@ mod tests {
                         while let Some(Ok(Message::Text(txt))) = ws.next().await {
                             let Ok(req) = serde_json::from_str::<Value>(&txt) else { continue };
                             let (id, method) = (req.get("id").and_then(Value::as_u64).unwrap_or(0), req.get("method").and_then(Value::as_str).unwrap_or(""));
+                            let bounced = bounce_flag.load(Ordering::SeqCst);
+                            let ytm_cookies = json!([{"name": "SAPISID", "value": "sap_ok", "domain": ".youtube.com"}, {"name": "SID", "value": "sid_ok", "domain": ".youtube.com"}, {"name": "GOOGLE_SECRET", "value": "skip", "domain": ".google.com"}]);
+                            let google_only = json!([{"name": "SID", "value": "gsid_ok", "domain": ".google.com"}, {"name": "__Secure-3PSID", "value": "g3p_ok", "domain": ".google.com"}]);
                             let resp = match method {
                                 "Page.navigate" if is_page => {
                                     if let Some(u) = req.pointer("/params/url").and_then(Value::as_str) {
                                         nav_log.lock().unwrap().push(u.to_owned());
-                                        if u == YOUTUBE_SSO_URL { bounce_flag.store(true, Ordering::SeqCst); }
+                                        if u == GOOGLE_YT_PASSIVE_SSO_URL { bounce_flag.store(true, Ordering::SeqCst); }
                                     }
                                     json!({"id": id, "result": {"frameId": "F1"}})
                                 }
-                                "Runtime.evaluate" if is_page && simulate_myaccount_bounce => json!({"id": id, "result": {"result": {"type": "string", "value": "{\"loggedIn\":true,\"sessionIndex\":\"1\",\"pageId\":\"10987654321\"}"}}}),
-                                "Storage.getCookies" if !use_page_fallback => json!({"id": id, "result": {"cookies": [
-                                    {"name": "SAPISID", "value": "sap_ok", "domain": ".youtube.com"}, {"name": "SID", "value": "sid_ok", "domain": ".youtube.com"}, {"name": "GOOGLE_SECRET", "value": "skip", "domain": ".google.com"}
-                                ]}}),
-                                "Storage.getCookies" => json!({"id": id, "result": {"cookies": []}}),
-                                "Network.getAllCookies" if is_page => json!({"id": id, "result": {"cookies": [
+                                "Runtime.evaluate" if is_page && matches!(scenario, MockScenario::MyAccountBounce | MockScenario::SignedOutYtmBounce | MockScenario::YoutubeOopsRecovery) => {
+                                    json!({"id": id, "result": {"result": {"type": "string", "value": "{\"loggedIn\":true,\"sessionIndex\":\"1\",\"pageId\":\"10987654321\"}"}}})
+                                }
+                                "Storage.getCookies" => match scenario {
+                                    MockScenario::PageFallback => json!({"id": id, "result": {"cookies": []}}),
+                                    MockScenario::MyAccountBounce | MockScenario::SignedOutYtmBounce | MockScenario::YoutubeOopsRecovery if !bounced => {
+                                        json!({"id": id, "result": {"cookies": google_only}})
+                                    }
+                                    _ => json!({"id": id, "result": {"cookies": ytm_cookies}}),
+                                },
+                                "Network.getCookies" if is_page && matches!(scenario, MockScenario::PageFallback) => json!({"id": id, "result": {"cookies": []}}),
+                                "Network.getAllCookies" if is_page && matches!(scenario, MockScenario::PageFallback) => json!({"id": id, "result": {"cookies": [
                                     {"name": "__Secure-3PAPISID", "value": "p3_ok", "domain": "music.youtube.com"}, {"name": "HSID", "value": "hsid_ok", "domain": ".youtube.com"}
                                 ]}}),
                                 "Browser.close" => { close_flag.store(true, Ordering::SeqCst); json!({"id": id, "result": {}}) }
@@ -485,9 +601,16 @@ mod tests {
                             json!({"webSocketDebuggerUrl": format!("ws://127.0.0.1:{port}/devtools/browser/test")}).to_string()
                         } else if req.starts_with("GET /json/list") {
                             let poll = list_polls.fetch_add(1, Ordering::SeqCst);
-                            let url = if simulate_myaccount_bounce && bounce_flag.load(Ordering::SeqCst) { "https://music.youtube.com/" }
-                                else if poll < 2 { "https://accounts.google.com/ServiceLogin?service=youtube" }
-                                else if simulate_myaccount_bounce { "https://myaccount.google.com/security-checkup" } else { "https://music.youtube.com/" };
+                            let bounced = bounce_flag.load(Ordering::SeqCst);
+                            let url = if bounced { "https://music.youtube.com/" } else if poll < 2 {
+                                "https://accounts.google.com/ServiceLogin?service=youtube"
+                            } else {
+                                match scenario {
+                                    MockScenario::Direct | MockScenario::PageFallback | MockScenario::SignedOutYtmBounce => "https://music.youtube.com/",
+                                    MockScenario::MyAccountBounce => "https://myaccount.google.com/security-checkup",
+                                    MockScenario::YoutubeOopsRecovery => "https://www.youtube.com/oops",
+                                }
+                            };
                             json!([{"id": "P1", "type": "page", "url": url, "webSocketDebuggerUrl": format!("ws://127.0.0.1:{port}/devtools/page/P1")}]).to_string()
                         } else { "{}".into() };
                         let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
@@ -500,7 +623,7 @@ mod tests {
 
     #[tokio::test]
     async fn end_to_end_loopback_cdp_captures_cookies_and_sends_browser_close() {
-        let (port, closed, _, server) = spawn_mock_cdp_server(false, false).await;
+        let (port, closed, _, server) = spawn_mock_cdp_server(MockScenario::Direct).await;
         assert_eq!(poll_cdp_for_ytm_cookies(port, Arc::new(AtomicBool::new(false)), || true, Duration::from_secs(10)).await.unwrap(), "SAPISID=sap_ok; SID=sid_ok");
         assert!(closed.load(Ordering::SeqCst));
         server.abort();
@@ -508,21 +631,23 @@ mod tests {
 
     #[tokio::test]
     async fn page_ws_network_get_all_cookies_fallback_succeeds_and_closes_browser() {
-        let (port, closed, _, server) = spawn_mock_cdp_server(true, false).await;
+        let (port, closed, _, server) = spawn_mock_cdp_server(MockScenario::PageFallback).await;
         assert_eq!(poll_cdp_for_ytm_cookies(port, Arc::new(AtomicBool::new(false)), || true, Duration::from_secs(10)).await.unwrap(), "HSID=hsid_ok; __Secure-3PAPISID=p3_ok");
         assert!(closed.load(Ordering::SeqCst));
         server.abort();
     }
 
     #[tokio::test]
-    async fn myaccount_security_checkup_auto_bounces_to_youtube_sso_and_extracts_ytcfg_identity() {
-        let (port, closed, nav_urls, server) = spawn_mock_cdp_server(false, true).await;
-        let session = poll_cdp_for_ytm_session(port, Arc::new(AtomicBool::new(false)), || true, Duration::from_secs(10)).await.unwrap();
-        assert_eq!(nav_urls.lock().unwrap().as_slice(), &[YOUTUBE_SSO_URL.to_owned()]);
-        assert_eq!(session, CdpCapturedSession { cookie_header: "SAPISID=sap_ok; SID=sid_ok".into(), authuser: "1".into(), page_id: Some("10987654321".into()) });
-        assert!(!format!("{session:?}").contains("sap_ok") && format!("{session:?}").contains("[REDACTED]"));
-        assert!(closed.load(Ordering::SeqCst));
-        server.abort();
+    async fn myaccount_signed_out_ytm_and_oops_all_auto_bounce_to_passive_google_sso() {
+        for scenario in [MockScenario::MyAccountBounce, MockScenario::SignedOutYtmBounce, MockScenario::YoutubeOopsRecovery] {
+            let (port, closed, nav_urls, server) = spawn_mock_cdp_server(scenario).await;
+            let session = poll_cdp_for_ytm_session(port, Arc::new(AtomicBool::new(false)), || true, Duration::from_secs(10)).await.unwrap();
+            assert_eq!(nav_urls.lock().unwrap().as_slice(), &[GOOGLE_YT_PASSIVE_SSO_URL.to_owned()]);
+            assert_eq!(session, CdpCapturedSession { cookie_header: "SAPISID=sap_ok; SID=sid_ok".into(), authuser: "1".into(), page_id: Some("10987654321".into()) });
+            assert!(!format!("{session:?}").contains("sap_ok") && format!("{session:?}").contains("[REDACTED]"));
+            assert!(closed.load(Ordering::SeqCst));
+            server.abort();
+        }
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use iced::mouse;
-use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
+use iced::widget::canvas::{gradient::Linear, Canvas, Frame, Geometry, Program};
 use iced::widget::{button, column, container, row, stack, text, Row, Space};
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme,
@@ -25,7 +25,7 @@ use crate::state::player::TrackItem;
 use crate::state::{AppState, Message};
 use crate::theme::{rgb_to_iced, CoverPaletteSamples, DesignTokens};
 
-/// Multi-stop dark bottom & left cinematic vignette (`rgba(16, 13, 11, 0.08 -> 0.88)`).
+/// Multi-stop dark bottom & left cinematic GPU gradient vignette (`rgba(16, 13, 11, 0.08 -> 0.88)`).
 #[derive(Debug, Clone, Copy)]
 pub struct CinematicVignetteCanvas {
     pub strong_left: bool,
@@ -47,37 +47,21 @@ impl Program<Message> for CinematicVignetteCanvas {
         let h = bounds.height.max(8.0);
         let dark_rgb = [16_u8, 13, 11];
 
-        let v_bands = 28usize;
-        let band_h = h / (v_bands as f32);
-        for i in 0..v_bands {
-            let t = (i as f32) / ((v_bands - 1) as f32);
-            let alpha = if t < 0.35 {
-                0.10 - 0.02 * (t / 0.35)
-            } else {
-                let u = (t - 0.35) / 0.65;
-                let smooth = u * u * (3.0 - 2.0 * u);
-                0.08 + 0.80 * smooth
-            };
-            frame.fill_rectangle(
-                Point::new(0.0, (i as f32) * band_h),
-                Size::new(w, band_h + 1.0),
-                rgb_to_iced(dark_rgb, alpha),
-            );
-        }
+        let vertical = Linear::new(Point::ORIGIN, Point::new(0.0, h))
+            .add_stop(0.00, rgb_to_iced(dark_rgb, 0.10))
+            .add_stop(0.35, rgb_to_iced(dark_rgb, 0.08))
+            .add_stop(0.55, rgb_to_iced(dark_rgb, 0.28))
+            .add_stop(0.75, rgb_to_iced(dark_rgb, 0.62))
+            .add_stop(1.00, rgb_to_iced(dark_rgb, 0.88));
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, h), vertical);
 
         if self.strong_left {
-            let h_bands = 20usize;
             let span_w = w * 0.68;
-            let band_w = span_w / (h_bands as f32);
-            for i in 0..h_bands {
-                let t = 1.0 - (i as f32) / ((h_bands - 1) as f32);
-                let smooth = t * t * (3.0 - 2.0 * t);
-                frame.fill_rectangle(
-                    Point::new((i as f32) * band_w, 0.0),
-                    Size::new(band_w + 1.0, h),
-                    rgb_to_iced(dark_rgb, 0.34 * smooth),
-                );
-            }
+            let horizontal = Linear::new(Point::ORIGIN, Point::new(span_w, 0.0))
+                .add_stop(0.00, rgb_to_iced(dark_rgb, 0.34))
+                .add_stop(0.45, rgb_to_iced(dark_rgb, 0.18))
+                .add_stop(1.00, rgb_to_iced(dark_rgb, 0.00));
+            frame.fill_rectangle(Point::ORIGIN, Size::new(span_w, h), horizontal);
         }
 
         vec![frame.into_geometry()]

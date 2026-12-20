@@ -1,12 +1,11 @@
 //! Frameless Desktop TopBar with Back/Forward navigation, responsive `Search… (Ctrl K)` pill,
-//! Listen Together E2E popover trigger, Settings button, real verified Account avatar/initials &
-//! plan badge, and custom vector window controls (zero hardcoded initials, zero app brand text).
+//! Listen Together E2E popover trigger, Settings button, real verified Account avatar/name, and
+//! custom vector window controls (zero hardcoded initials, zero app brand text, zero plan tags).
 
 use iced::widget::{
     button, column, container, image as iced_image, mouse_area, row, text, text_input, Space,
 };
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
-use seaowcore::sync::SubscriptionPlan;
 
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
@@ -272,12 +271,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             .into()
     };
 
-    let plan_tag = match state.auth.plan {
-        SubscriptionPlan::Premium => Some(tr.plan_premium),
-        SubscriptionPlan::Free => Some(tr.plan_free),
-        SubscriptionPlan::Unknown => None,
-    };
-
     let mut account_row = row![avatar_visual].spacing(6).align_y(Alignment::Center);
     if !state.auth.full_name.trim().is_empty() {
         account_row = account_row.push(
@@ -285,41 +278,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 .size(12)
                 .font(INTER_MEDIUM)
                 .color(rgb_to_iced(tokens.on_surface, 0.94)),
-        );
-    }
-    if let Some(badge) = plan_tag {
-        let is_premium = state.auth.plan == SubscriptionPlan::Premium;
-        account_row = account_row.push(
-            container(
-                text(badge)
-                    .size(10)
-                    .font(INTER_SEMIBOLD)
-                    .color(rgb_to_iced(
-                        if is_premium {
-                            tokens.on_tertiary_container
-                        } else {
-                            tokens.on_surface_variant
-                        },
-                        1.0,
-                    )),
-            )
-            .padding([2, 8])
-            .style(move |_| container::Style {
-                background: Some(Background::Color(rgb_to_iced(
-                    if is_premium {
-                        tokens.tertiary_container
-                    } else {
-                        tokens.surface_container_highest
-                    },
-                    1.0,
-                ))),
-                border: Border {
-                    radius: M3_SHAPE_FULL.into(),
-                    width: 0.0,
-                    color: Color::TRANSPARENT,
-                },
-                ..container::Style::default()
-            }),
         );
     }
 

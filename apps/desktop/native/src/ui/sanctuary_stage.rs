@@ -2,7 +2,7 @@
 //! primitives (`src/ui/sanctuary_stage.rs`).
 
 use iced::mouse;
-use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Program};
+use iced::widget::canvas::{self, gradient::Linear, Event, Frame, Geometry, Path, Program};
 use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Size, Theme};
 
@@ -13,7 +13,7 @@ use crate::state::player::{format_duration, TrackItem};
 use crate::state::{AppState, Message};
 use crate::theme::{mix_rgb, rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, Rgb};
 
-/// Plane 2 full-window seamless horizontal dissolve & multi-zone WCAG AA veil (`zero vertical seam`).
+/// Plane 2 full-window seamless horizontal GPU dissolve & multi-zone WCAG AA veil (`zero vertical seam`).
 #[derive(Debug, Clone, Copy)]
 pub struct SanctuaryDissolveCanvas {
     pub samples: CoverPaletteSamples,
@@ -79,37 +79,33 @@ impl Program<Message> for SanctuaryDissolveCanvas {
             .alpha
             .max(if self.stage.uses_dark_ink { 0.52 } else { 0.42 });
 
-        // 1. Horizontal dissolve (`35% -> 50% -> 68%`) reaching alpha = 1.0 at `x = 50%` so the
-        //    right edge of the sharp left-half cover melts with mathematically ZERO vertical seam.
+        // 1. Horizontal GPU dissolve (`35% -> 50% -> 68%`) peaking at exact `alpha = 1.0` at
+        //    `x = 50%` so the sharp left-half cover melts with mathematically ZERO vertical seam.
         if self.has_left_sharp_cover {
             let x_start = w * 0.35;
             let x_mid = w * 0.50;
             let x_end = w * 0.68;
 
-            let left_strips = 48usize;
-            let ls_w = (x_mid - x_start) / (left_strips as f32);
-            for i in 0..left_strips {
-                let t = ((i + 1) as f32) / (left_strips as f32);
-                let alpha = t * t * (3.0 - 2.0 * t);
-                frame.fill_rectangle(
-                    Point::new(x_start + (i as f32) * ls_w, 0.0),
-                    Size::new(ls_w + 1.2, h),
-                    rgb_to_iced(seam_rgb, alpha),
-                );
-            }
+            let left_dissolve = Linear::new(Point::new(x_start, 0.0), Point::new(x_mid, 0.0))
+                .add_stop(0.00, rgb_to_iced(seam_rgb, 0.0))
+                .add_stop(0.35, rgb_to_iced(seam_rgb, 0.28))
+                .add_stop(0.70, rgb_to_iced(seam_rgb, 0.78))
+                .add_stop(1.00, rgb_to_iced(seam_rgb, 1.0));
+            frame.fill_rectangle(
+                Point::new(x_start, 0.0),
+                Size::new((x_mid - x_start) + 0.5, h),
+                left_dissolve,
+            );
 
-            let right_strips = 36usize;
-            let rs_w = (x_end - x_mid) / (right_strips as f32);
-            for i in 0..right_strips {
-                let t = (i as f32) / ((right_strips - 1) as f32);
-                let smooth = t * t * (3.0 - 2.0 * t);
-                let alpha = 1.0 - (1.0 - right_veil_alpha) * smooth;
-                frame.fill_rectangle(
-                    Point::new(x_mid + (i as f32) * rs_w, 0.0),
-                    Size::new(rs_w + 1.2, h),
-                    rgb_to_iced(seam_rgb, alpha),
-                );
-            }
+            let right_dissolve = Linear::new(Point::new(x_mid, 0.0), Point::new(x_end, 0.0))
+                .add_stop(0.00, rgb_to_iced(seam_rgb, 1.0))
+                .add_stop(0.45, rgb_to_iced(seam_rgb, 1.0 - (1.0 - right_veil_alpha) * 0.42))
+                .add_stop(1.00, rgb_to_iced(seam_rgb, right_veil_alpha));
+            frame.fill_rectangle(
+                Point::new(x_mid, 0.0),
+                Size::new((x_end - x_mid) + 0.5, h),
+                right_dissolve,
+            );
 
             frame.fill_rectangle(
                 Point::new(x_end, 0.0),
@@ -118,36 +114,25 @@ impl Program<Message> for SanctuaryDissolveCanvas {
             );
         }
 
-        // 2. Top header WCAG AA veil (`0% -> 18%`).
+        // 2. Top header WCAG AA GPU veil (`0% -> 18%`).
         let top_h = h * 0.18;
-        let top_strips = 18usize;
-        let ts_h = top_h / (top_strips as f32);
         let top_peak = if self.stage.uses_dark_ink { 0.52 } else { 0.44 };
-        for i in 0..top_strips {
-            let t = 1.0 - (i as f32) / ((top_strips - 1) as f32);
-            let smooth = t * t * (3.0 - 2.0 * t);
-            frame.fill_rectangle(
-                Point::new(0.0, (i as f32) * ts_h),
-                Size::new(w, ts_h + 1.0),
-                rgb_to_iced(scrim_rgb, top_peak * smooth),
-            );
-        }
+        let top_grad = Linear::new(Point::ORIGIN, Point::new(0.0, top_h))
+            .add_stop(0.00, rgb_to_iced(scrim_rgb, top_peak))
+            .add_stop(0.50, rgb_to_iced(scrim_rgb, top_peak * 0.45))
+            .add_stop(1.00, rgb_to_iced(scrim_rgb, 0.0));
+        frame.fill_rectangle(Point::ORIGIN, Size::new(w, top_h), top_grad);
 
-        // 3. Bottom stage WCAG AA veil (`50% -> 100%`).
+        // 3. Bottom stage WCAG AA GPU veil (`50% -> 100%`).
         let bot_y0 = h * 0.50;
         let bot_h = h - bot_y0;
-        let bot_strips = 32usize;
-        let bs_h = bot_h / (bot_strips as f32);
         let bot_peak = if self.stage.uses_dark_ink { 0.88 } else { 0.84 };
-        for i in 0..bot_strips {
-            let t = (i as f32) / ((bot_strips - 1) as f32);
-            let smooth = t * t * (3.0 - 2.0 * t);
-            frame.fill_rectangle(
-                Point::new(0.0, bot_y0 + (i as f32) * bs_h),
-                Size::new(w, bs_h + 1.2),
-                rgb_to_iced(scrim_rgb, bot_peak * smooth),
-            );
-        }
+        let bot_grad = Linear::new(Point::new(0.0, bot_y0), Point::new(0.0, h))
+            .add_stop(0.00, rgb_to_iced(scrim_rgb, 0.0))
+            .add_stop(0.40, rgb_to_iced(scrim_rgb, bot_peak * 0.36))
+            .add_stop(0.75, rgb_to_iced(scrim_rgb, bot_peak * 0.78))
+            .add_stop(1.00, rgb_to_iced(scrim_rgb, bot_peak));
+        frame.fill_rectangle(Point::new(0.0, bot_y0), Size::new(w, bot_h), bot_grad);
 
         vec![frame.into_geometry()]
     }

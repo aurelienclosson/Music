@@ -8,6 +8,7 @@ mod detail_table;
 mod detail_views;
 mod editorial_cards;
 mod explore_stage;
+pub mod glow;
 pub mod home_hero;
 pub mod i18n;
 mod i18n_en;
@@ -242,10 +243,8 @@ pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     labels.push(tr.onboarding_title.to_owned());
     labels.push(tr.onboarding_subtitle.to_owned());
     labels.push(tr.onboarding_google_cta.to_owned());
+    labels.push(tr.onboarding_google_busy.to_owned());
     labels.push(tr.onboarding_manual_link.to_owned());
-    labels.push(tr.onboarding_pill_hifi.to_owned());
-    labels.push(tr.onboarding_pill_offline.to_owned());
-    labels.push(tr.onboarding_pill_lyrics.to_owned());
     labels.push(tr.hero_listen_cta.to_owned());
     labels.push(tr.home_on_rotation.to_owned());
     labels.push(tr.home_recently_played.to_owned());
@@ -304,6 +303,10 @@ mod tests {
                 assert!(
                     !lower.contains("api key") && !lower.contains("clé api"),
                     "Zero API key UI allowed ({lang}): {label}"
+                );
+                assert!(
+                    !lower.contains("hi-fi") && !lower.contains("smart flow") && !lower.contains("100 % native") && !lower.contains("100% native"),
+                    "Minimalist main chrome ({lang}) must NEVER display marketing tags/buzzwords: {label}"
                 );
             }
         }

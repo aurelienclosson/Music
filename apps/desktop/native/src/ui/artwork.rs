@@ -571,13 +571,10 @@ pub fn full_bleed_sharp_cover<'a>(
             .content_fit(ContentFit::Cover)
             .into();
     }
-    Canvas::new(ArtworkSwatchCanvas {
-        samples: fallback,
-        radius: 0.0,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    Canvas::new(ArtworkSwatchCanvas { samples: fallback })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 /// Renders the pre-blurred `64x64` cover aura full-bleed inside the Expanded Sanctuary backdrop.
