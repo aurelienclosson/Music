@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io};
 
-use seaowcore::auth::cdp_login::{poll_cdp_for_ytm_cookies, CdpLoginError};
+pub use seaowcore::auth::cdp_login::CdpCapturedSession;
+use seaowcore::auth::cdp_login::{poll_cdp_for_ytm_session, CdpLoginError};
 use seaowcore::library::fs_secure;
 
 /// Prefix shared by all ephemeral Google Sign-In browser profile directories inside `cache_dir`.
@@ -164,7 +165,9 @@ fn build_browser_launch_args(profile_dir: &Path, port: u16) -> Vec<OsString> {
     user_data_arg.push(profile_dir.as_os_str());
     let static_flags = [
         "--remote-allow-origins=*", "--no-first-run", "--no-default-browser-check",
-        "--disable-extensions", "--disable-default-apps", "--disable-sync", "--window-size=480,700",
+        "--disable-extensions", "--disable-default-apps", "--disable-sync",
+        "--disable-features=Translate,msImplicitSignin,msEdgeAccountConsistency,OptimizationHints",
+        "--window-size=480,700",
     ];
     let mut args = Vec::with_capacity(static_flags.len() + 3);
     args.push(user_data_arg);
@@ -231,12 +234,12 @@ impl Drop for EphemeralBrowserGuard {
 }
 
 /// Launches an isolated ephemeral Chromium popup for Google Sign-In, captures YouTube Music
-/// cookies over loopback CDP (`127.0.0.1`), closes the browser, deletes the temporary profile
-/// directory inside `cache_dir`, and returns the formatted HTTP `Cookie` header string.
-pub async fn run_ephemeral_google_sign_in(
+/// cookies + `(authuser, page_id)` over loopback CDP (`127.0.0.1`), closes the browser, deletes
+/// the temporary profile directory inside `cache_dir`, and returns [`CdpCapturedSession`].
+pub async fn run_ephemeral_google_session(
     cache_dir: PathBuf,
     cancel: Arc<AtomicBool>,
-) -> Result<String, BrowserAuthError> {
+) -> Result<CdpCapturedSession, BrowserAuthError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(BrowserAuthError::Cancelled);
     }
@@ -256,7 +259,7 @@ pub async fn run_ephemeral_google_sign_in(
         .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to spawn {browser_exe:?}: {e}")))?;
     guard.child = Some(child);
 
-    let poll_result = poll_cdp_for_ytm_cookies(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT).await;
+    let poll_result = poll_cdp_for_ytm_session(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT).await;
     guard.graceful_wait_first = matches!(
         poll_result,
         Ok(_) | Err(CdpLoginError::Cancelled | CdpLoginError::Timeout)
@@ -269,6 +272,16 @@ pub async fn run_ephemeral_google_sign_in(
         CdpLoginError::Timeout => BrowserAuthError::Timeout,
         CdpLoginError::Protocol(msg) => BrowserAuthError::Protocol(msg),
     })
+}
+
+/// Launches an isolated ephemeral Chromium popup for Google Sign-In and returns the captured
+/// YouTube Music `Cookie` header string (delegating to [`run_ephemeral_google_session`]).
+#[allow(dead_code)]
+pub async fn run_ephemeral_google_sign_in(
+    cache_dir: PathBuf,
+    cancel: Arc<AtomicBool>,
+) -> Result<String, BrowserAuthError> {
+    run_ephemeral_google_session(cache_dir, cancel).await.map(|s| s.cookie_header)
 }
 
 #[cfg(test)]
@@ -330,6 +343,7 @@ mod tests {
             "--remote-allow-origins=*", "--window-size=480,700", "--no-first-run",
             "--no-default-browser-check", "--disable-extensions", "--disable-default-apps",
             "--disable-sync",
+            "--disable-features=Translate,msImplicitSignin,msEdgeAccountConsistency,OptimizationHints",
         ] {
             assert!(args.iter().any(|a| a == required), "missing {required}: {args:?}");
         }

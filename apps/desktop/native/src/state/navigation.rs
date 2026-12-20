@@ -18,23 +18,61 @@ pub enum ViewRoute {
     Search(String),
 }
 
-/// Explore sub-sections mapped to `SeaowRuntime::browse("explore" | "new" | "charts", lang)`.
+/// Five canonical editorial mood tabs on Desktop `Home` (`DesktopHomeView.svelte` 1:1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HomeMood {
+    #[default]
+    ForYou,
+    Chill,
+    Focus,
+    Night,
+    Podcasts,
+}
+
+impl HomeMood {
+    pub const ALL: [Self; 5] = [
+        Self::ForYou,
+        Self::Chill,
+        Self::Focus,
+        Self::Night,
+        Self::Podcasts,
+    ];
+
+    pub const fn label_for(self, tr: &UiStrings) -> &'static str {
+        match self {
+            Self::ForYou => tr.home_mood_for_you,
+            Self::Chill => tr.home_mood_chill,
+            Self::Focus => tr.home_mood_focus,
+            Self::Night => tr.home_mood_night,
+            Self::Podcasts => tr.home_mood_podcasts,
+        }
+    }
+}
+
+/// Explore sub-sections mapped to `SeaowRuntime::browse("explore" | "new" | "charts" | "podcasts", lang)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExploreSection {
     #[default]
     Explore,
     NewReleases,
     Charts,
+    Podcasts,
 }
 
 impl ExploreSection {
-    pub const ALL: [Self; 3] = [Self::Explore, Self::NewReleases, Self::Charts];
+    pub const ALL: [Self; 4] = [
+        Self::Explore,
+        Self::NewReleases,
+        Self::Charts,
+        Self::Podcasts,
+    ];
 
     pub const fn api_slug(self) -> &'static str {
         match self {
             Self::Explore => "explore",
             Self::NewReleases => "new",
             Self::Charts => "charts",
+            Self::Podcasts => "podcasts",
         }
     }
 
@@ -43,6 +81,7 @@ impl ExploreSection {
             Self::Explore => tr.explore_tab_explore,
             Self::NewReleases => tr.explore_tab_new,
             Self::Charts => tr.explore_tab_charts,
+            Self::Podcasts => tr.nav_podcasts,
         }
     }
 }

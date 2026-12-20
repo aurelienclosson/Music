@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -88,8 +89,8 @@ fun FusedNowPlayingPill(
         label = "fusedCapsuleAlpha"
     )
 
-    val outerShape = RoundedCornerShape(29.dp)
-    val innerCapsuleShape = RoundedCornerShape(25.dp)
+    val outerShape = RoundedCornerShape(28.dp)
+    val innerCapsuleShape = CircleShape
 
     Box(
         modifier = modifier.fillMaxWidth(),

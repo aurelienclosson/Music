@@ -17,10 +17,10 @@ use iced::{Alignment, Background, Border, Element, Length};
 use super::artwork::cover_art;
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
-    floating_dock_style, ghost_button_style, m3_filter_chip_style, m3_icon_button_style,
-    m3_play_fab_style, m3_segmented_group_style, m3_segmented_item_style, m3_slider_style,
-    PixelWaveScrubber, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
-    M3_SHAPE_MD, M3_SHAPE_SM, M3_SHAPE_XS,
+    floating_dock_style, ghost_button_style, m3_icon_button_style, m3_play_fab_style,
+    m3_segmented_group_style, m3_segmented_item_style, m3_slider_style, PixelWaveScrubber,
+    INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
+    M3_SHAPE_SM, M3_SHAPE_XS,
 };
 use crate::state::navigation::{SettingsSection, ViewRoute};
 use crate::state::player::{format_duration, DesktopPlayerTab, RepeatMode};
@@ -440,7 +440,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .spacing(4)
         .width(Length::FillPortion(5));
 
-    let mut tab_toggles = iced::widget::Row::new().spacing(5).align_y(Alignment::Center);
+    let mut tab_toggles = iced::widget::Row::new().spacing(4).align_y(Alignment::Center);
     for tab in DesktopPlayerTab::ALL {
         let is_open = state.player.right_dock_open && state.player.active_tab == tab;
         let tab_icon = match tab {
@@ -453,19 +453,10 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             tokens.on_surface_variant
         };
         tab_toggles = tab_toggles.push(
-            button(
-                row![
-                    icon_rgb(tab_icon, 13.0, ic_rgb),
-                    text(tab.label_for(tr))
-                        .size(11.5)
-                        .font(if is_open { INTER_SEMIBOLD } else { INTER_MEDIUM }),
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center),
-            )
-            .on_press(Message::ToggleDockTab(tab))
-            .padding([5, 10])
-            .style(move |_, status| m3_filter_chip_style(tokens, is_open, status)),
+            button(icon_rgb(tab_icon, 15.0, ic_rgb))
+                .on_press(Message::ToggleDockTab(tab))
+                .padding([6, 8])
+                .style(move |_, status| m3_icon_button_style(tokens, is_open, status)),
         );
     }
 
@@ -516,7 +507,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .style(move |_, status| m3_icon_button_style(tokens, muted, status));
 
     let vol_slider = slider(0..=100, state.player.effective_volume(), Message::VolumeChanged)
-        .width(Length::Fixed(80.0))
+        .width(Length::Fixed(84.0))
         .style(move |_, status| {
             m3_slider_style(tokens.primary, tokens.surface_container_highest, 1.0, status)
         });
@@ -546,8 +537,8 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         )
         .width(Length::Fill)
         .height(Length::Fixed(bar_height))
-        .padding([8, 16])
-        .style(move |_| floating_dock_style(tokens, 24.0)),
+        .padding([8, 18])
+        .style(move |_| floating_dock_style(tokens, 22.0)),
     )
     .padding([6, 12])
     .width(Length::Fill)

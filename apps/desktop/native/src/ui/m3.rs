@@ -408,26 +408,19 @@ pub fn m3_segmented_item_style(
     }
 }
 
-/// Material 3 Expressive Morphing Play/Pause FAB:
-/// - Paused: circular (`M3_SHAPE_FULL`)
-/// - Playing: expressive rounded-square (`14.0px`, or `10.0px` in compact Mini-Player)
+/// Material 3 Round Play/Pause FAB (`M3_SHAPE_FULL` circle in both paused and playing states).
 pub fn m3_play_fab_style(
     tokens: &DesignTokens,
-    playing: bool,
-    compact: bool,
+    _playing: bool,
+    _compact: bool,
     status: button::Status,
 ) -> button::Style {
-    let radius = if playing {
-        if compact { 10.0 } else { 14.0 }
-    } else {
-        M3_SHAPE_FULL
-    };
     let bg = state_layer_mix(tokens.play_cta_bg, tokens.play_cta_ink, status);
     button::Style {
         background: Some(Background::Color(rgb_to_iced(bg, 1.0))),
         text_color: rgb_to_iced(tokens.play_cta_ink, 1.0),
         border: Border {
-            radius: radius.into(),
+            radius: M3_SHAPE_FULL.into(),
             width: 0.0,
             color: Color::TRANSPARENT,
         },
@@ -439,34 +432,41 @@ pub fn m3_play_fab_style(
     }
 }
 
-/// Material 3 Expressive Morphing Play/Pause FAB adapted to Sanctuary's dynamic WCAG AA stage palette.
+/// Returns the high-contrast foreground icon color paired with [`m3_stage_play_fab_style`].
+pub fn m3_stage_play_fab_ink(stage: AdaptiveStagePalette) -> Rgb {
+    if stage.uses_dark_ink {
+        [0xFF, 0xF8, 0xF4]
+    } else {
+        [0x16, 0x12, 0x10]
+    }
+}
+
+/// High-contrast 100% circular (`M3_SHAPE_FULL`) Play/Pause FAB for Expanded Sanctuary.
 pub fn m3_stage_play_fab_style(
     stage: AdaptiveStagePalette,
-    playing: bool,
+    _playing: bool,
     status: button::Status,
 ) -> button::Style {
-    let radius = if playing { 16.0 } else { M3_SHAPE_FULL };
-    let base = stage.pill_thumb;
-    let bg = match status {
-        button::Status::Hovered => {
-            let mixed = mix_rgb(base.rgb, stage.pill_active_ink, 0.08);
-            rgb_to_iced(mixed, base.alpha)
-        }
-        button::Status::Pressed => {
-            let mixed = mix_rgb(base.rgb, stage.pill_active_ink, 0.14);
-            rgb_to_iced(mixed, base.alpha)
-        }
-        _ => base.to_iced(),
+    let fill_rgb = if stage.uses_dark_ink {
+        [0x21, 0x1A, 0x16]
+    } else {
+        [0xFC, 0xF7, 0xF2]
     };
+    let ink_rgb = m3_stage_play_fab_ink(stage);
+    let bg = state_layer_mix(fill_rgb, ink_rgb, status);
     button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: rgb_to_iced(stage.pill_active_ink, 1.0),
+        background: Some(Background::Color(rgb_to_iced(bg, 1.0))),
+        text_color: rgb_to_iced(ink_rgb, 1.0),
         border: Border {
-            radius: radius.into(),
-            width: 1.0,
-            color: stage.pill_border.to_iced(),
+            radius: M3_SHAPE_FULL.into(),
+            width: 0.0,
+            color: Color::TRANSPARENT,
         },
-        ..button::Style::default()
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.32),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
     }
 }
 

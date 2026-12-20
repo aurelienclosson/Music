@@ -220,14 +220,37 @@ pub(super) fn route_load_task(state: &mut AppState, route: &ViewRoute) -> Task<M
 }
 
 pub(super) fn load_explore_section(state: &mut AppState, section: ExploreSection) -> Task<Message> {
-    state.library.loading_explore = true;
-    let rt = Arc::clone(&state.runtime);
-    let lang = state.language.clone();
-    let slug = section.api_slug();
-    Task::perform(
-        async move { rt.browse(slug, &lang).await },
-        move |res| Message::ExploreLoaded(section, res),
-    )
+    let mut batch = Vec::new();
+    let sections_to_warm: &[ExploreSection] = if section == ExploreSection::Explore {
+        &ExploreSection::ALL
+    } else {
+        std::slice::from_ref(&section)
+    };
+    for &sec in sections_to_warm {
+        let already_loaded = match sec {
+            ExploreSection::Explore => !state.library.explore_shelves.is_empty(),
+            ExploreSection::NewReleases => !state.library.explore_new_shelves.is_empty(),
+            ExploreSection::Charts => !state.library.explore_charts_shelves.is_empty(),
+            ExploreSection::Podcasts => !state.library.podcasts_shelves.is_empty(),
+        };
+        if !already_loaded || sec == section {
+            if sec == section {
+                state.library.loading_explore = true;
+            }
+            let rt = Arc::clone(&state.runtime);
+            let lang = state.language.clone();
+            let slug = sec.api_slug();
+            batch.push(Task::perform(
+                async move { rt.browse(slug, &lang).await },
+                move |res| Message::ExploreLoaded(sec, res),
+            ));
+        }
+    }
+    if batch.is_empty() {
+        Task::none()
+    } else {
+        Task::batch(batch)
+    }
 }
 
 pub(super) fn run_search_and_suggest(state: &mut AppState, query: String) -> Task<Message> {

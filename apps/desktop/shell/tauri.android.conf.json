@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "identifier": "com.seaow.music",
   "app": {
     "security": {
@@ -11,7 +11,7 @@
     "createUpdaterArtifacts": false,
     "resources": [],
     "android": {
-      "versionCode": 2010000
+      "versionCode": 2020000
     }
   }
 }

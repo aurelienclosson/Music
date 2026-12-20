@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use iced::widget::canvas::Canvas;
 use iced::widget::{container, image as iced_image};
 use iced::{Border, Color, ContentFit, Element, Length};
 use image::imageops::FilterType;
@@ -23,16 +24,122 @@ use seaowcore::library::fs_secure;
 use seaowcore::offline::seao::{is_allowed_cover_url, is_allowed_media_redirect};
 use seaowcore::runtime::SeaowRuntime;
 
-use super::widgets::artwork_swatch;
+use super::widgets::{artwork_swatch, ArtworkSwatchCanvas};
 use crate::state::{AppState, Message};
 use crate::theme::{CoverPaletteSamples, Rgb};
 use crate::updater::sha256_hex;
 
 const MAX_COVER_DOWNLOAD_BYTES: usize = 5 * 1024 * 1024;
-const MAX_SHARP_EDGE: u32 = 512;
+/// Maximum decoded cover edge in pixels (`1080p` Retina HD for Hero, Headers, and Sanctuary).
+pub const MAX_SHARP_EDGE: u32 = 1080;
 const AURA_SIZE: u32 = 64;
 const AURA_BLUR_RADIUS: usize = 6;
-const MAX_RAM_COVERS: usize = 160;
+const MAX_RAM_COVERS: usize = 128;
+
+fn is_google_artwork_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h == "googleusercontent.com"
+        || h.ends_with(".googleusercontent.com")
+        || h == "ggpht.com"
+        || h.ends_with(".ggpht.com")
+}
+
+fn is_ytimg_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h == "ytimg.com" || h.ends_with(".ytimg.com")
+}
+
+fn consume_ascii_digits(s: &str) -> Option<&str> {
+    let digit_bytes = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    (digit_bytes > 0).then(|| &s[digit_bytes..])
+}
+
+/// Returns the byte offset of a trailing Google image sizing suffix (`=w<N>-h<N>...` or `=s<N>...`)
+/// inside `path`, matching `/=(?:w\d+(?:-h\d+)?|s\d+)(?:-[^/?#]*)?$/i` from 22h `catalog.ts`.
+fn find_google_size_suffix(path: &str) -> Option<usize> {
+    let seg_start = path.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let rel_eq = path[seg_start..].rfind('=')?;
+    let eq_idx = seg_start + rel_eq;
+    let tail = &path[eq_idx + 1..];
+    let mut chars = tail.chars();
+    let lead = chars.next()?.to_ascii_lowercase();
+    let after_lead = chars.as_str();
+    let rest = match lead {
+        'w' => {
+            let after_w = consume_ascii_digits(after_lead)?;
+            if after_w.len() >= 2 && after_w[..2].eq_ignore_ascii_case("-h") {
+                consume_ascii_digits(&after_w[2..])?
+            } else {
+                after_w
+            }
+        }
+        's' => consume_ascii_digits(after_lead)?,
+        _ => return None,
+    };
+    (rest.is_empty() || rest.starts_with('-')).then_some(eq_idx)
+}
+
+/// Upgrades Google (`googleusercontent.com`, `ggpht.com`) and YouTube (`ytimg.com`) cover URLs to
+/// crisp `size x size` (`1080x1080` default) high-resolution artwork, ported 1:1 from `hiResCover`.
+pub fn upgrade_cover_url_hires(url: &str, size: u32) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with("blob:")
+        || trimmed.starts_with("asset:")
+        || trimmed.starts_with("http://127.0.0.1:")
+    {
+        return trimmed.to_owned();
+    }
+    let dim = if size > 0 { size } else { MAX_SHARP_EDGE };
+    let Ok(mut parsed) = reqwest::Url::parse(trimmed) else {
+        return trimmed.to_owned();
+    };
+    let Some(host) = parsed.host_str() else {
+        return trimmed.to_owned();
+    };
+
+    if is_google_artwork_host(host) {
+        let suffix = format!("=w{dim}-h{dim}-l92-rj");
+        let cur_path = parsed.path().to_owned();
+        if let Some(eq_idx) = find_google_size_suffix(&cur_path) {
+            let mut updated = String::with_capacity(eq_idx + suffix.len());
+            updated.push_str(&cur_path[..eq_idx]);
+            updated.push_str(&suffix);
+            parsed.set_path(&updated);
+            return parsed.to_string();
+        }
+        if !cur_path.contains('=') {
+            let updated = format!("{cur_path}{suffix}");
+            parsed.set_path(&updated);
+            return parsed.to_string();
+        }
+        return parsed.to_string();
+    }
+
+    if is_ytimg_host(host) {
+        let cur_path = parsed.path().to_owned();
+        let parts: Vec<&str> = cur_path.trim_start_matches('/').split('/').collect();
+        if parts.len() == 3
+            && (parts[0].eq_ignore_ascii_case("vi") || parts[0].eq_ignore_ascii_case("vi_webp"))
+            && !parts[1].is_empty()
+        {
+            if let Some((stem, ext)) = parts[2].rsplit_once('.') {
+                if (stem.eq_ignore_ascii_case("default") || stem.eq_ignore_ascii_case("mqdefault"))
+                    && (ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("webp"))
+                {
+                    let new_path = format!("/{}/{}/hqdefault.{ext}", parts[0], parts[1]);
+                    parsed.set_path(&new_path);
+                    parsed.set_query(None);
+                    return parsed.to_string();
+                }
+            }
+        }
+        return trimmed.to_owned();
+    }
+
+    trimmed.to_owned()
+}
 
 static COVER_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 
@@ -154,8 +261,9 @@ impl ArtworkCache {
     }
 }
 
-/// Fetches a cover from `.seao` offline vault -> confined `cache/covers/` -> allowlisted HTTPS,
-/// then decodes sharp RGBA, 3-pass blurred `64x64` aura, and 4-zone WCAG palette off-thread.
+/// Fetches a cover from `.seao` offline vault -> confined `cache/covers/` -> allowlisted HTTPS
+/// (trying `1080p` upgraded URL first with transparent fallback to `url`), while keeping `url` as
+/// the canonical `ArtworkCache` key so all caller lookups hit immediately.
 pub async fn fetch_and_decode_cover(
     url: String,
     runtime: Arc<SeaowRuntime>,
@@ -165,18 +273,21 @@ pub async fn fetch_and_decode_cover(
         return Err((url, "cover URL outside HTTPS allowlist".into()));
     }
 
+    let upgraded = upgrade_cover_url_hires(&url, MAX_SHARP_EDGE);
+
     // 1. Prefer encrypted `.seao` v2 offline cover in RAM (works 100% offline).
     let raw_bytes = if let Ok((bytes, _mime)) = runtime.read_offline_cover(&url) {
         bytes
     } else {
         let covers_dir = cache_dir.join("covers");
-        let hash = sha256_hex(url.as_bytes());
+        // Key disk cache on `upgraded` so old v2.1.0 120px thumbnails never shadow 1080p HD covers.
+        let hash = sha256_hex(upgraded.as_bytes());
         let disk_path = covers_dir.join(format!("{hash}.img"));
 
         if let Ok(cached) = fs::read(&disk_path) {
             cached
         } else {
-            let fetched = download_cover_bytes(&url)
+            let fetched = download_cover_bytes(&url, &upgraded)
                 .await
                 .map_err(|err| (url.clone(), err))?;
             save_cover_cache_atomic(&covers_dir, &disk_path, &fetched);
@@ -193,7 +304,16 @@ pub async fn fetch_and_decode_cover(
     Ok((url, decoded))
 }
 
-async fn download_cover_bytes(url: &str) -> Result<Vec<u8>, String> {
+async fn download_cover_bytes(original_url: &str, upgraded_url: &str) -> Result<Vec<u8>, String> {
+    if upgraded_url != original_url && is_allowed_cover_url(upgraded_url) {
+        if let Ok(bytes) = download_cover_bytes_once(upgraded_url).await {
+            return Ok(bytes);
+        }
+    }
+    download_cover_bytes_once(original_url).await
+}
+
+async fn download_cover_bytes_once(url: &str) -> Result<Vec<u8>, String> {
     let resp = cover_http_client()
         .get(url)
         .send()
@@ -436,6 +556,30 @@ pub fn cover_art<'a>(
     artwork_swatch(fallback, width, height, radius)
 }
 
+/// Renders an edge-to-edge full-bleed `1080p` HD cover (`Length::Fill`, `ContentFit::Cover`, zero border)
+/// for Hero cards, Editorial banners, Collection headers, and Expanded Sanctuary, falling back to a
+/// smooth full-bleed `ArtworkSwatchCanvas` while loading.
+pub fn full_bleed_sharp_cover<'a>(
+    state: &'a AppState,
+    cover_url: Option<&str>,
+    fallback: CoverPaletteSamples,
+) -> Element<'a, Message> {
+    if let Some(loaded) = cover_url.and_then(|u| state.artwork.get(u)) {
+        return iced_image::Image::new(loaded.sharp.clone())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Cover)
+            .into();
+    }
+    Canvas::new(ArtworkSwatchCanvas {
+        samples: fallback,
+        radius: 0.0,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
 /// Renders the pre-blurred `64x64` cover aura full-bleed inside the Expanded Sanctuary backdrop.
 pub fn blurred_aura_backdrop<'a>(
     state: &'a AppState,
@@ -455,6 +599,37 @@ pub fn blurred_aura_backdrop<'a>(
 mod tests {
     use super::*;
     use crate::theme::{adaptive_stage_palette, ResolvedTheme};
+
+    #[test]
+    fn upgrade_cover_url_hires_matches_22h_catalog_ts_hires_cover() {
+        assert_eq!(MAX_SHARP_EDGE, 1080);
+        assert_eq!(
+            upgrade_cover_url_hires(
+                "https://lh3.googleusercontent.com/a-/ALV-UjX=w120-h120-l90-rj",
+                1080
+            ),
+            "https://lh3.googleusercontent.com/a-/ALV-UjX=w1080-h1080-l92-rj"
+        );
+        assert_eq!(
+            upgrade_cover_url_hires(
+                "https://yt3.ggpht.com/ytc/AIdro_k=s88-c-k-c0x00ffffff-no-rj",
+                1080
+            ),
+            "https://yt3.ggpht.com/ytc/AIdro_k=w1080-h1080-l92-rj"
+        );
+        assert_eq!(
+            upgrade_cover_url_hires("https://lh3.googleusercontent.com/rawcoverid", 1080),
+            "https://lh3.googleusercontent.com/rawcoverid=w1080-h1080-l92-rj"
+        );
+        assert_eq!(
+            upgrade_cover_url_hires("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg?sqp=1", 1080),
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        );
+        assert_eq!(
+            upgrade_cover_url_hires("https://cdn.seaow.com/custom/cover.jpg", 1080),
+            "https://cdn.seaow.com/custom/cover.jpg"
+        );
+    }
 
     #[test]
     fn four_zone_palette_sampler_detects_bright_silver_and_split_covers() {
@@ -488,7 +663,6 @@ mod tests {
         }
         let blurred = box_blur_rgba_3pass(&rgba, 64, 64, 6);
         assert_eq!(blurred.len(), 64 * 64 * 4);
-        // Edge seam at x=32 should now be blended into mid-grey (~130).
         let mid_idx = (32 * 64 + 32) * 4;
         assert!((80..=180).contains(&blurred[mid_idx]));
         assert_eq!(blurred[mid_idx + 3], 255);

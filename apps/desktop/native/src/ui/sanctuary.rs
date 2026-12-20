@@ -1,182 +1,46 @@
-//! Fullscreen Expanded Sanctuary Player (`src/ui/sanctuary.rs`).
+//! Fullscreen Expanded Sanctuary Player (`src/ui/sanctuary.rs` — `NowPlayingDesktopSplit.svelte` 1:1).
 //!
-//! Renders the pre-blurred `64x64` GPU cover aura backdrop underneath a zero-seam `LivingCoverCanvas`
-//! WCAG AA scrim spanning 100% of the window, real GPU focal cover art, mathematically centered
-//! `Titre | Clip` top pill, WCAG AA contrast-adapted (`>= 4.5:1`) synced karaoke lyrics & queue,
-//! vector Canvas transport icons, and the symmetric 2-tab `Lyrics | Queue` bottom capsule (zero
-//! Focus mode, zero Sleep Timer, zero brand text).
+//! Renders the 4-plane borderless immersive stage:
+//! - Plane 0: Full-window pre-blurred `64x64` GPU cover aura (`blurred_aura_backdrop`) + ambient field.
+//! - Plane 1: True full-bleed left-half `1080p` sharp HD cover (`FillPortion(11)` / `FillPortion(11)`,
+//!   edge-to-edge `top: 0, left: 0, bottom: 0`, zero border, zero rounded corners, zero `240x240` box!).
+//! - Plane 2: `SanctuaryDissolveCanvas` horizontal center dissolve (`zero vertical seam`) + top/bottom WCAG scrims.
+//! - Plane 3: `52px` header, lower-left dissolved controls with `52x52` ROUND Play/Pause circle + slim volume
+//!   slider, right-side karaoke lyrics / `FILE D'ATTENTE` (`Vider la file` + `À SUIVRE`), and bottom-center
+//!   symmetric 2-tab `[Paroles | File d'attente]` capsule.
 
 use iced::widget::canvas::Canvas;
 use iced::widget::{
-    button, column, container, horizontal_space, mouse_area, row, scrollable, slider, stack, text,
-    Column, Space,
+    button, column, container, horizontal_space, image as iced_image, mouse_area, row, scrollable,
+    slider, stack, text, Column, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
 
-use super::artwork::{blurred_aura_backdrop, cover_art};
+use super::artwork::blurred_aura_backdrop;
 use super::icons::{icon_rgb, Icon};
+use super::sanctuary_stage::{
+    adaptive_capsule_pair, queue_track_button, stage_icon_btn, stage_text_btn, CapsuleHalf,
+    GreenDotCanvas, SanctuaryDissolveCanvas,
+};
 use super::topbar::frameless_window_controls;
 use super::widgets::{
-    m3_slider_style, m3_stage_play_fab_style, LivingCoverCanvas, PixelWaveScrubber, INTER_BOLD,
-    INTER_MEDIUM, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG, M3_SHAPE_MD,
+    m3_slider_style, m3_stage_play_fab_ink, m3_stage_play_fab_style, LivingCoverCanvas,
+    PixelWaveScrubber, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG,
+    M3_SHAPE_MD,
 };
 use crate::state::player::{
     format_duration, DesktopPlayerTab, RepeatMode, SanctuaryMediaMode,
 };
 use crate::state::{AppState, Message};
-use crate::theme::{rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples};
+use crate::theme::{rgb_to_iced, CoverPaletteSamples};
 
-struct CapsuleHalf {
-    label: &'static str,
-    active: bool,
-    on_press: Option<Message>,
-}
-
-fn adaptive_capsule_pair<'a>(
-    stage: AdaptiveStagePalette,
-    width: f32,
-    left: CapsuleHalf,
-    right: CapsuleHalf,
-) -> Element<'a, Message> {
-    let make_half = |half: CapsuleHalf| {
-        let enabled = half.on_press.is_some();
-        let active = half.active;
-        let btn = button(
-            container(
-                text(half.label)
-                    .size(12.5)
-                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
-            )
-            .width(Length::Fill)
-            .center_x(Length::Fill),
-        )
-        .width(Length::FillPortion(1))
-        .padding([7, 14])
-        .style(move |_, _| {
-            if active {
-                button::Style {
-                    background: Some(Background::Color(stage.pill_thumb.to_iced())),
-                    text_color: rgb_to_iced(stage.pill_active_ink, 1.0),
-                    border: Border {
-                        radius: M3_SHAPE_FULL.into(),
-                        width: 0.0,
-                        color: Color::TRANSPARENT,
-                    },
-                    ..button::Style::default()
-                }
-            } else {
-                button::Style {
-                    background: None,
-                    text_color: rgb_to_iced(
-                        stage.pill_inactive_ink,
-                        if enabled { 1.0 } else { 0.45 },
-                    ),
-                    border: Border {
-                        radius: M3_SHAPE_FULL.into(),
-                        width: 0.0,
-                        color: Color::TRANSPARENT,
-                    },
-                    ..button::Style::default()
-                }
-            }
-        });
-        if let Some(m) = half.on_press {
-            btn.on_press(m)
-        } else {
-            btn
-        }
-    };
-
-    container(
-        row![make_half(left), make_half(right)]
-            .spacing(4)
-            .align_y(Alignment::Center),
-    )
-    .width(Length::Fixed(width))
-    .padding(4)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(stage.pill_bg.to_iced())),
-        border: Border {
-            radius: M3_SHAPE_FULL.into(),
-            width: 1.0,
-            color: stage.pill_border.to_iced(),
-        },
-        ..container::Style::default()
-    })
-    .into()
-}
-
-fn stage_btn_style(
-    stage: AdaptiveStagePalette,
-    active: bool,
-    status: button::Status,
-) -> button::Style {
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let bg = if active {
-        Some(Background::Color(stage.active_row_bg.to_iced()))
-    } else if hovered {
-        Some(Background::Color(rgb_to_iced(stage.body_ink, 0.10)))
-    } else {
-        None
-    };
-    let fg = if active {
-        rgb_to_iced(stage.active_row_ink, 1.0)
-    } else if hovered {
-        rgb_to_iced(stage.body_ink, 1.0)
-    } else {
-        rgb_to_iced(stage.muted_ink, 1.0)
-    };
-    button::Style {
-        background: bg,
-        text_color: fg,
-        border: Border {
-            radius: M3_SHAPE_FULL.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..button::Style::default()
-    }
-}
-
-fn stage_icon_btn<'a>(
-    stage: AdaptiveStagePalette,
-    kind: Icon,
-    size: f32,
-    active: bool,
-    msg: Message,
-) -> Element<'a, Message> {
-    let color = if active {
-        stage.active_row_ink
-    } else {
-        stage.body_ink
-    };
-    button(icon_rgb(kind, size, color))
-        .on_press(msg)
-        .padding([7, 9])
-        .style(move |_, status| stage_btn_style(stage, active, status))
-        .into()
-}
-
-fn stage_text_btn<'a>(
-    stage: AdaptiveStagePalette,
-    label: &'static str,
-    active: bool,
-    msg: Message,
-) -> Element<'a, Message> {
-    button(text(label).size(12.5).font(INTER_SEMIBOLD))
-        .on_press(msg)
-        .padding([6, 12])
-        .style(move |_, status| stage_btn_style(stage, active, status))
-        .into()
-}
-
-/// Renders the Fullscreen Expanded Sanctuary Player over the pre-blurred cover aura + WCAG AA scrim.
+/// Renders the Fullscreen Expanded Sanctuary Player (`NowPlayingDesktopSplit.svelte` 1:1).
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
     let stage = state.current_stage_palette();
 
-    let (title, artist, album, track_id, duration_secs, has_clip, cover_url, samples) =
+    let (title, artist, track_id, duration_secs, has_clip, cover_url, samples) =
         if let Some(cur) = state.player.current_track() {
             let resolved_samples = state
                 .artwork
@@ -184,7 +48,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             (
                 cur.title.clone(),
                 cur.artist.clone(),
-                cur.album.clone(),
                 cur.id.clone(),
                 cur.duration_secs,
                 cur.has_video_clip,
@@ -196,7 +59,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 tr.player_no_track.to_owned(),
                 "\u{2014}".into(),
                 String::new(),
-                String::new(),
                 0,
                 false,
                 None,
@@ -204,10 +66,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             )
         };
 
-    // Plane 0: Optional pre-blurred 64x64 GPU cover aura + WCAG AA contrast-verified LivingCoverCanvas.
+    let song_active = state.player.media_mode == SanctuaryMediaMode::Song;
+
+    // Plane 0: Full-window pre-blurred 64x64 GPU cover aura + ambient LivingCoverCanvas field.
     let aura_layer = blurred_aura_backdrop(state, cover_url);
     let has_aura = aura_layer.is_some();
-    let background_canvas: Element<'a, Message> = Canvas::new(LivingCoverCanvas {
+    let ambient_canvas: Element<'a, Message> = Canvas::new(LivingCoverCanvas {
         samples,
         stage,
         phase: state.player.wave_phase,
@@ -219,6 +83,42 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .height(Length::Fill)
     .into();
 
+    // Plane 1: True full-bleed left-half `1080p` HD cover (`FillPortion(11)` / `FillPortion(11)`).
+    let sharp_left_plane: Option<Element<'a, Message>> = if song_active {
+        cover_url
+            .and_then(|u| state.artwork.get(u))
+            .map(|loaded| {
+                let left_cover_container = container(
+                    iced_image::Image::new(loaded.sharp.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .content_fit(ContentFit::Cover),
+                )
+                .width(Length::FillPortion(11))
+                .height(Length::Fill);
+                row![
+                    left_cover_container,
+                    Space::with_width(Length::FillPortion(11)),
+                ]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+            })
+    } else {
+        None
+    };
+
+    // Plane 2: Seamless center horizontal dissolve + top & bottom WCAG AA contrast scrims.
+    let dissolve_plane: Element<'a, Message> = Canvas::new(SanctuaryDissolveCanvas {
+        samples,
+        stage,
+        has_left_sharp_cover: sharp_left_plane.is_some(),
+    })
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
+
+    // Plane 3 Header (`52px`): `[Collapse]` left, `[Titre | Clip]` dead-center, `[Hostname] [Mini] [- o x]` right.
     let collapse_btn = button(
         container(icon_rgb(Icon::Collapse, 15.0, stage.pill_active_ink))
             .center_x(Length::Fixed(36.0))
@@ -237,27 +137,34 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         ..button::Style::default()
     });
 
-    let song_active = state.player.media_mode == SanctuaryMediaMode::Song;
     let clip_msg = has_clip
         .then_some(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
     let titre_clip_pill = adaptive_capsule_pair(
         stage,
-        164.0,
+        160.0,
         CapsuleHalf {
+            icon: None,
             label: tr.media_song,
             active: song_active,
             on_press: Some(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::Song)),
         },
         CapsuleHalf {
+            icon: None,
             label: tr.media_clip,
             active: !song_active,
             on_press: clip_msg,
         },
     );
 
+    let green_dot = Canvas::new(GreenDotCanvas {
+        rgb: tokens.success,
+    })
+    .width(Length::Fixed(7.0))
+    .height(Length::Fixed(7.0));
+
     let host_pill = container(
         row![
-            icon_rgb(Icon::Devices, 12.5, tokens.success),
+            green_dot,
             text(state.active_connect_output_label().to_owned())
                 .size(11.5)
                 .font(INTER_SEMIBOLD)
@@ -266,7 +173,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .spacing(6)
         .align_y(Alignment::Center),
     )
-    .padding([5, 12])
+    .padding([5, 11])
     .style(move |_| container::Style {
         background: Some(Background::Color(stage.pill_bg.to_iced())),
         border: Border {
@@ -282,7 +189,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         Icon::MiniPlayer,
         15.0,
         state.os_runtime.window_modes.mode.is_mini(),
-        Message::ToggleMiniPlayer,
+        Some(Message::ToggleMiniPlayer),
     );
 
     let left_drag = mouse_area(Space::with_width(Length::Fill).height(Length::Fixed(52.0)))
@@ -320,11 +227,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .height(Length::Fixed(52.0))
     .center_y(Length::Fixed(52.0));
 
+    let has_track = !track_id.is_empty();
     let liked = state.library.is_liked(&track_id);
     let in_playlist = state.library.is_in_playlist(&track_id);
+    let downloaded = state.library.is_downloaded(&track_id);
 
-    let focal_visual: Element<'a, Message> = if song_active {
-        cover_art(state, cover_url, samples, 240.0, 240.0, 20.0)
+    let upper_left: Element<'a, Message> = if song_active {
+        Space::with_height(Length::Fill).into()
     } else {
         let surface = state.audio_engine.video_surface();
         let floating = state.os_runtime.video_binder.is_floating();
@@ -340,7 +249,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         } else {
             tr.video_float
         };
-        container(
+        let video_box = container(
             column![
                 row![
                     icon_rgb(Icon::Play, 14.0, stage.pill_active_ink),
@@ -363,10 +272,11 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             .spacing(6)
             .align_x(Alignment::Center),
         )
-        .width(Length::Fixed(360.0))
-        .height(Length::Fixed(202.0))
-        .center_x(Length::Fixed(360.0))
-        .center_y(Length::Fixed(202.0))
+        .width(Length::Fill)
+        .max_width(420.0)
+        .height(Length::Fixed(224.0))
+        .center_x(Length::Fill)
+        .center_y(Length::Fixed(224.0))
         .style(move |_| container::Style {
             background: Some(Background::Color(stage.pill_bg.to_iced())),
             border: Border {
@@ -375,7 +285,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 color: stage.pill_border.to_iced(),
             },
             ..container::Style::default()
-        })
+        });
+        column![
+            Space::with_height(Length::Fill),
+            video_box,
+            Space::with_height(Length::Fill),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
     };
 
@@ -390,26 +307,54 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         rail_alpha: 0.34,
     })
     .width(Length::Fill)
-    .height(Length::Fixed(24.0));
+    .height(Length::Fixed(22.0));
 
-    // Material 3 Expressive Morphing Play/Pause FAB (circle paused -> rounded square playing).
+    let fab_ink = m3_stage_play_fab_ink(stage);
     let play_btn = button(
         container(icon_rgb(
             if playing { Icon::Pause } else { Icon::Play },
-            18.5,
-            stage.pill_active_ink,
+            20.0,
+            fab_ink,
         ))
-        .center_x(Length::Fixed(48.0))
-        .center_y(Length::Fixed(48.0)),
+        .width(Length::Fixed(52.0))
+        .height(Length::Fixed(52.0))
+        .center_x(Length::Fixed(52.0))
+        .center_y(Length::Fixed(52.0)),
     )
     .on_press(Message::TogglePlayPause)
     .padding(0)
     .style(move |_, status| m3_stage_play_fab_style(stage, playing, status));
 
-    let subline = if album.is_empty() {
-        artist.clone()
+    let artist_line: Element<'a, Message> = if downloaded {
+        row![
+            container(icon_rgb(Icon::Check, 10.0, tokens.on_primary))
+                .width(Length::Fixed(15.0))
+                .height(Length::Fixed(15.0))
+                .center_x(Length::Fixed(15.0))
+                .center_y(Length::Fixed(15.0))
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(rgb_to_iced(tokens.success, 1.0))),
+                    border: Border {
+                        radius: M3_SHAPE_FULL.into(),
+                        width: 0.0,
+                        color: Color::TRANSPARENT,
+                    },
+                    ..container::Style::default()
+                }),
+            text(artist)
+                .size(14.5)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(stage.muted_ink, 1.0)),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
     } else {
-        format!("{artist} \u{2022} {album}")
+        text(artist)
+            .size(14.5)
+            .font(INTER_MEDIUM)
+            .color(rgb_to_iced(stage.muted_ink, 1.0))
+            .into()
     };
 
     let repeat_icon = if state.player.repeat == RepeatMode::One {
@@ -423,23 +368,17 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         Icon::VolumeHigh
     };
 
-    let left_stage = column![
-        Space::with_height(Length::Fill),
-        focal_visual,
-        Space::with_height(14.0),
+    let controls_stack = column![
         row![
             column![
                 text(title)
-                    .size(26)
+                    .size(28)
                     .font(INTER_BOLD)
                     .color(rgb_to_iced(stage.body_ink, 1.0)),
-                text(subline)
-                    .size(14)
-                    .font(INTER_MEDIUM)
-                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                artist_line,
             ]
-            .spacing(3),
-            horizontal_space(),
+            .spacing(3)
+            .width(Length::Fill),
             stage_icon_btn(
                 stage,
                 if liked {
@@ -447,9 +386,9 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 } else {
                     Icon::HeartOutline
                 },
-                16.0,
+                16.5,
                 liked,
-                Message::ToggleLike(track_id.clone()),
+                has_track.then(|| Message::ToggleLike(track_id.clone())),
             ),
             stage_icon_btn(
                 stage,
@@ -460,73 +399,109 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 },
                 16.5,
                 in_playlist,
-                Message::TogglePlaylistSave(track_id),
+                has_track.then(|| Message::TogglePlaylistSave(track_id.clone())),
+            ),
+            stage_icon_btn(
+                stage,
+                Icon::MoreVert,
+                16.5,
+                false,
+                has_track.then_some(Message::OpenTrackOverflow(track_id)),
             ),
         ]
+        .spacing(4)
         .align_y(Alignment::Center),
-        row![
-            text(format_duration(state.player.position_secs.round() as u32))
-                .size(11.5)
-                .font(INTER_MEDIUM)
-                .color(rgb_to_iced(stage.muted_ink, 1.0)),
+        column![
             scrubber,
-            text(format_duration(duration_secs))
-                .size(11.5)
-                .font(INTER_MEDIUM)
-                .color(rgb_to_iced(stage.muted_ink, 1.0)),
+            row![
+                text(format_duration(state.player.position_secs.round() as u32))
+                    .size(11.5)
+                    .font(INTER_MEDIUM)
+                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                horizontal_space(),
+                text(format_duration(duration_secs))
+                    .size(11.5)
+                    .font(INTER_MEDIUM)
+                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
+            ],
         ]
-        .spacing(10)
-        .align_y(Alignment::Center),
+        .spacing(2),
         row![
-            stage_icon_btn(stage, Icon::Shuffle, 16.0, state.player.shuffle, Message::ToggleShuffle),
-            stage_icon_btn(stage, Icon::SkipPrev, 17.0, false, Message::PrevTrack),
+            horizontal_space(),
+            stage_icon_btn(
+                stage,
+                Icon::Shuffle,
+                16.5,
+                state.player.shuffle,
+                Some(Message::ToggleShuffle),
+            ),
+            stage_icon_btn(stage, Icon::SkipPrev, 18.0, false, Some(Message::PrevTrack)),
             play_btn,
-            stage_icon_btn(stage, Icon::SkipNext, 17.0, false, Message::NextTrack),
+            stage_icon_btn(stage, Icon::SkipNext, 18.0, false, Some(Message::NextTrack)),
             stage_icon_btn(
                 stage,
                 repeat_icon,
-                16.0,
+                16.5,
                 state.player.repeat != RepeatMode::Off,
-                Message::CycleRepeat,
+                Some(Message::CycleRepeat),
             ),
             horizontal_space(),
-            stage_icon_btn(stage, vol_icon, 16.0, state.player.muted, Message::ToggleMute),
-            slider(
-                0..=100,
-                state.player.effective_volume(),
-                Message::VolumeChanged
-            )
-            .width(Length::Fixed(104.0))
-            .style(move |_, status| {
-                m3_slider_style(stage.body_ink, stage.muted_ink, 0.34, status)
-            }),
         ]
-        .spacing(10)
+        .spacing(16)
+        .align_y(Alignment::Center),
+        row![
+            stage_icon_btn(
+                stage,
+                vol_icon,
+                14.5,
+                state.player.muted,
+                Some(Message::ToggleMute),
+            ),
+            slider(0..=100, state.player.effective_volume(), Message::VolumeChanged)
+                .width(Length::Fill)
+                .style(move |_, status| {
+                    m3_slider_style(tokens.primary, stage.muted_ink, 0.30, status)
+                }),
+            stage_icon_btn(
+                stage,
+                Icon::VolumeHigh,
+                14.5,
+                false,
+                Some(Message::BoostVolume),
+            ),
+        ]
+        .spacing(8)
         .align_y(Alignment::Center),
     ]
     .spacing(10)
-    .padding([12, 28])
-    .width(Length::FillPortion(5));
+    .max_width(452.0);
 
-    let stage_row_style = move |active: bool, fg: Color| button::Style {
-        background: active.then(|| Background::Color(stage.active_row_bg.to_iced())),
-        text_color: fg,
-        border: Border {
-            radius: M3_SHAPE_MD.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..button::Style::default()
-    };
+    let left_stage = container(
+        column![
+            upper_left,
+            container(controls_stack)
+                .width(Length::Fill)
+                .center_x(Length::Fill),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .padding([10, 32])
+    .width(Length::FillPortion(10))
+    .height(Length::Fill);
 
-    // Right stage: WCAG AA contrast-verified synced karaoke Lyrics OR Queue.
+    // Right column (`FillPortion(11)`): Synced karaoke Lyrics OR `FILE D'ATTENTE` Queue.
     let right_content: Element<'a, Message> = match state.player.active_tab {
         DesktopPlayerTab::Lyrics => {
             let active_idx = state.player.active_lyric_index();
             let mut lines_col = Column::new().spacing(12);
             if let Some(cur) = state.player.current_track() {
                 if cur.lyrics.lines.is_empty() {
-                    let msg = if cur.lyrics_loaded { tr.lyrics_none } else { tr.lyrics_loading };
+                    let msg = if cur.lyrics_loaded {
+                        tr.lyrics_none
+                    } else {
+                        tr.lyrics_loading
+                    };
                     lines_col = lines_col.push(
                         text(msg)
                             .size(16)
@@ -536,16 +511,33 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 } else {
                     for (idx, line) in cur.lyrics.lines.iter().enumerate() {
                         let active = active_idx == Some(idx);
-                        let fg = rgb_to_iced(if active { stage.active_row_ink } else { stage.muted_ink }, 1.0);
+                        let fg = rgb_to_iced(
+                            if active {
+                                stage.active_row_ink
+                            } else {
+                                stage.muted_ink
+                            },
+                            1.0,
+                        );
                         let mut btn = button(
                             text(line.text.clone())
-                                .size(if active { 22.0 } else { 16.5 })
+                                .size(if active { 23.0 } else { 17.0 })
                                 .font(if active { INTER_BOLD } else { INTER_SEMIBOLD })
                                 .color(fg),
                         )
                         .width(Length::Fill)
                         .padding([10, 14])
-                        .style(move |_, _| stage_row_style(active, fg));
+                        .style(move |_, _| button::Style {
+                            background: active
+                                .then(|| Background::Color(stage.active_row_bg.to_iced())),
+                            text_color: fg,
+                            border: Border {
+                                radius: M3_SHAPE_MD.into(),
+                                width: 0.0,
+                                color: Color::TRANSPARENT,
+                            },
+                            ..button::Style::default()
+                        });
                         if let Some(ms) = line.start_ms {
                             btn = btn.on_press(Message::SeekTo((ms as f64) / 1000.0));
                         }
@@ -553,76 +545,92 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     }
                     if let Some(src) = &cur.lyrics.source {
                         lines_col = lines_col.push(
-                            text(src.clone()).size(12).color(rgb_to_iced(stage.muted_ink, 0.85)),
+                            text(src.clone())
+                                .size(12)
+                                .color(rgb_to_iced(stage.muted_ink, 0.85)),
                         );
                     }
                 }
+            } else {
+                lines_col = lines_col.push(
+                    text(tr.lyrics_empty_prompt)
+                        .size(15)
+                        .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                );
             }
             scrollable(lines_col).height(Length::Fill).into()
         }
         DesktopPlayerTab::Queue => {
-            let mut q_col = Column::new().spacing(6);
-            for (idx, trk) in state.player.queue.iter().enumerate() {
-                let active = idx == state.player.current_index;
-                let id = trk.id.clone();
-                let fg_title = rgb_to_iced(if active { stage.active_row_ink } else { stage.body_ink }, 1.0);
-                let fg_sub = if active {
-                    rgb_to_iced(stage.active_row_ink, 0.85)
-                } else {
-                    rgb_to_iced(stage.muted_ink, 1.0)
-                };
-                q_col = q_col.push(
-                    button(
-                        row![
-                            cover_art(state, trk.cover_url.as_deref(), trk.cover_samples(), 40.0, 40.0, 8.0),
-                            column![
-                                text(trk.title.clone())
-                                    .size(14)
-                                    .font(if active { INTER_BOLD } else { INTER_SEMIBOLD })
-                                    .color(fg_title),
-                                text(if trk.album.is_empty() {
-                                    trk.artist.clone()
-                                } else {
-                                    format!("{} \u{2022} {}", trk.artist, trk.album)
-                                })
-                                .size(12)
-                                .color(fg_sub),
-                            ]
-                            .spacing(2),
-                            horizontal_space(),
-                            text(format_duration(trk.duration_secs))
-                                .size(12)
-                                .font(INTER_MEDIUM)
-                                .color(fg_sub),
-                        ]
-                        .spacing(12)
-                        .align_y(Alignment::Center),
-                    )
-                    .on_press(Message::PlayTrackById(id))
-                    .width(Length::Fill)
-                    .padding([8, 12])
-                    .style(move |_, _| stage_row_style(active, fg_title)),
-                );
+            let has_upcoming = state.player.current_index + 1 < state.player.queue.len();
+            let mut q_hdr = row![
+                text(tr.queue_heading_upper)
+                    .size(12)
+                    .font(INTER_BOLD)
+                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                horizontal_space(),
+            ]
+            .align_y(Alignment::Center);
+
+            if has_upcoming {
+                q_hdr = q_hdr.push(stage_text_btn(
+                    stage,
+                    tr.queue_clear_cta,
+                    false,
+                    Message::ClearUpcomingQueue,
+                ));
             }
-            scrollable(q_col).height(Length::Fill).into()
+
+            let mut q_list = Column::new().spacing(6);
+            if state.player.queue.is_empty() {
+                q_list = q_list.push(
+                    text(tr.queue_empty)
+                        .size(14)
+                        .color(rgb_to_iced(stage.muted_ink, 1.0)),
+                );
+            } else {
+                if let Some(cur) = state.player.current_track() {
+                    q_list = q_list.push(queue_track_button(state, stage, cur, true));
+                }
+                if has_upcoming {
+                    q_list = q_list.push(
+                        container(
+                            text(tr.queue_up_next_upper)
+                                .size(11.5)
+                                .font(INTER_BOLD)
+                                .color(rgb_to_iced(stage.muted_ink, 0.92)),
+                        )
+                        .padding([8, 4]),
+                    );
+                    for trk in &state.player.queue[(state.player.current_index + 1)..] {
+                        q_list = q_list.push(queue_track_button(state, stage, trk, false));
+                    }
+                }
+            }
+
+            column![q_hdr, scrollable(q_list).height(Length::Fill)]
+                .spacing(10)
+                .height(Length::Fill)
+                .into()
         }
     };
 
     let right_stage = container(right_content)
-        .padding([16, 28])
-        .width(Length::FillPortion(6))
+        .padding([20, 34])
+        .width(Length::FillPortion(11))
         .height(Length::Fill);
 
     let lyrics_selected = state.player.active_tab == DesktopPlayerTab::Lyrics;
     let bottom_capsule = container(adaptive_capsule_pair(
         stage,
-        304.0,
+        316.0,
         CapsuleHalf {
+            icon: Some(Icon::Lyrics),
             label: DesktopPlayerTab::Lyrics.label_for(tr),
             active: lyrics_selected,
             on_press: Some(Message::SelectDesktopTab(DesktopPlayerTab::Lyrics)),
         },
         CapsuleHalf {
+            icon: Some(Icon::Queue),
             label: DesktopPlayerTab::Queue.label_for(tr),
             active: !lyrics_selected,
             on_press: Some(Message::SelectDesktopTab(DesktopPlayerTab::Queue)),
@@ -641,11 +649,15 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .height(Length::Fill)
     .into();
 
-    let mut layers: Vec<Element<'a, Message>> = Vec::with_capacity(3);
+    let mut layers: Vec<Element<'a, Message>> = Vec::with_capacity(5);
     if let Some(aura) = aura_layer {
         layers.push(aura);
     }
-    layers.push(background_canvas);
+    layers.push(ambient_canvas);
+    if let Some(left_sharp) = sharp_left_plane {
+        layers.push(left_sharp);
+    }
+    layers.push(dissolve_plane);
     layers.push(foreground);
 
     stack(layers)

@@ -4,7 +4,11 @@
 
 pub mod artwork;
 mod catalog_tasks;
+mod detail_table;
 mod detail_views;
+mod editorial_cards;
+mod explore_stage;
+pub mod home_hero;
 pub mod i18n;
 mod i18n_en;
 mod i18n_fr;
@@ -15,6 +19,7 @@ pub mod onboarding;
 pub mod overlays;
 pub mod player_bar;
 pub mod sanctuary;
+mod sanctuary_stage;
 pub mod settings;
 mod settings_panes;
 pub mod sidebar;
@@ -237,8 +242,13 @@ pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     labels.push(tr.onboarding_title.to_owned());
     labels.push(tr.onboarding_subtitle.to_owned());
     labels.push(tr.onboarding_google_cta.to_owned());
-    labels.push(tr.onboarding_pair_cta.to_owned());
     labels.push(tr.onboarding_manual_link.to_owned());
+    labels.push(tr.onboarding_pill_hifi.to_owned());
+    labels.push(tr.onboarding_pill_offline.to_owned());
+    labels.push(tr.onboarding_pill_lyrics.to_owned());
+    labels.push(tr.hero_listen_cta.to_owned());
+    labels.push(tr.home_on_rotation.to_owned());
+    labels.push(tr.home_recently_played.to_owned());
     labels.push(tr.home_for_you_now.to_owned());
     for lib_tab in LibraryFilterTab::ALL {
         labels.push(lib_tab.label_for(tr).to_owned());
@@ -326,14 +336,11 @@ mod tests {
             for pref in [ThemePreference::Nocturne, ThemePreference::Daylight] {
                 state.apply(Message::SetThemePreference(pref));
                 let _ = view(&state);
-                state.apply(Message::ToggleOnboardingPairing);
-                let _ = view(&state);
                 state.apply(Message::ToggleOnboardingManualImport);
                 let _ = view(&state);
                 state.apply(Message::StartGoogleSignIn);
                 let _ = view(&state);
                 state.apply(Message::CancelGoogleSignIn);
-                state.apply(Message::ToggleOnboardingPairing);
                 state.apply(Message::ToggleOnboardingManualImport);
             }
         }
@@ -510,14 +517,14 @@ mod tests {
         ];
         assert!(shape_scale.windows(2).all(|pair| pair[0] < pair[1]));
 
-        // 3. Morphing Play/Pause FAB flips from full circle (paused) to rounded square (playing).
+        // 3. ALL Play/Pause FABs (PlayerBar, Mini-Player, Sanctuary) are 100% ROUND (M3_SHAPE_FULL).
         for tokens in [&NOCTURNE_TOKENS, &DAYLIGHT_TOKENS] {
             let paused = m3::m3_play_fab_style(tokens, false, false, button::Status::Active);
             let playing = m3::m3_play_fab_style(tokens, true, false, button::Status::Active);
             let playing_mini = m3::m3_play_fab_style(tokens, true, true, button::Status::Active);
             assert_eq!(paused.border.radius, Radius::from(m3::M3_SHAPE_FULL));
-            assert_eq!(playing.border.radius, Radius::from(14.0));
-            assert_eq!(playing_mini.border.radius, Radius::from(10.0));
+            assert_eq!(playing.border.radius, Radius::from(m3::M3_SHAPE_FULL));
+            assert_eq!(playing_mini.border.radius, Radius::from(m3::M3_SHAPE_FULL));
 
             let nav_on = m3::m3_nav_item_style(tokens, true, button::Status::Active);
             assert_eq!(nav_on.border.radius, Radius::from(m3::M3_SHAPE_FULL));
@@ -538,8 +545,28 @@ mod tests {
             let _ = m3::m3_switch_widget(tokens, false, Message::ToggleCrossfade);
         }
 
-        // 4. Custom Espresso / Crema iced Theme palettes match canonical backgrounds.
+        // 4. Sanctuary Play/Pause FAB is also 100% ROUND across dark and bright-silver covers,
+        //    and right_dock_open defaults to false so Home/Explore use 100% stage width.
         let mut state = make_test_app("espresso_theme");
+        assert!(!state.player.right_dock_open);
+        let stage = state.current_stage_palette();
+        let stage_paused = m3::m3_stage_play_fab_style(stage, false, button::Status::Active);
+        let stage_playing = m3::m3_stage_play_fab_style(stage, true, button::Status::Active);
+        assert_eq!(stage_paused.border.radius, Radius::from(m3::M3_SHAPE_FULL));
+        assert_eq!(stage_playing.border.radius, Radius::from(m3::M3_SHAPE_FULL));
+        assert_eq!(
+            home_hero::extract_first_name("Aurélien Closson").as_deref(),
+            Some("Aurélien")
+        );
+
+        for mood in crate::state::navigation::HomeMood::ALL {
+            state.apply(Message::SelectHomeMood(mood));
+            let _ = view(&state);
+        }
+        state.apply(Message::SelectHeroSlide(1));
+        assert_eq!(state.library.hero_slide, 1);
+
+        // 5. Custom Espresso / Crema iced Theme palettes match canonical backgrounds.
         state.apply(Message::SetThemePreference(ThemePreference::Nocturne));
         assert_eq!(
             theme(&state).palette().background,

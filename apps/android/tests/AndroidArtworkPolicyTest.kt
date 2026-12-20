@@ -87,4 +87,68 @@ class AndroidArtworkPolicyTest {
         assertEquals(8, AndroidArtworkPolicy.computeInSampleSize(4096, 4096))
         assertEquals(1, AndroidArtworkPolicy.computeInSampleSize(0, -1))
     }
+
+    @Test fun upgradeCoverUrlHiResUpgradesGoogleUserContentAndGgphtThumbnailsTo1080p() {
+        assertEquals(
+            "https://lh3.googleusercontent.com/a-/ALV-UjX123=w1080-h1080-l92-rj",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://lh3.googleusercontent.com/a-/ALV-UjX123=w120-h120-l90-rj"
+            )
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/cover=w1080-h1080-l92-rj",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://lh3.googleusercontent.com/cover=w544-h544-p-l90-rj"
+            )
+        )
+        assertEquals(
+            "https://yt3.ggpht.com/ytc/AIdro_k=w1080-h1080-l92-rj",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://yt3.ggpht.com/ytc/AIdro_k=s176-c-k-c0x00ffffff-no-rj-mo"
+            )
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/rawAssetIdWithoutParams=w1080-h1080-l92-rj",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://lh3.googleusercontent.com/rawAssetIdWithoutParams"
+            )
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/cover%20art=w1200-h1200-l92-rj?x=%2f",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://lh3.googleusercontent.com/cover%20art=w60-h60?x=%2f",
+                targetPx = 1200
+            )
+        )
+        assertTrue(
+            AndroidArtworkPolicy.isAllowedUrl(
+                AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                    "https://lh3.googleusercontent.com/a-/ALV-UjX123=w120-h120-l90-rj"
+                )!!
+            )
+        )
+    }
+
+    @Test fun upgradeCoverUrlHiResUpgradesYtimgLowResAndPreservesLocalAndSpecialSchemes() {
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg?sqp=-oaymw"
+            )
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/hqdefault.webp",
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(
+                "https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/mqdefault.webp"
+            )
+        )
+        val maxRes = "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        assertEquals(maxRes, AndroidArtworkPolicy.upgradeCoverUrlHiRes(maxRes))
+
+        val localProxyUrl = "http://127.0.0.1:5183$localPath"
+        assertEquals(localProxyUrl, AndroidArtworkPolicy.upgradeCoverUrlHiRes(localProxyUrl))
+        assertEquals("data:image/png;base64,AAAA", AndroidArtworkPolicy.upgradeCoverUrlHiRes("data:image/png;base64,AAAA"))
+        assertEquals(null, AndroidArtworkPolicy.upgradeCoverUrlHiRes(null))
+        assertEquals(null, AndroidArtworkPolicy.upgradeCoverUrlHiRes("   "))
+    }
 }

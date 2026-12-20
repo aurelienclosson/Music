@@ -471,17 +471,6 @@ impl Program<Message> for LivingCoverCanvas {
     }
 }
 
-pub fn surface_card_style(bg: Color, border_color: Color, radius: f32) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(bg)),
-        border: Border {
-            radius: radius.into(),
-            width: 1.0,
-            color: border_color,
-        },
-        ..container::Style::default()
-    }
-}
 
 pub fn floating_dock_style(tokens: &DesignTokens, radius: f32) -> container::Style {
     container::Style {

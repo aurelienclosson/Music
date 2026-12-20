@@ -278,6 +278,8 @@ impl AppState {
                 self.overlay = None;
                 self.nav.go_forward();
             }
+            Message::SelectHomeMood(mood) => self.library.home_mood = mood,
+            Message::SelectHeroSlide(idx) => self.library.hero_slide = idx,
             Message::SelectExploreSection(section) => self.library.explore_section = section,
             Message::SelectLibraryTab(tab) => self.library_tab = tab,
             Message::ToggleSidebarCollapse => {
@@ -397,6 +399,16 @@ impl AppState {
                     self.prepare_active_track_playback();
                 }
             }
+            Message::PlayTrackList(tracks, idx) => {
+                if !tracks.is_empty() {
+                    self.record_track_transition_signal(false);
+                    for t in &tracks {
+                        self.library.index_track(t.clone());
+                    }
+                    self.player.replace_queue(tracks, idx);
+                    self.prepare_active_track_playback();
+                }
+            }
             Message::PlayTrackFromSearch(id) => {
                 if let Some(track) = self.find_playable_track(&id) {
                     self.record_taste_signal(TasteSignalKind::ManualSearchPick, &track, None);
@@ -458,6 +470,13 @@ impl AppState {
                     .set_volume(self.player.volume, self.player.muted);
                 self.persist_settings();
             }
+            Message::BoostVolume => {
+                self.player.muted = false;
+                self.player.volume = self.player.volume.saturating_add(10).clamp(70, 100);
+                self.audio_engine
+                    .set_volume(self.player.volume, self.player.muted);
+                self.persist_settings();
+            }
             Message::ToggleMute => {
                 if self.player.muted && self.player.volume == 0 {
                     self.player.volume = 50;
@@ -475,6 +494,7 @@ impl AppState {
             }
             Message::CycleRepeat => self.player.repeat = self.player.repeat.cycle(),
             Message::RemoveQueueIndex(idx) => self.player.remove_queue_index(idx),
+            Message::ClearUpcomingQueue => self.player.clear_upcoming(),
             Message::ToggleDockTab(tab) => self.player.toggle_dock_tab(tab),
             Message::SelectDesktopTab(tab) => self.player.active_tab = tab,
             Message::ToggleExpandedSanctuary => {

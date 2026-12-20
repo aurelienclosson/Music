@@ -419,6 +419,21 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun playCollectionById(kind: String, id: String, smartShuffle: Boolean = false) {
+        val cleanId = id.removePrefix("VL")
+        if (cleanId.isBlank()) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { SeaowRuntimeJson.parsePageJson(runtime.pageJson(kind, cleanId, appLang)) }
+            }
+            result.onSuccess { page ->
+                if (page.tracks.isNotEmpty()) {
+                    playTracks(page.tracks, startIndex = 0, fromManualSearch = false, smartShuffle = smartShuffle)
+                }
+            }
+        }
+    }
+
     fun playNextTrack(item: SeaowTrackRowItem) {
         val offlineIds = _libraryState.value.offlineSnapshot.downloadedTrackIds
         playerController.playNextInQueue(

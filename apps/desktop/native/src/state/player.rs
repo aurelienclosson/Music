@@ -464,6 +464,12 @@ impl PlayerState {
         }
     }
 
+    pub fn clear_upcoming(&mut self) {
+        if self.current_index + 1 < self.queue.len() {
+            self.queue.truncate(self.current_index + 1);
+        }
+    }
+
     pub fn reset_for_sign_out(&mut self) {
         self.queue.clear();
         self.current_index = 0;

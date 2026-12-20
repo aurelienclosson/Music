@@ -281,6 +281,245 @@ object SeaowIcons {
     }
 
     @Composable
+    fun ChevronLeft(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurface
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val path = Path().apply {
+                moveTo(14.8f * s, 5.5f * s)
+                lineTo(8.4f * s, 12f * s)
+                lineTo(14.8f * s, 18.5f * s)
+            }
+            drawPath(path, tint, style = Stroke(width = 2.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+
+    @Composable
+    fun ChevronRight(
+        modifier: Modifier = Modifier,
+        size: Dp = 16.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val path = Path().apply {
+                moveTo(9.2f * s, 5.5f * s)
+                lineTo(15.6f * s, 12f * s)
+                lineTo(9.2f * s, 18.5f * s)
+            }
+            drawPath(path, tint, style = Stroke(width = 2.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+
+    @Composable
+    fun MoreHorizontal(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurface
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val r = 1.65f * s
+            drawCircle(tint, radius = r, center = Offset(5.5f * s, 12f * s))
+            drawCircle(tint, radius = r, center = Offset(12f * s, 12f * s))
+            drawCircle(tint, radius = r, center = Offset(18.5f * s, 12f * s))
+        }
+    }
+
+    @Composable
+    fun Plus(
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurface
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val w = 2.2f * s
+            drawLine(tint, Offset(12f * s, 5.2f * s), Offset(12f * s, 18.8f * s), w, StrokeCap.Round)
+            drawLine(tint, Offset(5.2f * s, 12f * s), Offset(18.8f * s, 12f * s), w, StrokeCap.Round)
+        }
+    }
+
+    @Composable
+    fun Shuffle(
+        smart: Boolean = false,
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurface
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.05f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val pathA = Path().apply {
+                moveTo(3.5f * s, 7.2f * s)
+                lineTo(7.6f * s, 7.2f * s)
+                lineTo(15.6f * s, 16.8f * s)
+                lineTo(20.2f * s, 16.8f * s)
+            }
+            val headA = Path().apply {
+                moveTo(17.8f * s, 14.4f * s)
+                lineTo(20.4f * s, 16.8f * s)
+                lineTo(17.8f * s, 19.2f * s)
+            }
+            val pathB = Path().apply {
+                moveTo(3.5f * s, 16.8f * s)
+                lineTo(7.6f * s, 16.8f * s)
+                lineTo(15.6f * s, 7.2f * s)
+                lineTo(20.2f * s, 7.2f * s)
+            }
+            val headB = Path().apply {
+                moveTo(17.8f * s, 4.8f * s)
+                lineTo(20.4f * s, 7.2f * s)
+                lineTo(17.8f * s, 9.6f * s)
+            }
+            drawPath(pathA, tint, style = stroke)
+            drawPath(headA, tint, style = stroke)
+            drawPath(pathB, tint, style = stroke)
+            drawPath(headB, tint, style = stroke)
+            if (smart) {
+                val star = Path().apply {
+                    moveTo(6.0f * s, 1.8f * s)
+                    lineTo(6.7f * s, 3.6f * s)
+                    lineTo(8.5f * s, 4.3f * s)
+                    lineTo(6.7f * s, 5.0f * s)
+                    lineTo(6.0f * s, 6.8f * s)
+                    lineTo(5.3f * s, 5.0f * s)
+                    lineTo(3.5f * s, 4.3f * s)
+                    lineTo(5.3f * s, 3.6f * s)
+                    close()
+                }
+                drawPath(star, tint)
+            }
+        }
+    }
+
+    @Composable
+    fun Repeat(
+        repeatOne: Boolean = false,
+        modifier: Modifier = Modifier,
+        size: Dp = 20.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.05f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val topArc = Path().apply {
+                moveTo(4.5f * s, 11.2f * s)
+                lineTo(4.5f * s, 8.6f * s)
+                cubicTo(4.5f * s, 7.0f * s, 5.8f * s, 5.8f * s, 7.4f * s, 5.8f * s)
+                lineTo(19.2f * s, 5.8f * s)
+            }
+            val topHead = Path().apply {
+                moveTo(16.8f * s, 3.5f * s)
+                lineTo(19.5f * s, 5.8f * s)
+                lineTo(16.8f * s, 8.1f * s)
+            }
+            val botArc = Path().apply {
+                moveTo(19.5f * s, 12.8f * s)
+                lineTo(19.5f * s, 15.4f * s)
+                cubicTo(19.5f * s, 17.0f * s, 18.2f * s, 18.2f * s, 16.6f * s, 18.2f * s)
+                lineTo(4.8f * s, 18.2f * s)
+            }
+            val botHead = Path().apply {
+                moveTo(7.2f * s, 15.9f * s)
+                lineTo(4.5f * s, 18.2f * s)
+                lineTo(7.2f * s, 20.5f * s)
+            }
+            drawPath(topArc, tint, style = stroke)
+            drawPath(topHead, tint, style = stroke)
+            drawPath(botArc, tint, style = stroke)
+            drawPath(botHead, tint, style = stroke)
+            if (repeatOne) {
+                drawLine(tint, Offset(12.2f * s, 9.4f * s), Offset(12.2f * s, 14.8f * s), 2.0f * s, StrokeCap.Round)
+                drawLine(tint, Offset(10.7f * s, 10.6f * s), Offset(12.2f * s, 9.4f * s), 1.8f * s, StrokeCap.Round)
+            }
+        }
+    }
+
+    @Composable
+    fun Login(
+        modifier: Modifier = Modifier,
+        size: Dp = 18.dp,
+        tint: Color = MaterialTheme.colorScheme.onPrimary
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.15f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val door = Path().apply {
+                moveTo(14f * s, 4.5f * s)
+                lineTo(18.2f * s, 4.5f * s)
+                cubicTo(19.2f * s, 4.5f * s, 20f * s, 5.3f * s, 20f * s, 6.3f * s)
+                lineTo(20f * s, 17.7f * s)
+                cubicTo(20f * s, 18.7f * s, 19.2f * s, 19.5f * s, 18.2f * s, 19.5f * s)
+                lineTo(14f * s, 19.5f * s)
+            }
+            val arrow = Path().apply {
+                moveTo(4f * s, 12f * s)
+                lineTo(14.5f * s, 12f * s)
+                moveTo(10.8f * s, 8.2f * s)
+                lineTo(14.6f * s, 12f * s)
+                lineTo(10.8f * s, 15.8f * s)
+            }
+            drawPath(door, tint, style = stroke)
+            drawPath(arrow, tint, style = stroke)
+        }
+    }
+
+    @Composable
+    fun SleepMoon(
+        modifier: Modifier = Modifier,
+        size: Dp = 19.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val moon = Path().apply {
+                moveTo(19.5f * s, 14.6f * s)
+                cubicTo(18.2f * s, 15.1f * s, 16.8f * s, 15.3f * s, 15.4f * s, 15.0f * s)
+                cubicTo(11.6f * s, 14.2f * s, 9.0f * s, 10.6f * s, 9.6f * s, 6.7f * s)
+                cubicTo(9.8f * s, 5.6f * s, 10.2f * s, 4.6f * s, 10.8f * s, 3.8f * s)
+                cubicTo(7.1f * s, 4.5f * s, 4.3f * s, 7.8f * s, 4.3f * s, 11.7f * s)
+                cubicTo(4.3f * s, 16.2f * s, 8.0f * s, 19.8f * s, 12.5f * s, 19.8f * s)
+                cubicTo(15.7f * s, 19.8f * s, 18.4f * s, 17.7f * s, 19.5f * s, 14.6f * s)
+                close()
+            }
+            drawPath(moon, tint, style = stroke)
+        }
+    }
+
+    @Composable
+    fun Car(
+        modifier: Modifier = Modifier,
+        size: Dp = 19.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val body = Path().apply {
+                moveTo(5.2f * s, 11.2f * s)
+                lineTo(7.2f * s, 6.4f * s)
+                lineTo(16.8f * s, 6.4f * s)
+                lineTo(18.8f * s, 11.2f * s)
+                lineTo(20.2f * s, 12.2f * s)
+                lineTo(20.2f * s, 17.2f * s)
+                lineTo(3.8f * s, 17.2f * s)
+                lineTo(3.8f * s, 12.2f * s)
+                close()
+            }
+            drawPath(body, tint, style = stroke)
+            drawCircle(tint, radius = 1.4f * s, center = Offset(7.4f * s, 14.2f * s))
+            drawCircle(tint, radius = 1.4f * s, center = Offset(16.6f * s, 14.2f * s))
+            drawLine(tint, Offset(5.8f * s, 17.4f * s), Offset(5.8f * s, 19.2f * s), 2.1f * s, StrokeCap.Round)
+            drawLine(tint, Offset(18.2f * s, 17.4f * s), Offset(18.2f * s, 19.2f * s), 2.1f * s, StrokeCap.Round)
+        }
+    }
+
+    @Composable
     fun Close(
         modifier: Modifier = Modifier,
         size: Dp = 18.dp,
@@ -335,7 +574,7 @@ object SeaowIcons {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
             val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            when (kind) {
+            when (kind.lowercase()) {
                 "bluetooth" -> {
                     val bt = Path().apply {
                         moveTo(7f * s, 7.5f * s)
@@ -347,13 +586,22 @@ object SeaowIcons {
                     }
                     drawPath(bt, tint, style = stroke)
                 }
-                "desktop", "windows", "linux" -> {
+                "desktop", "windows", "linux", "macos" -> {
                     drawRoundRect(tint, Offset(4f * s, 5f * s), Size(16f * s, 10.5f * s), CornerRadius(1.8f * s), stroke)
                     drawLine(tint, Offset(2.5f * s, 18.5f * s), Offset(21.5f * s, 18.5f * s), 2.1f * s, StrokeCap.Round)
                 }
                 else -> {
-                    drawRoundRect(tint, Offset(6.5f * s, 3.2f * s), Size(11f * s, 17.6f * s), CornerRadius(2.2f * s), stroke)
-                    drawCircle(tint, radius = 1.1f * s, center = Offset(12f * s, 17.8f * s))
+                    // Crisp headphones arc + earcups (matching 22h audio output indicator)
+                    val band = Path().apply {
+                        moveTo(4.5f * s, 13.5f * s)
+                        lineTo(4.5f * s, 11.5f * s)
+                        cubicTo(4.5f * s, 7.2f * s, 7.8f * s, 4.2f * s, 12f * s, 4.2f * s)
+                        cubicTo(16.2f * s, 4.2f * s, 19.5f * s, 7.2f * s, 19.5f * s, 11.5f * s)
+                        lineTo(19.5f * s, 13.5f * s)
+                    }
+                    drawPath(band, tint, style = stroke)
+                    drawRoundRect(tint, Offset(3.4f * s, 12.8f * s), Size(3.6f * s, 6.2f * s), CornerRadius(1.6f * s))
+                    drawRoundRect(tint, Offset(17.0f * s, 12.8f * s), Size(3.6f * s, 6.2f * s), CornerRadius(1.6f * s))
                 }
             }
         }

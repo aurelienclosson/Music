@@ -2,11 +2,11 @@ package com.seaow.music.ui.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +47,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,20 +77,16 @@ import com.seaow.music.ui.screens.PlaylistPickerSheet
 import com.seaow.music.ui.screens.SettingsScreen
 import com.seaow.music.ui.screens.SignInScreen
 import com.seaow.music.ui.screens.TrackOverflowSheet
-import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Root Jetpack Compose mobile shell for Seaow Music Pure Native Android (Espresso × M3 Expressive).
- *
- * Hosts authentication gating ([SignInScreen]), the three primary tabs (`Accueil`, `Explorer`,
- * `Bibliothèque`), detail views ([CollectionDetailScreen], [ArtistDetailScreen]), the M3 Expressive
- * Floating Mini-Player Dock (with spring-morphing Play/Pause button) + Floating Navigation Bar
- * (`secondaryContainer` active pill), and modal sheets ([NowPlayingScreen], [DevicesSheet],
- * [SettingsScreen], [TrackOverflowSheet], [PlaylistPickerSheet]).
+ * Root Jetpack Compose mobile shell for 22h "Le Sanctuaire Sonore" Native Android:
+ * hosts [SignInScreen], 3 tabs (`Accueil`, `Recherche`, `Bibliothèque`), full-bleed detail views,
+ * `24.dp` Floating Mini-Player capsule (ROUND `CircleShape` Play/Pause + wavy [PixelWaveScrubber]),
+ * `28.dp` 3-tab bottom nav capsule, and M3 modal sheets.
  */
 enum class SeaowMobileTab(val label: String) {
     HOME("Accueil"),
-    EXPLORE("Explorer"),
+    EXPLORE("Recherche"),
     LIBRARY("Bibliothèque")
 }
 
@@ -209,11 +209,13 @@ fun SeaowMobileShell(
                 likedIds = likedIds,
                 playlistTrackIds = playlistTrackIds,
                 offlineTrackIds = offlineIds,
+                downloadedCollectionIds = offlineSnap.downloadedCollectionIds,
                 currentTrackId = snapshot.currentTrack?.id,
                 isPlaying = snapshot.playing,
                 onBack = { viewModel.closeArtistDetail() },
                 onToggleSubscribe = { viewModel.toggleArtistSubscribe() },
                 onPlayTracks = { tracks, idx, smart -> viewModel.playTracks(tracks, idx, false, smart) },
+                onPlayCollectionById = { k, id, smart -> viewModel.playCollectionById(k, id, smart) },
                 onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
                 onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
                 onToggleLike = { viewModel.toggleLikeTrack(it) },
@@ -224,6 +226,7 @@ fun SeaowMobileShell(
                 accountInitial = accountName.take(1).ifBlank { "M" },
                 accountAvatarUrl = authState.snapshot.avatarUrl,
                 homeState = homeState,
+                likedTracks = libraryState.likedTracks,
                 likedIds = likedIds,
                 playlistTrackIds = playlistTrackIds,
                 offlineTrackIds = offlineIds,
@@ -235,6 +238,7 @@ fun SeaowMobileShell(
                 onOpenSearch = { activeTab = SeaowMobileTab.EXPLORE },
                 onOpenSettings = { settingsSheetOpen = true },
                 onPlayTracks = { tracks, idx, smart -> viewModel.playTracks(tracks, idx, false, smart) },
+                onPlayCollectionById = { k, id, smart -> viewModel.playCollectionById(k, id, smart) },
                 onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
                 onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
                 onToggleLike = { viewModel.toggleLikeTrack(it) },
@@ -274,7 +278,7 @@ fun SeaowMobileShell(
             )
         }
 
-        // M3 Expressive Floating Mini-Player Dock + Floating Navigation Bar Stack
+        // 24.dp Floating Mini-Player Capsule + 28.dp 3-Tab Bottom Navigation Capsule Stack
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -284,13 +288,16 @@ fun SeaowMobileShell(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val activeTrack = snapshot.currentTrack
-            if (activeTrack != null) {
+            if (snapshot.currentTrack != null) {
                 FloatingMiniPlayerCapsule(
                     snapshot = snapshot,
                     onExpand = { nowPlayingExpanded = true },
-                    onToggleLike = { viewModel.toggleLikeTrack(activeTrack.toTrackRowItem()) },
+                    onOpenDevices = {
+                        viewModel.connectCoordinator.refreshDevices()
+                        devicesSheetOpen = true
+                    },
                     onTogglePlayPause = { controller.togglePlayPause() },
+                    onSkipPrevious = { controller.previous() },
                     onSkipNext = { controller.next(autoTriggered = false) }
                 )
             }
@@ -336,7 +343,8 @@ fun SeaowMobileShell(
                 onSetSleepTimerMinutes = { viewModel.setSleepTimerMinutes(it) },
                 onSetSleepTimerEndOfTrack = { viewModel.setSleepTimerEndOfTrack() },
                 onCancelSleepTimer = { viewModel.cancelSleepTimer() },
-                onSetCarMode = { viewModel.setCarMode(it) }
+                onSetCarMode = { viewModel.setCarMode(it) },
+                onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) }
             )
         }
 
@@ -442,20 +450,18 @@ fun SeaowMobileShell(
 private fun FloatingMiniPlayerCapsule(
     snapshot: SeaowPlayerSnapshot,
     onExpand: () -> Unit,
-    onToggleLike: () -> Unit,
+    onOpenDevices: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val track = snapshot.currentTrack ?: return
     val dockShape = RoundedCornerShape(24.dp)
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 52.dp.toPx() }
+    var dragX by remember(track.id) { mutableFloatStateOf(0f) }
 
-    // M3 Expressive morphing Play/Pause corner radius: 24dp circle (paused) <-> 12dp squircle (playing)
-    val playCornerRadius by animateDpAsState(
-        targetValue = if (snapshot.playing) 12.dp else 24.dp,
-        animationSpec = SeaowExpressiveMotion.spatialSpring(),
-        label = "miniPlayMorphCorner"
-    )
     val playContainer by animateColorAsState(
         targetValue = if (snapshot.playing) colorScheme.primary else colorScheme.primaryContainer,
         animationSpec = SeaowExpressiveMotion.effectsSpring(),
@@ -466,14 +472,31 @@ private fun FloatingMiniPlayerCapsule(
         animationSpec = SeaowExpressiveMotion.effectsSpring(),
         label = "miniPlayContent"
     )
+    val hasExternalOutput = snapshot.isRemoteConnectActive || snapshot.activeOutputKind == "bluetooth"
 
     Surface(
         modifier = Modifier
             .widthIn(max = 460.dp)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragX <= -swipeThresholdPx -> onSkipNext()
+                            dragX >= swipeThresholdPx -> onSkipPrevious()
+                        }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        dragX += amount
+                    }
+                )
+            },
         shape = dockShape,
-        color = colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        color = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
         shadowElevation = 6.dp
     ) {
         Column(
@@ -513,49 +536,61 @@ private fun FloatingMiniPlayerCapsule(
                             SeaowIcons.DownloadDone(size = 14.dp)
                         }
                         val subtitle = if (snapshot.isRemoteConnectActive) {
-                            "${track.artist} · ${snapshot.activeOutputLabel}"
+                            snapshot.activeOutputLabel
                         } else {
                             track.artist
                         }
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (snapshot.isRemoteConnectActive) colorScheme.primary
-                            else colorScheme.onSurfaceVariant,
+                            color = if (snapshot.isRemoteConnectActive) {
+                                colorScheme.primary
+                            } else {
+                                colorScheme.onSurfaceVariant
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
-                    SeaowIcons.Heart(liked = track.isLiked, size = 19.dp)
+                IconButton(onClick = onOpenDevices, modifier = Modifier.size(42.dp)) {
+                    SeaowIcons.DeviceGlyph(
+                        kind = snapshot.activeOutputKind,
+                        size = 18.dp,
+                        tint = if (hasExternalOutput) colorScheme.primary else colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(2.dp))
 
+                // Permanently ROUND CircleShape Play/Pause button (never morphs into a square!)
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(playCornerRadius))
+                        .size(42.dp)
+                        .clip(CircleShape)
                         .background(playContainer)
                         .clickable(role = Role.Button, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    SeaowIcons.PlayPause(playing = snapshot.playing, size = 20.dp, tint = playContent)
+                    SeaowIcons.PlayPause(
+                        playing = snapshot.playing,
+                        size = 19.dp,
+                        tint = playContent
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(2.dp))
 
-                IconButton(onClick = onSkipNext, modifier = Modifier.size(44.dp)) {
-                    SeaowIcons.Skip(forward = true, size = 19.dp, tint = colorScheme.onSurface)
+                IconButton(onClick = onSkipNext, modifier = Modifier.size(42.dp)) {
+                    SeaowIcons.Skip(forward = true, size = 18.dp, tint = colorScheme.onSurface)
                 }
             }
 
             PixelWaveScrubber(
                 positionSeconds = snapshot.positionSeconds,
                 durationSeconds = snapshot.durationSeconds,
-                playing = snapshot.playing,
+                playing = snapshot.playing && !snapshot.buffering,
                 onSeekSeconds = {},
                 mini = true,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -571,14 +606,15 @@ private fun FloatingBottomNavigationCapsule(
 ) {
     val palette = SeaowTheme.palette
     val colorScheme = MaterialTheme.colorScheme
-    val capsuleShape = CircleShape
+    val outerCapsuleShape = RoundedCornerShape(28.dp)
+    val activePillShape = CircleShape
 
     Surface(
         modifier = Modifier
-            .widthIn(max = 360.dp)
+            .widthIn(max = 324.dp)
             .fillMaxWidth()
-            .height(62.dp),
-        shape = capsuleShape,
+            .height(58.dp),
+        shape = outerCapsuleShape,
         color = palette.navCapsuleBackground.toComposeColor(),
         border = BorderStroke(1.dp, palette.navCapsuleRim.toComposeColor()),
         shadowElevation = 8.dp
@@ -606,7 +642,7 @@ private fun FloatingBottomNavigationCapsule(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(capsuleShape)
+                        .clip(activePillShape)
                         .background(pillBg)
                         .clickable(role = Role.Tab) { onSelectTab(tab) },
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -632,7 +668,7 @@ private fun FloatingBottomNavigationCapsule(
 private fun NavTabGlyph(tab: SeaowMobileTab, tint: Color) {
     Canvas(modifier = Modifier.size(19.dp)) {
         val s = size.minDimension / 24f
-        val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val stroke = Stroke(width = 2.05f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (tab) {
             SeaowMobileTab.HOME -> {
                 val house = Path().apply {
@@ -646,15 +682,8 @@ private fun NavTabGlyph(tab: SeaowMobileTab, tint: Color) {
                 drawPath(house, tint, style = stroke)
             }
             SeaowMobileTab.EXPLORE -> {
-                drawCircle(tint, radius = 8.5f * s, center = Offset(12f * s, 12f * s), style = stroke)
-                val needle = Path().apply {
-                    moveTo(15.6f * s, 8.4f * s)
-                    lineTo(13.4f * s, 13.4f * s)
-                    lineTo(8.4f * s, 15.6f * s)
-                    lineTo(10.6f * s, 10.6f * s)
-                    close()
-                }
-                drawPath(needle, tint, style = stroke)
+                drawCircle(tint, radius = 6.8f * s, center = Offset(10.6f * s, 10.6f * s), style = stroke)
+                drawLine(tint, Offset(15.6f * s, 15.6f * s), Offset(20.2f * s, 20.2f * s), 2.2f * s, StrokeCap.Round)
             }
             SeaowMobileTab.LIBRARY -> {
                 drawRoundRect(tint, Offset(4.5f * s, 4.5f * s), Size(4f * s, 15f * s), CornerRadius(1.2f * s), stroke)

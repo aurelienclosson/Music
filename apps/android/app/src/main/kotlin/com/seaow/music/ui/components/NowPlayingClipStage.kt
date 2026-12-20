@@ -3,7 +3,6 @@ package com.seaow.music.ui.components
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.annotation.OptIn
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -279,11 +278,6 @@ fun CarModeOverlay(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val track = snapshot.currentTrack ?: return
-    val playCornerDp by animateDpAsState(
-        targetValue = if (snapshot.playing) 22.dp else 48.dp,
-        animationSpec = SeaowExpressiveMotion.spatialSpring(),
-        label = "carModePlayMorph"
-    )
 
     Column(
         modifier = modifier
@@ -375,7 +369,7 @@ fun CarModeOverlay(
                 Box(
                     modifier = Modifier
                         .size(96.dp)
-                        .clip(RoundedCornerShape(playCornerDp))
+                        .clip(CircleShape)
                         .background(colorScheme.primary)
                         .clickable(role = Role.Button, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center

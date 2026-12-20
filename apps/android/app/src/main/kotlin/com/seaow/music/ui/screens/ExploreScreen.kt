@@ -407,10 +407,18 @@ fun ExploreScreen(
                         item(key = "br_sh_row_$shelfIdx") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 items(items = shelf.items, key = { "br_card_${shelfIdx}_${it.id}" }) { item ->
-                                    Card(
+                                    val isArtist = item.kind == FfiItemKind.ARTIST || item.kind == FfiItemKind.PROFILE
+                                    com.seaow.music.ui.components.SeaowCatalogCoverTile(
+                                        title = item.title,
+                                        subtitle = item.artist.ifBlank { item.subtitle },
+                                        coverUrl = item.cover,
+                                        hue = stableHueForId(item.id),
+                                        isArtist = isArtist,
+                                        isDownloaded = item.id in offlineTrackIds,
+                                        tileSizeDp = 156,
                                         onClick = {
                                             when (item.kind) {
                                                 FfiItemKind.TRACK, FfiItemKind.EPISODE -> {
@@ -428,38 +436,8 @@ fun ExploreScreen(
                                                     onOpenCollection(kindStr, item.id, item.title, item.subtitle, item.cover)
                                                 }
                                             }
-                                        },
-                                        shape = MaterialTheme.shapes.large,
-                                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
-                                        modifier = Modifier.width(146.dp)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            SeaowArtworkImage(
-                                                coverUrl = item.cover,
-                                                hue = stableHueForId(item.id),
-                                                contentDescription = item.title,
-                                                cornerRadiusDp = if (item.kind == FfiItemKind.ARTIST) 999 else 14,
-                                                modifier = Modifier.size(130.dp)
-                                            )
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = item.artist.ifBlank { item.subtitle },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }

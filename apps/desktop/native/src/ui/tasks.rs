@@ -19,8 +19,8 @@ use super::topbar;
 use crate::catalog::open_trusted_auth_url;
 use crate::network::current_device_platform;
 use crate::platform::autostart::WindowCloseAction;
-use crate::platform::browser_auth::{run_ephemeral_google_sign_in, BrowserAuthError};
-use crate::state::navigation::UpdateStatus;
+use crate::platform::browser_auth::{run_ephemeral_google_session, BrowserAuthError};
+use crate::state::navigation::{HomeMood, UpdateStatus};
 use crate::state::player::{SanctuaryMediaMode, TrackItem};
 use crate::state::{AppState, Message};
 use crate::updater::{check_remote_updates, spawn_verified_shadow_update};
@@ -179,8 +179,8 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             let cache_dir = state.banner.cache_dir();
             Task::perform(
                 async move {
-                    match run_ephemeral_google_sign_in(cache_dir, cancel).await {
-                        Ok(cookie_header) => Ok(cookie_header),
+                    match run_ephemeral_google_session(cache_dir, cancel).await {
+                        Ok(session) => Ok(session),
                         Err(BrowserAuthError::NoBrowserFound) => Err("NO_BROWSER_FOUND".to_owned()),
                         Err(BrowserAuthError::Cancelled) => Err("CANCELLED".to_owned()),
                         Err(BrowserAuthError::WindowClosed) => Err("WINDOW_CLOSED".to_owned()),
@@ -197,16 +197,21 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::GoogleSignInFinished(res) => {
-            let captured_cookie = res.as_ref().ok().cloned();
+            let captured = res.as_ref().ok().cloned();
             state.apply(Message::GoogleSignInFinished(res));
-            if let Some(cookie) = captured_cookie {
+            if let Some(session) = captured {
                 let rt = Arc::clone(&state.runtime);
                 Task::perform(
                     async move {
-                        rt.verify_and_commit_cookies(cookie, Some("0".to_owned()), None, 2)
-                            .await
-                            .map(|r| r.snapshot)
-                            .map_err(|e| e.to_string())
+                        rt.verify_and_commit_cookies(
+                            session.cookie_header,
+                            Some(session.authuser),
+                            session.page_id,
+                            2,
+                        )
+                        .await
+                        .map(|r| r.snapshot)
+                        .map_err(|e| e.to_string())
                     },
                     Message::AuthCommitCompleted,
                 )
@@ -311,6 +316,24 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             let route = state.nav.current().clone();
             route_load_task(state, &route)
         }
+        Message::SelectHomeMood(mood) => {
+            state.apply(Message::SelectHomeMood(mood));
+            if mood == HomeMood::Podcasts
+                && state.is_signed_in()
+                && state.library.podcasts_shelves.is_empty()
+                && !state.library.loading_podcasts
+            {
+                state.library.loading_podcasts = true;
+                let rt = Arc::clone(&state.runtime);
+                let lang = state.language.clone();
+                Task::perform(
+                    async move { rt.browse("podcasts", &lang).await },
+                    Message::PodcastsLoaded,
+                )
+            } else {
+                Task::none()
+            }
+        }
         Message::SelectExploreSection(section) => {
             state.apply(Message::SelectExploreSection(section));
             load_explore_section(state, section)
@@ -354,17 +377,94 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             state.apply(Message::PlayTrackById(id));
             spawn_playback_and_lyrics(state, false)
         }
+        Message::PlayTrackList(tracks, idx) => {
+            state.apply(Message::PlayTrackList(tracks, idx));
+            Task::batch([
+                spawn_playback_and_lyrics(state, false),
+                prefetch_visible_covers(state),
+            ])
+        }
         Message::PlayTrackFromSearch(id) => {
             state.apply(Message::PlayTrackFromSearch(id));
             spawn_playback_and_lyrics(state, false)
         }
         Message::PlayCollectionById(id) => {
-            state.apply(Message::PlayCollectionById(id));
-            spawn_playback_and_lyrics(state, false)
+            if state
+                .library
+                .find_collection(&id)
+                .is_some_and(|c| !c.tracks.is_empty())
+            {
+                state.apply(Message::PlayCollectionById(id));
+                spawn_playback_and_lyrics(state, false)
+            } else if state.is_signed_in() {
+                let kind = state.library.infer_collection_kind(&id).to_owned();
+                let rt = Arc::clone(&state.runtime);
+                let lang = state.language.clone();
+                Task::perform(
+                    async move {
+                        let result = rt.page(&kind, &id, &lang).await;
+                        Message::CollectionPlayFetched {
+                            id,
+                            kind,
+                            shuffled: false,
+                            result,
+                        }
+                    },
+                    |m| m,
+                )
+            } else {
+                Task::none()
+            }
         }
         Message::PlayCollectionShuffled(id) => {
-            state.apply(Message::PlayCollectionShuffled(id));
-            spawn_playback_and_lyrics(state, false)
+            if state
+                .library
+                .find_collection(&id)
+                .is_some_and(|c| !c.tracks.is_empty())
+            {
+                state.apply(Message::PlayCollectionShuffled(id));
+                spawn_playback_and_lyrics(state, false)
+            } else if state.is_signed_in() {
+                let kind = state.library.infer_collection_kind(&id).to_owned();
+                let rt = Arc::clone(&state.runtime);
+                let lang = state.language.clone();
+                Task::perform(
+                    async move {
+                        let result = rt.page(&kind, &id, &lang).await;
+                        Message::CollectionPlayFetched {
+                            id,
+                            kind,
+                            shuffled: true,
+                            result,
+                        }
+                    },
+                    |m| m,
+                )
+            } else {
+                Task::none()
+            }
+        }
+        Message::CollectionPlayFetched {
+            id,
+            kind,
+            shuffled,
+            result,
+        } => {
+            let ok = result.is_ok();
+            state.apply(Message::CollectionPlayFetched {
+                id,
+                kind,
+                shuffled,
+                result,
+            });
+            if ok {
+                Task::batch([
+                    spawn_playback_and_lyrics(state, false),
+                    prefetch_visible_covers(state),
+                ])
+            } else {
+                Task::none()
+            }
         }
         Message::NextTrack => {
             state.apply(Message::NextTrack);

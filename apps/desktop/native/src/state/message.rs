@@ -3,15 +3,15 @@
 
 use std::time::Instant;
 
-use seaowcore::auth::AuthSnapshot;
+use seaowcore::auth::{AuthSnapshot, CdpCapturedSession};
 use seaowcore::catalog::model::{Entry, Lyrics, Page, PlaylistChoice, SearchResults};
 use seaowcore::connect::{
     ConnectDevicesResponse, ConnectWsEvent, PairClaimResult, PairCreateResult, TogetherWsEvent,
 };
 use seaowcore::runtime::ResolvedPlaybackSource;
 
-use super::navigation::{ExploreSection, LibraryFilterTab, SettingsSection, ViewRoute};
-use super::player::{DensityMode, DesktopPlayerTab, SanctuaryMediaMode};
+use super::navigation::{ExploreSection, HomeMood, LibraryFilterTab, SettingsSection, ViewRoute};
+use super::player::{DensityMode, DesktopPlayerTab, SanctuaryMediaMode, TrackItem};
 use crate::theme::ThemePreference;
 use crate::ui::artwork::DecodedCover;
 use crate::updater::RemoteUpdateOutcome;
@@ -23,6 +23,8 @@ pub enum Message {
     Navigate(ViewRoute),
     NavigateBack,
     NavigateForward,
+    SelectHomeMood(HomeMood),
+    SelectHeroSlide(usize),
     SelectExploreSection(ExploreSection),
     SelectLibraryTab(LibraryFilterTab),
     ToggleSidebarCollapse,
@@ -38,8 +40,7 @@ pub enum Message {
     // Auth & Onboarding (Zero-WebView2)
     StartGoogleSignIn,
     CancelGoogleSignIn,
-    GoogleSignInFinished(Result<String, String>),
-    ToggleOnboardingPairing,
+    GoogleSignInFinished(Result<CdpCapturedSession, String>),
     ToggleOnboardingManualImport,
     OpenBrowserSignIn,
     AuthCookieInputChanged(String),
@@ -85,6 +86,7 @@ pub enum Message {
     NextTrack,
     PrevTrack,
     PlayTrackById(String),
+    PlayTrackList(Vec<TrackItem>, usize),
     PlayTrackFromSearch(String),
     PlayCollectionById(String),
     PlayCollectionShuffled(String),
@@ -92,10 +94,12 @@ pub enum Message {
     AddTrackToQueue(String),
     SeekTo(f64),
     VolumeChanged(u8),
+    BoostVolume,
     ToggleMute,
     ToggleShuffle,
     CycleRepeat,
     RemoveQueueIndex(usize),
+    ClearUpcomingQueue,
     ToggleDockTab(DesktopPlayerTab),
     SelectDesktopTab(DesktopPlayerTab),
     ToggleExpandedSanctuary,
@@ -132,6 +136,12 @@ pub enum Message {
     CollectionLoaded {
         id: String,
         kind: String,
+        result: Result<Page, String>,
+    },
+    CollectionPlayFetched {
+        id: String,
+        kind: String,
+        shuffled: bool,
         result: Result<Page, String>,
     },
     LoadCollectionContinuation(String),

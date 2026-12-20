@@ -24,13 +24,18 @@ import java.util.concurrent.TimeUnit
  * Coil 3 request key representing a Seaow cover URL that resolves offline `.seao` v2 encrypted
  * covers strictly in RAM before falling back to allowlisted HTTPS artwork.
  */
-data class SeaoCoverRequest(val url: String)
+data class SeaoCoverRequest(
+    val url: String,
+    val targetPx: Int = AndroidArtworkPolicy.HIRES_ARTWORK_DIMENSION
+)
 
 /**
- * Custom Coil 3 [Fetcher] enforcing Seaow offline encryption and SSRF artwork invariants:
+ * Custom Coil 3 [Fetcher] enforcing Seaow offline encryption, 1080p Retina HD artwork upgrading,
+ * and SSRF artwork invariants:
  * 1. Attempts RAM-only decryption of `covers/<hash>.seao` via [SeaowRuntimeGateway.readOfflineCover]
- *    so downloaded tracks display crisp artwork offline without writing cleartext covers to disk.
- * 2. Falls back to HTTPS strictly when [AndroidArtworkPolicy.isAllowedUrl] accepts the URL.
+ *    using the original [SeaoCoverRequest.url] so downloaded tracks always hit offline cache.
+ * 2. Upgrades Google/YouTube CDN thumbnails to `1080×1080` HD via
+ *    [AndroidArtworkPolicy.upgradeCoverUrlHiRes] and falls back transparently to raw `url` on error.
  */
 class SeaoCoverFetcher(
     private val request: SeaoCoverRequest,
@@ -40,14 +45,14 @@ class SeaoCoverFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult {
-        val coverUrl = request.url.trim()
-        if (coverUrl.isEmpty()) {
+        val rawUrl = request.url.trim()
+        if (rawUrl.isEmpty()) {
             throw IOException("Empty cover URL")
         }
 
         // 1. Offline RAM-only `.seao` cover decryption first (zero network, zero disk cleartext)
         val offlineCover = runCatching {
-            runtimeProvider()?.readOfflineCover(coverUrl)
+            runtimeProvider()?.readOfflineCover(rawUrl)
         }.getOrNull()
         if (offlineCover != null && offlineCover.bytes.isNotEmpty()) {
             val buffer = Buffer().write(offlineCover.bytes)
@@ -58,14 +63,30 @@ class SeaoCoverFetcher(
             )
         }
 
-        // 2. Enforce SSRF-safe artwork host allowlist before touching the network
-        if (!AndroidArtworkPolicy.isAllowedUrl(coverUrl)) {
-            throw IOException("Blocked untrusted cover origin")
+        // 2. Try 1080p HD upgraded URL first (when targetPx > 0), with transparent fallback to rawUrl
+        val upgradedUrl = if (request.targetPx > 0) {
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(rawUrl, request.targetPx) ?: rawUrl
+        } else {
+            rawUrl
         }
 
+        if (upgradedUrl != rawUrl && AndroidArtworkPolicy.isAllowedUrl(upgradedUrl)) {
+            val upgradedResult = runCatching { fetchNetworkBytes(upgradedUrl) }.getOrNull()
+            if (upgradedResult != null) {
+                return upgradedResult
+            }
+        }
+
+        return fetchNetworkBytes(rawUrl)
+    }
+
+    private fun fetchNetworkBytes(targetUrl: String): SourceFetchResult {
+        if (!AndroidArtworkPolicy.isAllowedUrl(targetUrl)) {
+            throw IOException("Blocked untrusted cover origin")
+        }
         val httpReq = Request.Builder()
-            .url(coverUrl)
-            .header("User-Agent", "SeaowMusic/2.0 (Android)")
+            .url(targetUrl)
+            .header("User-Agent", "SeaowMusic/2.2 (Android)")
             .build()
         httpClient.newCall(httpReq).execute().use { response ->
             if (!response.isSuccessful) {
@@ -102,7 +123,7 @@ class SeaoCoverFetcher(
     }
 
     companion object {
-        private const val MAX_COVER_BYTES = 5 * 1024 * 1024
+        private const val MAX_COVER_BYTES = 8 * 1024 * 1024
     }
 }
 

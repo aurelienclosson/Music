@@ -251,9 +251,6 @@ impl AppState {
                     }
                 }
             }
-            Message::ToggleOnboardingPairing => {
-                self.onboarding.show_pairing_panel = !self.onboarding.show_pairing_panel;
-            }
             Message::ToggleOnboardingManualImport => {
                 self.onboarding.show_manual_import = !self.onboarding.show_manual_import;
             }
@@ -282,7 +279,6 @@ impl AppState {
                         self.onboarding.auth_error = None;
                         self.onboarding.show_switch_account_form = false;
                         self.onboarding.show_manual_import = false;
-                        self.onboarding.show_pairing_panel = false;
                         self.sync_auth_snapshot(snap);
                         self.refresh_offline_state();
                         self.refresh_for_you_now();

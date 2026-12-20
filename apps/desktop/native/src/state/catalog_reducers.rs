@@ -28,15 +28,30 @@ impl AppState {
             }
             Message::ExploreLoaded(section, res) => {
                 self.library.loading_explore = false;
-                if section == self.library.explore_section {
-                    match res {
-                        Ok(page) => {
-                            let shelves = page_to_shelves(&page);
-                            self.library.index_shelves(&shelves);
-                            self.library.explore_shelves = shelves;
-                            self.library.last_error = None;
+                match res {
+                    Ok(page) => {
+                        let shelves = page_to_shelves(&page);
+                        self.library.index_shelves(&shelves);
+                        match section {
+                            crate::state::navigation::ExploreSection::Explore => {
+                                self.library.explore_shelves = shelves;
+                            }
+                            crate::state::navigation::ExploreSection::NewReleases => {
+                                self.library.explore_new_shelves = shelves;
+                            }
+                            crate::state::navigation::ExploreSection::Charts => {
+                                self.library.explore_charts_shelves = shelves;
+                            }
+                            crate::state::navigation::ExploreSection::Podcasts => {
+                                self.library.podcasts_shelves = shelves;
+                            }
                         }
-                        Err(err) => self.library.last_error = Some(err),
+                        self.library.last_error = None;
+                    }
+                    Err(err) => {
+                        if section == self.library.explore_section {
+                            self.library.last_error = Some(err);
+                        }
                     }
                 }
             }
@@ -100,6 +115,28 @@ impl AppState {
                     }
                     Err(err) => self.library.last_error = Some(err),
                 }
+            }
+            Message::CollectionPlayFetched {
+                id,
+                kind,
+                shuffled,
+                result: Ok(page),
+            } => {
+                let card = page_to_collection(&kind, &id, &page);
+                self.library.index_collection(card.clone());
+                if !card.tracks.is_empty() {
+                    if shuffled {
+                        self.player.shuffle = true;
+                    }
+                    self.player.replace_queue(card.tracks, 0);
+                    if self.player.shuffle {
+                        self.smart_rerank_upcoming_queue();
+                    }
+                    self.prepare_active_track_playback();
+                }
+            }
+            Message::CollectionPlayFetched { result: Err(err), .. } => {
+                self.library.last_error = Some(err);
             }
             Message::CollectionContinuationLoaded { id, result } => {
                 self.library.loading_collection = false;

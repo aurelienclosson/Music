@@ -7,26 +7,28 @@
 //! - Renders crisp vector icons via `src/ui/icons.rs` and QR codes via `qrcode` + `Canvas`.
 
 use iced::mouse;
-use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
+use iced::widget::canvas::{Canvas, Frame, Geometry, Path, Program};
 use iced::widget::{
-    button, column, container, horizontal_space, mouse_area, row, scrollable, text, text_input,
-    Space,
+    button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text,
+    text_input, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Size, Theme};
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme,
+    Vector,
+};
 use qrcode::{Color as QrColor, QrCode};
 use seaowcore::connect::format_pair_code;
 
 use super::icons::{icon_rgb, Icon};
 use super::topbar::frameless_window_controls;
 use super::widgets::{
-    m3_card_style, m3_card_style_radius, m3_filled_button_style, m3_icon_button_style,
-    m3_outlined_button_style, m3_text_button_style, m3_tonal_button_style, search_input_style,
-    waveform_emblem, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL,
-    M3_SHAPE_MD, M3_SHAPE_XL,
+    m3_card_style, m3_filled_button_style, m3_icon_button_style, m3_outlined_button_style,
+    m3_text_button_style, m3_tonal_button_style, search_input_style, waveform_emblem, INTER_BOLD,
+    INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
 };
 use crate::state::navigation::SettingsSection;
 use crate::state::{AppState, Message};
-use crate::theme::rgb_to_iced;
+use crate::theme::{rgb_to_iced, Rgb};
 
 /// Pure-Rust GPU Canvas renderer for a QR matrix (`qrcode` crate) with a 2-module quiet zone.
 #[derive(Debug, Clone)]
@@ -321,16 +323,72 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
     col.into()
 }
 
-/// Full signed-out minimalist Material 3 Expressive welcome view (emblem only, zero brand text).
+/// Subtle warm top-center radial ambient glow matching 22h `LoginPage.svelte`.
+#[derive(Debug, Clone, Copy)]
+struct OnboardingAmbientGlow {
+    primary: Rgb,
+}
+
+impl Program<Message> for OnboardingAmbientGlow {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let center = Point::new(bounds.width * 0.5, 36.0);
+        let max_r = (bounds.width * 0.36).clamp(240.0, 420.0);
+        // 16 concentric translucent circles create a smooth `0.14 -> 0.0` radial ambient halo.
+        let rings = 16usize;
+        let per_ring_alpha = 0.14 / (rings as f32);
+        for idx in 0..rings {
+            let frac = 1.0 - (idx as f32) / (rings as f32);
+            let r = max_r * frac;
+            frame.fill(
+                &Path::circle(center, r),
+                rgb_to_iced(self.primary, per_ring_alpha),
+            );
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+fn feature_pill_chip<'a>(tokens: &'static crate::theme::DesignTokens, label: &'static str) -> Element<'a, Message> {
+    container(
+        text(label)
+            .size(11.5)
+            .font(INTER_MEDIUM)
+            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+    )
+    .padding([6, 14])
+    .style(move |_| container::Style {
+        background: Some(Background::Color(rgb_to_iced(
+            tokens.surface_container_low,
+            0.92,
+        ))),
+        border: Border {
+            radius: M3_SHAPE_FULL.into(),
+            width: 1.0,
+            color: rgb_to_iced(tokens.outline_variant, 0.72),
+        },
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// Minimalist frameless 22h `LoginPage` view (emblem only, zero brand text, single Google CTA pill).
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
     let ob = &state.onboarding;
 
-    let drag_spacer = mouse_area(
-        Space::with_width(Length::Fill).height(Length::Fixed(48.0)),
-    )
-    .on_press(Message::WindowDragStart);
+    let drag_spacer = mouse_area(Space::with_width(Length::Fill).height(Length::Fixed(48.0)))
+        .on_press(Message::WindowDragStart);
 
     let settings_btn = button(icon_rgb(Icon::Settings, 16.0, tokens.on_surface_variant))
         .on_press(Message::OpenSettings(SettingsSection::Appearance))
@@ -339,7 +397,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     let top_bar = container(
         row![
-            waveform_emblem(tokens, 26.0),
+            waveform_emblem(tokens, 24.0),
             drag_spacer,
             settings_btn,
             frameless_window_controls(
@@ -350,13 +408,36 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             ),
         ]
         .width(Length::Fill)
-        .padding([0, 12])
+        .padding([0, 14])
         .spacing(8)
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
     .height(Length::Fixed(48.0))
     .center_y(Length::Fixed(48.0));
+
+    let emblem_badge = container(waveform_emblem(tokens, 44.0))
+        .width(Length::Fixed(72.0))
+        .height(Length::Fixed(72.0))
+        .center_x(Length::Fixed(72.0))
+        .center_y(Length::Fixed(72.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(rgb_to_iced(
+                tokens.surface_container_high,
+                1.0,
+            ))),
+            border: Border {
+                radius: 22.0.into(),
+                width: 1.0,
+                color: rgb_to_iced(tokens.primary, 0.28),
+            },
+            shadow: Shadow {
+                color: rgb_to_iced(tokens.primary, if tokens.is_dark() { 0.22 } else { 0.14 }),
+                offset: Vector::new(0.0, 10.0),
+                blur_radius: 28.0,
+            },
+            ..container::Style::default()
+        });
 
     let google_cta: Element<'a, Message> = if ob.google_auth_in_progress {
         row![
@@ -365,17 +446,18 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                     icon_rgb(Icon::Refresh, 15.0, tokens.on_primary),
                     text(tr.onboarding_google_busy)
                         .size(13.5)
-                        .font(INTER_SEMIBOLD)
+                        .font(INTER_BOLD)
                         .color(rgb_to_iced(tokens.on_primary, 1.0)),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
             )
-            .width(Length::Fill)
-            .center_x(Length::Fill)
-            .padding([12, 18])
+            .width(Length::Fixed(248.0))
+            .height(Length::Fixed(48.0))
+            .center_x(Length::Fixed(248.0))
+            .center_y(Length::Fixed(48.0))
             .style(move |_| container::Style {
-                background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.80))),
+                background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.82))),
                 border: Border {
                     radius: M3_SHAPE_FULL.into(),
                     width: 0.0,
@@ -383,10 +465,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 },
                 ..container::Style::default()
             }),
-            button(text(tr.common_cancel).size(12.5).font(INTER_MEDIUM))
-                .on_press(Message::CancelGoogleSignIn)
-                .padding([12, 16])
-                .style(move |_, status| m3_outlined_button_style(tokens, status)),
+            button(
+                container(text(tr.common_cancel).size(12.5).font(INTER_SEMIBOLD))
+                    .center_y(Length::Fixed(48.0)),
+            )
+            .on_press(Message::CancelGoogleSignIn)
+            .height(Length::Fixed(48.0))
+            .padding([0, 18])
+            .style(move |_, status| m3_tonal_button_style(tokens, status)),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
@@ -400,17 +486,20 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         let mut btn = button(
             container(
                 row![
-                    icon_rgb(Icon::User, 16.0, tokens.on_primary),
+                    icon_rgb(Icon::User, 16.5, tokens.on_primary),
                     text(label).size(14).font(INTER_BOLD),
                 ]
-                .spacing(9)
+                .spacing(10)
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .center_x(Length::Fill),
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
         )
-        .width(Length::Fill)
-        .padding([13, 22])
+        .width(Length::Fixed(296.0))
+        .height(Length::Fixed(48.0))
+        .padding(0)
         .style(move |_, status| m3_filled_button_style(tokens, status));
         if !ob.auth_busy {
             btn = btn.on_press(Message::StartGoogleSignIn);
@@ -418,133 +507,117 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         btn.into()
     };
 
-    let divider_line = || {
-        container(Space::with_height(1.0))
-            .width(Length::Fill)
-            .height(Length::Fixed(1.0))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(rgb_to_iced(tokens.outline_variant, 0.85))),
-                ..container::Style::default()
-            })
-    };
-
-    let divider = row![
-        divider_line(),
-        text(tr.onboarding_or)
-            .size(11.5)
-            .font(INTER_MEDIUM)
-            .color(rgb_to_iced(tokens.outline, 1.0)),
-        divider_line(),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
-
-    let pair_chevron = if ob.show_pairing_panel {
-        Icon::ChevronDown
-    } else {
-        Icon::ChevronRight
-    };
-    let pair_toggle_btn = button(
-        row![
-            icon_rgb(Icon::Devices, 15.0, tokens.on_secondary_container),
-            text(tr.onboarding_pair_cta)
-                .size(13)
-                .font(INTER_SEMIBOLD)
-                .color(rgb_to_iced(tokens.on_secondary_container, 1.0)),
-            horizontal_space(),
-            icon_rgb(pair_chevron, 14.0, tokens.on_secondary_container),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .on_press(Message::ToggleOnboardingPairing)
-    .width(Length::Fill)
-    .padding([11, 18])
-    .style(move |_, status| m3_tonal_button_style(tokens, status));
-
-    let mut card_col = column![google_cta].spacing(14);
-    if let Some(status_msg) = &ob.google_status {
-        if !ob.google_auth_in_progress {
-            card_col = card_col.push(
-                text(status_msg.clone())
-                    .size(12)
-                    .font(INTER_MEDIUM)
-                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            );
-        }
-    }
-    if let Some(err) = &ob.auth_error {
-        card_col = card_col.push(
-            text(err.clone())
-                .size(12)
-                .font(INTER_MEDIUM)
-                .color(rgb_to_iced(tokens.error, 1.0)),
-        );
-    }
-    card_col = card_col.push(divider).push(pair_toggle_btn);
-    if ob.show_pairing_panel {
-        card_col = card_col.push(connect_pairing_card(state));
-    }
-
-    // M3 Expressive ExtraLarge (28px) elevated surface card (`surface_container`).
-    let primary_card = container(card_col)
-        .padding(26)
-        .width(Length::Fill)
-        .max_width(464.0)
-        .style(move |_| m3_card_style_radius(tokens, false, M3_SHAPE_XL));
-
-    let manual_link = button(
-        text(tr.onboarding_manual_link)
-            .size(12)
-            .font(INTER_MEDIUM)
-            .color(rgb_to_iced(tokens.on_surface_variant, 0.90)),
-    )
-    .on_press(Message::ToggleOnboardingManualImport)
-    .padding([6, 14])
-    .style(move |_, status| m3_text_button_style(tokens, status));
-
-    let mut center = column![
-        Space::with_height(18.0),
-        waveform_emblem(tokens, 54.0),
-        Space::with_height(4.0),
+    let mut stack_col = column![
+        emblem_badge,
+        Space::with_height(14.0),
         text(tr.onboarding_title)
-            .size(26)
+            .size(32)
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
         text(tr.onboarding_subtitle)
-            .size(13)
+            .size(14.5)
             .font(INTER_REGULAR)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-        Space::with_height(10.0),
-        primary_card,
-        manual_link,
     ]
-    .spacing(10)
-    .align_x(Alignment::Center)
-    .padding([12, 24]);
+    .spacing(8)
+    .max_width(440.0)
+    .align_x(Alignment::Center);
+
+    if let Some(err) = &ob.auth_error {
+        let err_banner = container(
+            text(err.clone())
+                .size(12.5)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.error, 1.0)),
+        )
+        .padding([10, 16])
+        .max_width(440.0)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(rgb_to_iced(tokens.error, 0.11))),
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: rgb_to_iced(tokens.error, 0.32),
+            },
+            ..container::Style::default()
+        });
+        stack_col = stack_col.push(Space::with_height(8.0)).push(err_banner);
+        if !ob.show_manual_import {
+            let fallback_btn = button(
+                row![
+                    text(tr.onboarding_manual_link)
+                        .size(11.5)
+                        .font(INTER_MEDIUM)
+                        .color(rgb_to_iced(tokens.on_surface_variant, 0.88)),
+                    icon_rgb(Icon::ChevronDown, 12.0, tokens.on_surface_variant),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::ToggleOnboardingManualImport)
+            .padding([4, 12])
+            .style(move |_, status| m3_text_button_style(tokens, status));
+            stack_col = stack_col.push(fallback_btn);
+        }
+    }
+
+    stack_col = stack_col.push(Space::with_height(16.0)).push(google_cta);
 
     if ob.show_manual_import {
         let manual_card = container(browser_cookie_form(state))
-            .padding(20)
+            .padding(18)
             .width(Length::Fill)
-            .max_width(464.0)
+            .max_width(440.0)
             .style(move |_| m3_card_style(tokens, false));
-        center = center.push(manual_card);
+        stack_col = stack_col.push(Space::with_height(10.0)).push(manual_card);
     }
 
+    let pills_row = row![
+        feature_pill_chip(tokens, tr.onboarding_pill_hifi),
+        feature_pill_chip(tokens, tr.onboarding_pill_offline),
+        feature_pill_chip(tokens, tr.onboarding_pill_lyrics),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    stack_col = stack_col.push(Space::with_height(18.0)).push(pills_row);
+
+    let stage_body: Element<'a, Message> = if ob.show_manual_import {
+        scrollable(
+            container(stack_col)
+                .width(Length::Fill)
+                .padding([24, 24])
+                .center_x(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    } else {
+        container(stack_col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0, 24])
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .into()
+    };
+
+    let glow_canvas: Element<'a, Message> = Canvas::new(OnboardingAmbientGlow {
+        primary: tokens.primary,
+    })
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
+
+    let foreground: Element<'a, Message> = column![top_bar, stage_body, Space::with_height(24.0)]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
+
     container(
-        column![
-            top_bar,
-            scrollable(
-                container(center)
-                    .width(Length::Fill)
-                    .center_x(Length::Fill)
-            )
+        stack![glow_canvas, foreground]
             .width(Length::Fill)
             .height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fill)

@@ -9,7 +9,7 @@ use seaowcore::catalog::model::{Kind, PlaylistChoice};
 use seaowcore::offline::seao;
 use seaowcore::ytm::LikeStatus;
 
-use super::navigation::ExploreSection;
+use super::navigation::{ExploreSection, HomeMood};
 use super::player::TrackItem;
 use crate::theme::CoverPaletteSamples;
 
@@ -120,7 +120,6 @@ pub enum OverlayModal {
 pub struct OnboardingState {
     pub google_auth_in_progress: bool,
     pub google_auth_cancel: Option<Arc<AtomicBool>>,
-    pub show_pairing_panel: bool,
     pub show_manual_import: bool,
     pub google_status: Option<String>,
     pub cookie_input: String,
@@ -139,10 +138,14 @@ pub struct OnboardingState {
 /// Complete live in-memory library & catalog cache (starts empty until hydrated by `SeaowRuntime`).
 #[derive(Debug, Clone)]
 pub struct LibraryState {
+    pub home_mood: HomeMood,
+    pub hero_slide: usize,
     pub for_you_now: Vec<TrackItem>,
     pub home_shelves: Vec<CatalogShelf>,
     pub explore_section: ExploreSection,
     pub explore_shelves: Vec<CatalogShelf>,
+    pub explore_new_shelves: Vec<CatalogShelf>,
+    pub explore_charts_shelves: Vec<CatalogShelf>,
     pub podcasts_shelves: Vec<CatalogShelf>,
     pub playlists: Vec<CollectionCard>,
     pub albums: Vec<CollectionCard>,
@@ -183,10 +186,14 @@ impl Default for LibraryState {
             65_536
         };
         Self {
+            home_mood: HomeMood::ForYou,
+            hero_slide: 0,
             for_you_now: Vec::new(),
             home_shelves: Vec::new(),
             explore_section: ExploreSection::Explore,
             explore_shelves: Vec::new(),
+            explore_new_shelves: Vec::new(),
+            explore_charts_shelves: Vec::new(),
             podcasts_shelves: Vec::new(),
             playlists: Vec::new(),
             albums: Vec::new(),
@@ -436,6 +443,8 @@ impl LibraryState {
             .home_shelves
             .iter()
             .chain(self.explore_shelves.iter())
+            .chain(self.explore_new_shelves.iter())
+            .chain(self.explore_charts_shelves.iter())
             .chain(self.podcasts_shelves.iter())
         {
             for entry in &shelf.entries {
