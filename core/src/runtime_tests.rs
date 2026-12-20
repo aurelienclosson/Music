@@ -75,6 +75,24 @@ async fn runtime_migrates_v1_identity_resolves_offline_first_and_purges_on_sign_
     rt.ytm().set_cached_page("home:en".into(), Page::default());
     assert!(rt.ytm().get_cached_page("home:en").is_some());
 
+    // Record local taste signal and verify taste.json persists inside local_dir.
+    rt.taste_record_signal(crate::taste::TasteSignal {
+        kind: crate::taste::TasteSignalKind::Completed,
+        track: crate::taste::TasteTrackCandidate {
+            id: "dQw4w9WgXcQ".into(),
+            title: "Never Gonna Give You Up".into(),
+            artist: "Rick Astley".into(),
+            album: "Whenever You Need Somebody".into(),
+            duration_secs: 213,
+            cover_url: None,
+        },
+        context: crate::taste::ListeningContext::new(10, false),
+        listened_secs: Some(213),
+        timestamp_secs: Some(1_760_000_000),
+    })
+    .unwrap();
+    assert!(local_dir.join("taste.json").exists());
+    assert_eq!(rt.taste().summary().total_signals, 1);
 
     let resolved = rt
         .resolve_audio("dQw4w9WgXcQ", Quality::High)
@@ -109,6 +127,8 @@ async fn runtime_migrates_v1_identity_resolves_offline_first_and_purges_on_sign_
     assert!(rt.offline_vault_key().is_none());
     assert!(rt.ytm().get_cached_page("home:en").is_none());
     assert!(!rt.offline().track_path("dQw4w9WgXcQ").exists());
+    assert!(!local_dir.join("taste.json").exists());
+    assert_eq!(rt.taste().summary().total_signals, 0);
     assert!(rt.resolve_audio("dQw4w9WgXcQ", Quality::High).await.is_err());
 
     let _ = fs::remove_dir_all(local_dir.parent().unwrap());
@@ -149,7 +169,23 @@ async fn runtime_account_switch_flushes_cache_resets_resolver_and_purges_old_vau
     write_encrypted_blob(&rt.offline().track_path("aliceTrack"), &key_a, b"audioA", "audio/webm")
         .unwrap();
     rt.ytm().set_cached_page("home:en".into(), Page::default());
+    rt.taste_record_signal(crate::taste::TasteSignal {
+        kind: crate::taste::TasteSignalKind::Liked,
+        track: crate::taste::TasteTrackCandidate {
+            id: "aliceTrack".into(),
+            title: "Alice Track".into(),
+            artist: "Alice Artist".into(),
+            album: String::new(),
+            duration_secs: 180,
+            cover_url: None,
+        },
+        context: crate::taste::ListeningContext::new(20, false),
+        listened_secs: None,
+        timestamp_secs: Some(1_760_000_000),
+    })
+    .unwrap();
     assert!(rt.offline().track_path("aliceTrack").exists());
+    assert!(local_dir.join("taste.json").exists());
 
     // Switch to Bob with a different authuser so vault key changes too.
     rt.auth()
@@ -169,6 +205,8 @@ async fn runtime_account_switch_flushes_cache_resets_resolver_and_purges_old_vau
     assert_eq!(rt.auth_snapshot().full_name, "Bob");
     assert!(rt.ytm().get_cached_page("home:en").is_none());
     assert!(!rt.offline().track_path("aliceTrack").exists());
+    assert!(!local_dir.join("taste.json").exists());
+    assert_eq!(rt.taste().summary().total_signals, 0);
 
     let _ = fs::remove_dir_all(local_dir.parent().unwrap());
 }

@@ -354,3 +354,118 @@ fn ffi_connect_ws_slot_live_loopback_welcome_send_and_poll_events() {
     let _ = server.join();
 }
 
+#[test]
+fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
+    let (local_dir, config_dir) = temp_runtime_dirs("taste");
+    let rt = FfiSeaowRuntime::open(
+        local_dir.to_string_lossy().into_owned(),
+        config_dir.to_string_lossy().into_owned(),
+    )
+    .expect("open FfiSeaowRuntime");
+
+    // Cold start For You Now must be empty JSON array.
+    let cold_shelf: Vec<Value> =
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+    assert!(cold_shelf.is_empty());
+
+    // Record 3 signals across two tracks to cross the cold-start threshold.
+    let fav_track = json!({
+        "id": "fav_1",
+        "title": "Instant Crush",
+        "artist": "Daft Punk",
+        "album": "Random Access Memories",
+        "durationSecs": 337
+    });
+    let skip_track = json!({
+        "id": "skip_1",
+        "title": "Noise Loop",
+        "artist": "Skip DJ",
+        "album": "Noise",
+        "durationSecs": 190
+    });
+
+    rt.taste_record_signal(
+        json!({
+            "kind": "completed",
+            "track": fav_track,
+            "context": { "hourOfDay": 9, "carOrBluetooth": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    rt.taste_record_signal(
+        json!({
+            "kind": "liked",
+            "track": fav_track,
+            "context": { "hourOfDay": 9, "carOrBluetooth": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for _ in 0..3 {
+        rt.taste_record_signal(
+            json!({
+                "kind": "fastSkip",
+                "track": skip_track,
+                "context": { "hourOfDay": 9, "carOrBluetooth": false }
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    assert!(local_dir.join("taste.json").exists());
+
+    // Smart Flow queue ranking prefers fav_1 over skip_1.
+    let ranked_json = rt
+        .taste_rank_queue_json(
+            json!([skip_track, fav_track]).to_string(),
+            None,
+            Vec::new(),
+            9,
+            false,
+        )
+        .unwrap();
+    let ranked: Vec<Value> = serde_json::from_str(&ranked_json).unwrap();
+    assert_eq!(ranked[0]["id"], "fav_1");
+    assert_eq!(ranked[1]["id"], "skip_1");
+
+    // Non-destructive search re-ranking promotes fav_1 and demotes chronically skipped skip_1.
+    let search_in = json!({
+        "entries": [
+            { "kind": "track", "id": "skip_1", "title": "Noise Loop", "artist": "Skip DJ" },
+            { "kind": "track", "id": "fav_1", "title": "Instant Crush", "artist": "Daft Punk" }
+        ]
+    });
+    let reranked: Value = serde_json::from_str(
+        &rt.taste_rerank_search_json(search_in.to_string(), 9, false)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reranked["entries"][0]["id"], "fav_1");
+    assert_eq!(reranked["entries"][1]["id"], "skip_1");
+
+    // Local For You Now shelf now returns fav_1 (excluding chronically skipped skip_1).
+    let warm_shelf: Vec<Value> =
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+    assert_eq!(warm_shelf.len(), 1);
+    assert_eq!(warm_shelf[0]["id"], "fav_1");
+
+    // Invalid JSON / empty track ID surface typed FfiCoreError variants.
+    assert!(matches!(
+        rt.taste_record_signal("{bad".into()),
+        Err(FfiCoreError::InvalidJson { .. })
+    ));
+    assert!(matches!(
+        rt.taste_record_signal(json!({"kind": "liked", "track": {"id": ""}}).to_string()),
+        Err(FfiCoreError::InvalidArgument { .. })
+    ));
+
+    // Explicit taste_reset removes taste.json and clears memory.
+    rt.taste_reset().unwrap();
+    assert!(!local_dir.join("taste.json").exists());
+    let reset_shelf: Vec<Value> =
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+    assert!(reset_shelf.is_empty());
+
+    let _ = fs::remove_dir_all(local_dir.parent().unwrap());
+}

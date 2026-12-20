@@ -37,6 +37,7 @@ use crate::offline::seao::is_safe_id;
 use crate::resolver::{InnerTubeStreamResolver, ResolvedVideoStream};
 use crate::sync::account_guard::SignOutOutcome;
 use crate::sync::lastfm_http::{LastFmCredentials, LastFmError, LastFmHttpClient, LastFmTrack};
+use crate::taste::{ListeningContext, TasteEngine, TasteSignal, TasteTrackCandidate};
 use crate::ytm::{LikeStatus, LyricsTrackMeta, YtmAuthHeaders, YtmAuthProvider, YtmClient};
 
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub struct SeaowRuntime {
     pub ytm: Arc<YtmClient>,
     pub resolver: Arc<InnerTubeStreamResolver>,
     pub offline: Arc<OfflineManager>,
+    pub taste: Arc<TasteEngine>,
     pub connect: Arc<ConnectClient>,
     pub lastfm: Arc<LastFmHttpClient>,
     pub local_dir: PathBuf,
@@ -132,6 +134,7 @@ impl SeaowRuntime {
         let ytm_auth: Arc<dyn YtmAuthProvider> = Arc::<AuthStore>::clone(&auth);
         let ytm = Arc::new(YtmClient::new(ytm_auth));
         let resolver = Arc::new(InnerTubeStreamResolver::new(Arc::clone(&auth)));
+        let taste = Arc::new(TasteEngine::open(local_dir.join("taste.json")));
         let connect = Arc::new(ConnectClient::new());
         let lastfm = Arc::new(LastFmHttpClient::new());
 
@@ -139,6 +142,7 @@ impl SeaowRuntime {
         let ytm_weak = Arc::downgrade(&ytm);
         let resolver_weak = Arc::downgrade(&resolver);
         let offline_weak = Arc::downgrade(&offline);
+        let taste_weak = Arc::downgrade(&taste);
 
         auth.on_session_event(Arc::new(move |event| match event {
             AuthSessionEvent::SignedIn { .. } | AuthSessionEvent::Refreshed { .. } => {
@@ -156,6 +160,9 @@ impl SeaowRuntime {
                 if let Some(r) = resolver_weak.upgrade() {
                     r.reset();
                 }
+                if let Some(t) = taste_weak.upgrade() {
+                    let _ = t.reset_and_delete();
+                }
                 if let Some(o) = offline_weak.upgrade() {
                     o.purge_all();
                     if let Some(a) = auth_weak.upgrade() {
@@ -170,6 +177,9 @@ impl SeaowRuntime {
                 if let Some(r) = resolver_weak.upgrade() {
                     r.reset();
                 }
+                if let Some(t) = taste_weak.upgrade() {
+                    let _ = t.reset_and_delete();
+                }
                 if let Some(o) = offline_weak.upgrade() {
                     o.set_vault_key(None);
                     o.purge_all();
@@ -182,6 +192,7 @@ impl SeaowRuntime {
             ytm,
             resolver,
             offline,
+            taste,
             connect,
             lastfm,
             local_dir,
@@ -194,6 +205,7 @@ impl SeaowRuntime {
     pub fn ytm(&self) -> &Arc<YtmClient> { &self.ytm }
     pub fn resolver(&self) -> &Arc<InnerTubeStreamResolver> { &self.resolver }
     pub fn offline(&self) -> &Arc<OfflineManager> { &self.offline }
+    pub fn taste(&self) -> &Arc<TasteEngine> { &self.taste }
     pub fn connect_client(&self) -> &Arc<ConnectClient> { &self.connect }
     pub fn lastfm(&self) -> &Arc<LastFmHttpClient> { &self.lastfm }
     pub fn local_dir(&self) -> &Path { &self.local_dir }
@@ -252,7 +264,12 @@ impl SeaowRuntime {
         self.ytm.playlist_tracks(id, lang, None).await
     }
     pub async fn search(&self, query: &str, lang: &str) -> Result<SearchResults, String> {
-        self.ytm.search(query, lang).await
+        let results = self.ytm.search(query, lang).await?;
+        Ok(self.taste.rerank_search_results_for_query(
+            results,
+            Some(query),
+            ListeningContext::now_utc(),
+        ))
     }
     pub async fn suggest(&self, query: &str, lang: &str) -> Result<Vec<String>, String> {
         self.ytm.suggest(query, lang).await
@@ -592,4 +609,22 @@ impl SeaowRuntime {
         self.lastfm.scrobble(creds, track, timestamp_secs).await
     }
 
+    // --- On-Device Smart Flow Taste Engine ---
+
+    pub fn taste_record_signal(&self, signal: TasteSignal) -> Result<(), String> {
+        self.taste.record_signal(signal)
+    }
+    pub fn taste_rank_queue(&self, candidates: &[TasteTrackCandidate], current_track_id: Option<&str>, recent_ids: &[String], ctx: ListeningContext) -> Vec<TasteTrackCandidate> {
+        self.taste.rank_shuffle_queue(candidates, current_track_id, recent_ids, ctx)
+    }
+    pub fn taste_pick_next(&self, candidates: &[TasteTrackCandidate], current_track_id: Option<&str>, recent_ids: &[String], ctx: ListeningContext) -> Option<TasteTrackCandidate> {
+        self.taste.pick_next_smart_track(candidates, current_track_id, recent_ids, ctx)
+    }
+    pub fn taste_rerank_search(&self, results: SearchResults, ctx: ListeningContext) -> SearchResults {
+        self.taste.rerank_search_results(results, ctx)
+    }
+    pub fn taste_for_you_now(&self, limit: usize, ctx: ListeningContext) -> Vec<TasteTrackCandidate> {
+        self.taste.build_for_you_now(limit, ctx)
+    }
+    pub fn taste_reset(&self) -> Result<(), String> { self.taste.reset_and_delete() }
 }

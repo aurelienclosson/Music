@@ -20,6 +20,7 @@ pub mod connect;
 pub mod offline;
 pub mod platform;
 pub mod runtime;
+mod runtime_taste;
 pub mod runtime_types;
 mod runtime_ws;
 
