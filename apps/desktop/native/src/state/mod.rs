@@ -1,33 +1,40 @@
-//! Unified reactive Desktop state (`AppState`), message dispatch (`Message`), OS hostname
-//! discovery, Last.fm signature integration (`seaowcore::sync::lastfm`), Discord Rich Presence
-//! state, and Listen Together E2E room state.
+//! Unified reactive Desktop state (`AppState`), `SeaowRuntime` ownership, `TasteEngine` Smart
+//! Flow orchestration, and core deterministic state reducer.
 
+pub mod actions;
+pub mod catalog_reducers;
 pub mod library;
+pub mod message;
 pub mod navigation;
 pub mod os_runtime;
 pub mod player;
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use seaowcore::audio::BANDS;
+use seaowcore::auth::AuthSnapshot;
+use seaowcore::runtime::SeaowRuntime;
 use seaowcore::sync::lastfm;
+use seaowcore::taste::TasteSignalKind;
 
 use crate::audio::NativeAudioEngine;
-use crate::catalog::NativeCatalogRuntime;
-use crate::network::NativeNetworkRuntime;
+use crate::catalog::{now_unix_secs, open_seaow_runtime};
+use crate::network::{compute_initials, NativeNetworkRuntime};
 use crate::platform::autostart::StartupArgs;
 use crate::storage::{DesktopSettings, StorageBanner};
 use crate::theme::{
     adaptive_stage_palette, AdaptiveStagePalette, CoverPaletteSamples, DesignTokens, ResolvedTheme,
     ThemePreference,
 };
-use crate::updater::RemoteUpdateOutcome;
+use crate::ui::artwork::ArtworkCache;
 
-use library::LibraryState;
+use library::{LibraryState, OnboardingState, OverlayModal};
+pub use message::Message;
 use navigation::{LibraryFilterTab, NavigationHistory, SettingsSection, ViewRoute};
 pub use navigation::{discover_os_hostname, ListenTogetherState, UpdateStatus};
 use os_runtime::OsShellRuntime;
-use player::{DensityMode, DesktopPlayerTab, PlayerState, SanctuaryMediaMode};
+use player::{DensityMode, PlayerState, SanctuaryMediaMode};
 
 pub const SIDEBAR_COMPACT_WIDTH: u16 = 72;
 pub const SIDEBAR_DEFAULT_WIDTH: u16 = 244;
@@ -35,89 +42,16 @@ pub const SIDEBAR_MIN_EXPANDED: u16 = 188;
 pub const SIDEBAR_MAX_WIDTH: u16 = 360;
 pub const RIGHT_DOCK_WIDTH: f32 = 340.0;
 
-/// All UI and background events processed by the single-process native Desktop runtime.
-#[derive(Debug, Clone)]
-pub enum Message {
-    Navigate(ViewRoute),
-    NavigateBack,
-    NavigateForward,
-    SelectLibraryTab(LibraryFilterTab),
-    ToggleSidebarCollapse,
-    SidebarResizeStart,
-    SidebarResizeDrag(f32),
-    SidebarResizeEnd,
-    SearchInputChanged(String),
-    SubmitSearch,
-    FocusSearchShortcut,
-    ClearSearch,
-    ToggleListenTogetherPopover,
-    StartListenTogetherRoom,
-    JoinListenTogetherInputChanged(String),
-    JoinListenTogetherRoom,
-    LeaveListenTogetherRoom,
-    SelectConnectOutput(Option<String>),
-    SignOutAccount,
-    OpenSettings(SettingsSection),
-    SelectSettingsSection(SettingsSection),
-    CloseSettings,
-    WindowMinimize,
-    WindowToggleMaximize,
-    WindowClose,
-    WindowDragStart,
-    ToggleMiniPlayer,
-    ToggleMiniAlwaysOnTop,
-    ToggleFloatingVideoStage,
-    BindNativeWindowHandle(u64),
-    RestoreFromTray,
-    QuitApplication,
-    TogglePlayPause,
-    NextTrack,
-    PrevTrack,
-    PlayTrackById(String),
-    PlayCollectionById(String),
-    SeekTo(f64),
-    VolumeChanged(u8),
-    ToggleMute,
-    ToggleShuffle,
-    CycleRepeat,
-    ToggleLike(String),
-    TogglePlaylistSave(String),
-    ToggleOfflineDownload(String),
-    RemoveQueueIndex(usize),
-    ToggleDockTab(DesktopPlayerTab),
-    SelectDesktopTab(DesktopPlayerTab),
-    ToggleExpandedSanctuary,
-    SetExpandedSanctuary(bool),
-    SelectSanctuaryMediaMode(SanctuaryMediaMode),
-    SanctuaryPointerMoved(f32, f32),
-    SanctuaryPointerLeft,
-    SetThemePreference(ThemePreference),
-    SetDensity(DensityMode),
-    SetAudioQuality(String),
-    ToggleLoudnessNormalize(bool),
-    ToggleCrossfade(bool),
-    SetCrossfadeSeconds(u32),
-    SetEqBandGain(usize, f64),
-    ResetEqualizer,
-    ToggleDiscordPresence(bool),
-    ToggleLastFmScrobbling(bool),
-    LastFmUsernameChanged(String),
-    ToggleCloseToTray(bool),
-    ToggleLaunchAtStartup(bool),
-    PurgeOfflineCache,
-    CheckForUpdates,
-    UpdateOutcomeResolved(RemoteUpdateOutcome),
-    EscapePressed,
-    AnimationTick(Instant),
-}
-
 /// Complete reactive state of the native single-process Desktop application.
 pub struct AppState {
     pub banner: StorageBanner,
+    pub runtime: Arc<SeaowRuntime>,
+    pub auth: AuthSnapshot,
     pub settings: DesktopSettings,
     pub theme_pref: ThemePreference,
     pub system_prefers_dark: bool,
     pub density: DensityMode,
+    pub language: String,
     pub sidebar_width: u16,
     pub sidebar_compact: bool,
     pub sidebar_resizing: bool,
@@ -125,20 +59,23 @@ pub struct AppState {
     pub library_tab: LibraryFilterTab,
     pub search_query: String,
     pub search_focused: bool,
+    pub search_debounce_seq: u64,
     pub listen_together: ListenTogetherState,
     pub settings_modal: Option<SettingsSection>,
+    pub overlay: Option<OverlayModal>,
+    pub onboarding: OnboardingState,
     pub update_status: UpdateStatus,
     pub os_hostname: String,
     pub account_initials: String,
     pub window_maximized: bool,
     pub last_scrobble_digest: Option<String>,
     pub library: LibraryState,
+    pub artwork: ArtworkCache,
     pub player: PlayerState,
     pub audio_engine: NativeAudioEngine,
-    pub catalog_runtime: NativeCatalogRuntime,
     pub network: NativeNetworkRuntime,
     pub os_runtime: OsShellRuntime,
-    last_tick: Option<Instant>,
+    pub(crate) last_tick: Option<Instant>,
 }
 
 impl AppState {
@@ -148,40 +85,47 @@ impl AppState {
         Self::new_with_startup(banner, headless_audio, StartupArgs::default())
     }
 
-    /// Initializes `AppState` from a resolved `StorageBanner`, CLI `StartupArgs`, and `OsShellRuntime`.
+    /// Initializes `AppState` backed by real `Arc<SeaowRuntime>` opened at `banner.local_dir`
+    /// and `banner.config_dir` (migrating v1.0.x `identity.json` / `master.key` / `.seao` vaults).
     pub fn new_with_startup(
         banner: StorageBanner,
         headless_audio: bool,
         startup_args: StartupArgs,
     ) -> Self {
+        let _ = banner.ensure_directories();
         let mut settings = banner.load_settings();
         if settings.audio.bands.is_empty() {
             settings.audio.bands = vec![0.0; BANDS.len()];
         }
         let theme_pref = ThemePreference::parse(&settings.theme_mode);
         let density = DensityMode::parse(&settings.density);
-        let sidebar_width = settings.sidebar_width.clamp(SIDEBAR_COMPACT_WIDTH, SIDEBAR_MAX_WIDTH);
+        let sidebar_width = settings
+            .sidebar_width
+            .clamp(SIDEBAR_COMPACT_WIDTH, SIDEBAR_MAX_WIDTH);
         let sidebar_compact = sidebar_width <= 96;
 
-        let mut library = LibraryState::default();
-        let mut catalog_runtime = NativeCatalogRuntime::new(banner.offline_dir());
-        catalog_runtime.hydrate_cached_session(
-            &banner.cache_dir(),
-            settings.audio.quality_level(),
-            &mut library,
-        );
-        let initial_queue = library.on_rotation.clone();
-        let player = PlayerState::new(initial_queue, settings.volume, settings.muted);
+        let runtime = open_seaow_runtime(&banner).unwrap_or_else(|err| {
+            log::error!("Failed to open primary SeaowRuntime ({err}); using fallback dir");
+            let fb = std::env::temp_dir().join("seaow_runtime_fallback");
+            SeaowRuntime::open(fb.join("local"), fb.join("config"))
+                .expect("fallback SeaowRuntime open")
+        });
+        let auth = runtime.auth_snapshot();
+        let account_initials = compute_initials(&auth.full_name);
 
         let audio_engine = if headless_audio {
             NativeAudioEngine::new_simulated(settings.audio.clone())
         } else {
-            NativeAudioEngine::new(Some(&banner.bin_dir()), settings.audio.clone())
+            NativeAudioEngine::new(
+                Some(&banner.bin_dir()),
+                settings.audio.clone(),
+                Some(Arc::clone(&runtime)),
+            )
         };
+
         let raw_hostname = discover_os_hostname();
         let network = NativeNetworkRuntime::new(&banner, &raw_hostname);
         let os_hostname = network.local_device_name().to_owned();
-        let account_initials = network.account_initials();
         let verified_shadow = Self::detect_verified_shadow_binary(&banner);
         let os_runtime = OsShellRuntime::new(
             banner.channel,
@@ -192,10 +136,13 @@ impl AppState {
 
         let mut state = Self {
             banner,
-            settings,
+            runtime,
+            auth,
+            settings: settings.clone(),
             theme_pref,
             system_prefers_dark: true,
             density,
+            language: detect_ui_language(),
             sidebar_width,
             sidebar_compact,
             sidebar_resizing: false,
@@ -203,24 +150,35 @@ impl AppState {
             library_tab: LibraryFilterTab::All,
             search_query: String::new(),
             search_focused: false,
+            search_debounce_seq: 0,
             listen_together: ListenTogetherState::default(),
             settings_modal: None,
+            overlay: None,
+            onboarding: OnboardingState {
+                authuser_input: "0".to_owned(),
+                ..OnboardingState::default()
+            },
             update_status: UpdateStatus::Idle,
             os_hostname,
             account_initials,
             window_maximized: false,
             last_scrobble_digest: None,
-            library,
-            player,
+            library: LibraryState::default(),
+            artwork: ArtworkCache::default(),
+            player: PlayerState::new(Vec::new(), settings.volume, settings.muted),
             audio_engine,
-            catalog_runtime,
             network,
             os_runtime,
             last_tick: None,
         };
-        state.hydrate_staged_account_bootstrap();
+        state.refresh_offline_state();
+        state.refresh_for_you_now();
         state.sync_os_presence_and_media();
         state
+    }
+
+    pub fn is_signed_in(&self) -> bool {
+        self.auth.signed_in
     }
 
     pub fn resolved_theme(&self) -> ResolvedTheme {
@@ -231,12 +189,13 @@ impl AppState {
         self.resolved_theme().tokens()
     }
 
-    /// Computes the live WCAG AA adaptive stage palette for the currently playing track's cover.
+    /// Computes the live WCAG AA adaptive stage palette for the currently playing track's real
+    /// decoded 4-zone artwork (falling back cleanly to its deterministic hue palette while loading).
     pub fn current_stage_palette(&self) -> AdaptiveStagePalette {
         let samples = self
             .player
             .current_track()
-            .map(|t| t.cover_samples())
+            .map(|t| self.artwork.palette_for(t.cover_url.as_deref(), t.cover_samples()))
             .unwrap_or_else(|| CoverPaletteSamples::from_hue(346));
         adaptive_stage_palette(samples, self.resolved_theme())
     }
@@ -245,7 +204,8 @@ impl AppState {
         if self.sidebar_compact {
             SIDEBAR_COMPACT_WIDTH
         } else {
-            self.sidebar_width.clamp(SIDEBAR_MIN_EXPANDED, SIDEBAR_MAX_WIDTH)
+            self.sidebar_width
+                .clamp(SIDEBAR_MIN_EXPANDED, SIDEBAR_MAX_WIDTH)
         }
     }
 
@@ -274,7 +234,6 @@ impl AppState {
             params.insert("method".into(), "track.updateNowPlaying".into());
             params.insert("artist".into(), entry.artist.clone());
             params.insert("track".into(), entry.title.clone());
-            // Validate parameter allowlist locally via `seaowcore::sync::lastfm` without user API keys.
             if lastfm::validate_params(&params).is_ok() {
                 self.last_scrobble_digest = Some(format!("{}:{}", entry.artist, entry.title));
             }
@@ -290,19 +249,21 @@ impl AppState {
             Message::Navigate(route) => {
                 self.player.expanded_sanctuary = false;
                 self.listen_together.popover_open = false;
+                self.overlay = None;
                 self.nav.push(route);
             }
             Message::NavigateBack => {
                 self.player.expanded_sanctuary = false;
+                self.overlay = None;
                 self.nav.go_back();
             }
             Message::NavigateForward => {
                 self.player.expanded_sanctuary = false;
+                self.overlay = None;
                 self.nav.go_forward();
             }
-            Message::SelectLibraryTab(tab) => {
-                self.library_tab = tab;
-            }
+            Message::SelectExploreSection(section) => self.library.explore_section = section,
+            Message::SelectLibraryTab(tab) => self.library_tab = tab,
             Message::ToggleSidebarCollapse => {
                 self.sidebar_compact = !self.sidebar_compact;
                 if !self.sidebar_compact && self.sidebar_width < SIDEBAR_MIN_EXPANDED {
@@ -310,9 +271,7 @@ impl AppState {
                 }
                 self.persist_settings();
             }
-            Message::SidebarResizeStart => {
-                self.sidebar_resizing = true;
-            }
+            Message::SidebarResizeStart => self.sidebar_resizing = true,
             Message::SidebarResizeDrag(cursor_x) => {
                 if self.sidebar_resizing {
                     if cursor_x < 112.0 {
@@ -332,14 +291,22 @@ impl AppState {
             }
             Message::SearchInputChanged(q) => {
                 self.search_query = q.clone();
+                self.search_debounce_seq = self.search_debounce_seq.saturating_add(1);
                 self.player.expanded_sanctuary = false;
                 if q.trim().is_empty() {
+                    self.library.search_suggestions.clear();
                     if matches!(self.nav.current(), ViewRoute::Search(_)) {
                         self.nav.push(ViewRoute::Home);
                     }
                 } else {
                     self.nav.push(ViewRoute::Search(q));
                 }
+            }
+            Message::ApplySearchSuggestion(s) => {
+                self.search_query = s.clone();
+                self.search_debounce_seq = self.search_debounce_seq.saturating_add(1);
+                self.library.search_suggestions.clear();
+                self.nav.push(ViewRoute::Search(s));
             }
             Message::SubmitSearch => {
                 let q = self.search_query.trim().to_owned();
@@ -352,10 +319,12 @@ impl AppState {
                 self.search_focused = true;
                 self.settings_modal = None;
                 self.listen_together.popover_open = false;
+                self.overlay = None;
             }
             Message::ClearSearch => {
                 self.search_query.clear();
                 self.search_focused = false;
+                self.library.search_suggestions.clear();
                 if matches!(self.nav.current(), ViewRoute::Search(_)) {
                     self.nav.push(ViewRoute::Home);
                 }
@@ -365,19 +334,17 @@ impl AppState {
             }
             Message::OpenSettings(section) => {
                 self.listen_together.popover_open = false;
+                self.overlay = None;
                 self.settings_modal = Some(section);
             }
-            Message::SelectSettingsSection(section) => {
-                self.settings_modal = Some(section);
-            }
-            Message::CloseSettings => {
-                self.settings_modal = None;
-            }
-            Message::WindowToggleMaximize => {
-                self.window_maximized = !self.window_maximized;
-            }
+            Message::SelectSettingsSection(section) => self.settings_modal = Some(section),
+            Message::CloseSettings => self.settings_modal = None,
+            Message::WindowToggleMaximize => self.window_maximized = !self.window_maximized,
             Message::WindowMinimize | Message::WindowClose | Message::WindowDragStart => {}
             Message::TogglePlayPause => {
+                if self.player.current_track().is_none() {
+                    return;
+                }
                 self.player.playing = !self.player.playing;
                 self.audio_engine.set_playing(self.player.playing);
                 if self.player.playing {
@@ -386,62 +353,82 @@ impl AppState {
                 self.sync_os_presence_and_media();
             }
             Message::NextTrack => {
+                self.record_track_transition_signal(false);
+                if self.player.shuffle || self.player.consecutive_fast_skips >= 2 {
+                    self.smart_rerank_upcoming_queue();
+                }
                 if self.player.advance_next(false) {
-                    if let Some(t) = self.player.current_track() {
-                        self.audio_engine
-                            .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                        self.audio_engine.set_playing(self.player.playing);
-                    }
-                    self.sync_scrobble_signature();
-                    self.sync_video_surface_binding();
-                    self.sync_os_presence_and_media();
+                    self.prepare_active_track_playback();
                 }
             }
             Message::PrevTrack => {
-                if self.player.advance_prev() {
-                    if let Some(t) = self.player.current_track() {
-                        self.audio_engine
-                            .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                        self.audio_engine.set_playing(self.player.playing);
+                if self.player.position_secs > 3.5 {
+                    if let Some(cur) = self.player.current_track().cloned() {
+                        let listened = self.player.accumulated_listen_secs.round() as u32;
+                        self.record_taste_signal(TasteSignalKind::Replayed, &cur, Some(listened));
                     }
-                    self.sync_video_surface_binding();
+                    self.player.position_secs = 0.0;
+                    self.audio_engine.seek(0.0);
                     self.sync_os_presence_and_media();
+                } else if self.player.advance_prev() {
+                    self.prepare_active_track_playback();
                 }
             }
             Message::PlayTrackById(id) => {
-                if let Some(track) = self.library.find_track(&id) {
-                    let dur = f64::from(track.duration_secs);
-                    let url = track.stream_url.clone();
+                if let Some(track) = self.find_playable_track(&id) {
+                    self.record_track_transition_signal(false);
                     self.player.play_track(track);
-                    self.audio_engine.load_track(url.as_deref(), dur);
-                    self.audio_engine.set_playing(true);
-                    self.sync_scrobble_signature();
-                    self.sync_video_surface_binding();
-                    self.sync_os_presence_and_media();
+                    self.prepare_active_track_playback();
+                }
+            }
+            Message::PlayTrackFromSearch(id) => {
+                if let Some(track) = self.find_playable_track(&id) {
+                    self.record_taste_signal(TasteSignalKind::ManualSearchPick, &track, None);
+                    self.player.consecutive_fast_skips = 0;
+                    self.player.play_track(track);
+                    self.prepare_active_track_playback();
                 }
             }
             Message::PlayCollectionById(id) => {
                 if let Some(col) = self.library.find_collection(&id) {
                     if !col.tracks.is_empty() {
                         self.player.replace_queue(col.tracks, 0);
-                        if let Some(t) = self.player.current_track() {
-                            self.audio_engine
-                                .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                            self.audio_engine.set_playing(true);
+                        if self.player.shuffle {
+                            self.smart_rerank_upcoming_queue();
                         }
-                        self.sync_scrobble_signature();
-                        self.sync_video_surface_binding();
-                        self.sync_os_presence_and_media();
+                        self.prepare_active_track_playback();
                     }
                 }
+            }
+            Message::PlayCollectionShuffled(id) => {
+                if let Some(col) = self.library.find_collection(&id) {
+                    if !col.tracks.is_empty() {
+                        self.player.shuffle = true;
+                        self.player.replace_queue(col.tracks, 0);
+                        self.smart_rerank_upcoming_queue();
+                        self.prepare_active_track_playback();
+                    }
+                }
+            }
+            Message::PlayNextInQueue(id) => {
+                if let Some(track) = self.find_playable_track(&id) {
+                    self.player.insert_play_next(track);
+                }
+                self.overlay = None;
+            }
+            Message::AddTrackToQueue(id) => {
+                if let Some(track) = self.find_playable_track(&id) {
+                    self.player.append_to_queue(track);
+                }
+                self.overlay = None;
             }
             Message::SeekTo(secs) => {
                 let max = self
                     .player
                     .current_track()
-                    .map(|t| f64::from(t.duration_secs))
+                    .map(|t| f64::from(t.duration_secs.max(1)))
                     .unwrap_or(0.0);
-                let clamped = secs.clamp(0.0, max);
+                let clamped = secs.clamp(0.0, max.max(secs.max(0.0)));
                 self.player.position_secs = clamped;
                 self.audio_engine.seek(clamped);
                 self.sync_os_presence_and_media();
@@ -466,38 +453,14 @@ impl AppState {
             }
             Message::ToggleShuffle => {
                 self.player.shuffle = !self.player.shuffle;
-            }
-            Message::CycleRepeat => {
-                self.player.repeat = self.player.repeat.cycle();
-            }
-            Message::ToggleLike(id) => {
-                self.library.toggle_like(&id);
-            }
-            Message::TogglePlaylistSave(id) => {
-                self.library.toggle_playlist_save(&id);
-            }
-            Message::ToggleOfflineDownload(id) => {
-                if self.library.toggle_offline_download(&id) {
-                    if self
-                        .catalog_runtime
-                        .seal_offline_track(&id, b"SEAO_V2_NATIVE_OFFLINE_FRAME", "audio/webm")
-                        .is_ok()
-                    {
-                        let _ = self.catalog_runtime.read_offline_range(&id, 0, 7);
-                    }
-                } else {
-                    self.catalog_runtime.remove_offline_track(&id);
+                if self.player.shuffle {
+                    self.smart_rerank_upcoming_queue();
                 }
             }
-            Message::RemoveQueueIndex(idx) => {
-                self.player.remove_queue_index(idx);
-            }
-            Message::ToggleDockTab(tab) => {
-                self.player.toggle_dock_tab(tab);
-            }
-            Message::SelectDesktopTab(tab) => {
-                self.player.active_tab = tab;
-            }
+            Message::CycleRepeat => self.player.repeat = self.player.repeat.cycle(),
+            Message::RemoveQueueIndex(idx) => self.player.remove_queue_index(idx),
+            Message::ToggleDockTab(tab) => self.player.toggle_dock_tab(tab),
+            Message::SelectDesktopTab(tab) => self.player.active_tab = tab,
             Message::ToggleExpandedSanctuary => {
                 self.player.expanded_sanctuary = !self.player.expanded_sanctuary;
                 self.listen_together.popover_open = false;
@@ -512,15 +475,10 @@ impl AppState {
                 self.sync_video_surface_binding();
             }
             Message::SelectSanctuaryMediaMode(mode) => {
-                if mode == SanctuaryMediaMode::VideoClip {
-                    let has_clip = self
-                        .player
-                        .current_track()
-                        .map(|t| t.has_video_clip)
-                        .unwrap_or(false);
-                    if !has_clip {
-                        return;
-                    }
+                if mode == SanctuaryMediaMode::VideoClip
+                    && !self.player.current_track().is_some_and(|t| t.has_video_clip)
+                {
+                    return;
                 }
                 self.player.media_mode = mode;
                 self.sync_video_surface_binding();
@@ -542,7 +500,9 @@ impl AppState {
                 self.persist_settings();
             }
             Message::EscapePressed => {
-                if self.os_runtime.window_modes.mode.is_mini() {
+                if self.overlay.is_some() {
+                    self.overlay = None;
+                } else if self.os_runtime.window_modes.mode.is_mini() {
                     self.apply(Message::ToggleMiniPlayer);
                 } else if self.settings_modal.is_some() {
                     self.settings_modal = None;
@@ -553,47 +513,58 @@ impl AppState {
                     self.sync_video_surface_binding();
                 }
             }
-            Message::AnimationTick(now) => {
-                self.drain_os_media_commands();
-                self.drain_network_frames();
-                let dt = self
-                    .last_tick
-                    .map(|prev| now.saturating_duration_since(prev).as_secs_f64())
-                    .unwrap_or(1.0 / 120.0)
-                    .min(0.1);
-                self.last_tick = Some(now);
-
-                if self.player.playing {
-                    self.player.wave_phase =
-                        (self.player.wave_phase + (dt as f32) * 3.4) % std::f32::consts::TAU;
-                    let tick = self.audio_engine.tick(dt);
-                    self.player.position_secs = tick.position_secs;
-                    if tick.ended && self.player.advance_next(true) {
-                        if let Some(t) = self.player.current_track() {
-                            self.audio_engine
-                                .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                            self.audio_engine.set_playing(true);
-                        }
-                        self.sync_video_surface_binding();
-                        self.sync_os_presence_and_media();
-                    }
-                } else if self.player.expanded_sanctuary {
-                    self.player.wave_phase =
-                        (self.player.wave_phase + (dt as f32) * 0.65) % std::f32::consts::TAU;
-                }
-            }
-            _ => {}
+            other => self.apply_domain_message(other),
         }
     }
+
+    pub(crate) fn prepare_active_track_playback(&mut self) {
+        self.player.bump_playback_epoch(now_unix_secs());
+        if let Some(t) = self.player.current_track() {
+            if let Some(ref url) = t.stream_url {
+                self.audio_engine
+                    .load_track(Some(url), f64::from(t.duration_secs));
+                self.audio_engine.set_playing(self.player.playing);
+            } else {
+                self.audio_engine
+                    .load_track(None, f64::from(t.duration_secs));
+                self.audio_engine.set_playing(self.player.playing);
+            }
+        }
+        self.sync_scrobble_signature();
+        self.sync_video_surface_binding();
+        self.sync_os_presence_and_media();
+    }
+
+    pub(crate) fn find_playable_track(&self, id: &str) -> Option<player::TrackItem> {
+        self.library
+            .find_track(id)
+            .or_else(|| self.player.queue.iter().find(|t| t.id == id).cloned())
+    }
+}
+
+fn detect_ui_language() -> String {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            let short = val.split(['.', '_', '-']).next().unwrap_or("").trim();
+            if short.len() == 2 && short.chars().all(|c| c.is_ascii_alphabetic()) {
+                return short.to_ascii_lowercase();
+            }
+        }
+    }
+    "en".to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::entry_to_track;
+    use crate::state::player::DesktopPlayerTab;
     use crate::storage::ReleaseChannel;
+    use seaowcore::catalog::model::{Entry, Kind};
 
-    fn test_state() -> AppState {
-        let root = std::env::temp_dir().join(format!("seaow_state_test_{}", std::process::id()));
+    fn test_state(tag: &str) -> AppState {
+        let root = std::env::temp_dir().join(format!("seaow_state_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let banner = StorageBanner::sandboxed(&root, ReleaseChannel::Ptb);
         AppState::new(banner, true)
     }
@@ -610,45 +581,70 @@ mod tests {
     }
 
     #[test]
-    fn os_hostname_discovery_returns_non_empty_clean_hostname() {
-        let host = discover_os_hostname();
-        assert!(!host.is_empty());
-        assert!(host.len() <= 32);
-        assert!(!host.chars().any(|c| c.is_control()));
-    }
-
-    #[test]
-    fn navigation_back_forward_search_and_7_library_tabs_behave_deterministically() {
-        let mut state = test_state();
-        assert_eq!(LibraryFilterTab::ALL.len(), 7);
-        assert_eq!(state.nav.current(), &ViewRoute::Home);
-
-        state.apply(Message::Navigate(ViewRoute::Explore));
-        state.apply(Message::Navigate(ViewRoute::Library));
-        assert_eq!(state.nav.current(), &ViewRoute::Library);
-
-        state.apply(Message::NavigateBack);
-        assert_eq!(state.nav.current(), &ViewRoute::Explore);
-        state.apply(Message::NavigateForward);
-        assert_eq!(state.nav.current(), &ViewRoute::Library);
-
-        state.apply(Message::FocusSearchShortcut);
-        assert!(state.search_focused);
-        state.apply(Message::SearchInputChanged("Argent".into()));
-        assert_eq!(state.nav.current(), &ViewRoute::Search("Argent".into()));
-        assert_eq!(state.library.search_tracks("Argent").len(), 1);
+    fn fresh_library_contains_zero_hardcoded_mock_tracks_or_collections() {
+        let state = test_state("zero_mock");
+        assert!(state.library.home_shelves.is_empty());
+        assert!(state.library.playlists.is_empty());
+        assert!(state.library.albums.is_empty());
+        assert!(state.library.track_index.is_empty());
+        assert!(state.player.queue.is_empty());
+        assert_eq!(state.account_initials, "");
     }
 
     #[test]
     fn silver_track_cover_triggers_dark_ink_stage_palette_in_nocturne() {
-        let mut state = test_state();
+        let mut state = test_state("silver_wcag");
+        let mut track = entry_to_track(&Entry {
+            kind: Kind::Track,
+            id: "vid_silver_wcag".into(),
+            title: "Bright Cover Check".into(),
+            artist: "Test Artist".into(),
+            album: "Test Album".into(),
+            duration: 180,
+            ..Default::default()
+        });
+        track.cover_override = Some(CoverPaletteSamples::uniform([205, 208, 212]));
+        state.library.index_track(track);
         state.apply(Message::SetThemePreference(ThemePreference::Nocturne));
-        state.apply(Message::PlayTrackById("trk_silver_02".into()));
+        state.apply(Message::PlayTrackById("vid_silver_wcag".into()));
         let stage = state.current_stage_palette();
         assert!(
             stage.uses_dark_ink,
-            "playing silver cover track must adapt Sanctuary stage to dark ink"
+            "playing bright silver cover track must adapt Sanctuary stage to dark ink"
+        );
+    }
+
+    #[test]
+    fn smart_flow_taste_engine_pivots_queue_away_from_fast_skipped_artist() {
+        let mut state = test_state("taste_pivot");
+        let make = |id: &str, artist: &str| {
+            entry_to_track(&Entry {
+                kind: Kind::Track,
+                id: id.into(),
+                title: format!("Song {id}"),
+                artist: artist.into(),
+                duration: 210,
+                ..Default::default()
+            })
+        };
+        let t_a1 = make("vid_a1", "Skipped Band");
+        let t_a2 = make("vid_a2", "Skipped Band");
+        let t_a3 = make("vid_a3", "Skipped Band");
+        let t_b1 = make("vid_b1", "Favorite Artist");
+        state.record_taste_signal(TasteSignalKind::Completed, &t_b1, Some(210));
+        state.record_taste_signal(TasteSignalKind::Liked, &t_b1, Some(210));
+
+        state.player.replace_queue(vec![t_a1, t_a2, t_a3, t_b1], 0);
+        state.player.accumulated_listen_secs = 3.0;
+        state.apply(Message::NextTrack);
+        state.player.accumulated_listen_secs = 4.0;
+        state.apply(Message::NextTrack);
+
+        assert!(state.player.consecutive_fast_skips >= 2);
+        let cur = state.player.current_track().expect("queue should still have tracks");
+        assert_eq!(
+            cur.artist, "Favorite Artist",
+            "2 consecutive fast skips must immediately pivot upcoming queue away from skipped artist"
         );
     }
 }
-

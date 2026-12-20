@@ -1,9 +1,10 @@
 //! Native single-process desktop entry point for Seaow Music (`seaowdesktop` / `seaowmusic`).
 //!
-//! Enforces strict `Seaow/<channel>` single-banner directory confinement, kernel-backed
-//! single-instance locking (`Seaow/<channel>/instance.lock`), scrubbed panic & diagnostics logging
-//! (`Seaow/<channel>/logs/desktop_native.log`), and launches the pure-Rust GPU-accelerated `iced`
-//! application with zero WebView2, zero Chromium, zero Deno, and zero Crashpad processes.
+//! Enforces strict `Seaow/<channel>` single-banner directory confinement, Minisign-verified shadow
+//! binary boot delegation (`updater::maybe_delegate_to_shadow_bin`), kernel-backed single-instance
+//! locking (`Seaow/<channel>/instance.lock`), bundled static `Inter` typography, decoded OS window
+//! icon, scrubbed diagnostics logging, and launches the pure-Rust GPU-accelerated `iced` app with
+//! zero WebView2, zero Chromium, zero Deno, and zero yt-dlp processes.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -19,7 +20,7 @@ mod updater;
 
 use std::sync::OnceLock;
 
-use iced::{window, Size};
+use iced::{window, Size, Task};
 
 use audio::mpv_ffi::scrub_diagnostic;
 use platform::autostart::StartupArgs;
@@ -29,9 +30,14 @@ use platform::window_modes::WindowMode;
 use state::AppState;
 use storage::{ReleaseChannel, SingleInstanceGuard, StorageBanner};
 
+const INTER_REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/inter_regular.ttf");
+const INTER_MEDIUM_TTF: &[u8] = include_bytes!("../assets/fonts/inter_medium.ttf");
+const INTER_SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/inter_semibold.ttf");
+const INTER_BOLD_TTF: &[u8] = include_bytes!("../assets/fonts/inter_bold.ttf");
+
 static DIAGNOSTIC_BANNER: OnceLock<StorageBanner> = OnceLock::new();
 
-/// Minimal zero-allocation logger forwarding scrubbed diagnostics to `Seaow/<channel>/logs/`.
+/// Minimal logger forwarding scrubbed diagnostics to `Seaow/<channel>/logs/desktop_native.log`.
 struct ConfinedBannerLogger;
 
 static CONFINED_LOGGER: ConfinedBannerLogger = ConfinedBannerLogger;
@@ -68,18 +74,21 @@ fn install_confined_diagnostics(banner: &StorageBanner) {
 }
 
 fn load_window_icon() -> Option<window::Icon> {
-    // Load the canonical 64x64 RGBA icon embedded at compile time from `apps/desktop/shell/icons`.
     const ICON_PNG: &[u8] = include_bytes!("../../shell/icons/64x64.png");
-    let decoder = png_decode_rgba(ICON_PNG)?;
-    window::icon::from_rgba(decoder.0, decoder.1, decoder.2).ok()
+    let (rgba, width, height) = png_decode_rgba(ICON_PNG)?;
+    window::icon::from_rgba(rgba, width, height).ok()
 }
 
-/// Lightweight PNG probe returning `None` cleanly if raw decoding isn't used (OS PE icon is embedded via `build.rs`).
-fn png_decode_rgba(_bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-    None
+/// Decodes the compile-time embedded PNG window icon into raw RGBA8 pixels via the `image` crate.
+fn png_decode_rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    let rgba = decoded.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some((rgba.into_raw(), w, h))
 }
 
 fn main() -> iced::Result {
+    updater::wait_for_previous_instance();
     let startup_args = StartupArgs::from_env();
     let channel = ReleaseChannel::detect();
     let banner = StorageBanner::resolve(channel).unwrap_or_else(|_| {
@@ -87,8 +96,10 @@ fn main() -> iced::Result {
     });
     let _ = banner.ensure_directories();
 
+    // Delegate transparently to any Minisign-verified newer shadow binary before locking.
+    updater::maybe_delegate_to_shadow_bin(&banner);
+
     let Ok(instance_guard) = SingleInstanceGuard::acquire(&banner) else {
-        // Another instance of Seaow Music is already active inside this channel banner.
         return Ok(());
     };
     if !banner.is_confined_path(instance_guard.path()) {
@@ -141,22 +152,46 @@ fn main() -> iced::Result {
     }
 
     let boot_banner = banner.clone();
-    let mut app = iced::application("Seaow Music", ui::update, ui::view)
+    iced::application("Seaow Music", ui::update, ui::view)
         .subscription(ui::subscription)
         .theme(ui::theme)
+        .font(INTER_REGULAR_TTF)
+        .font(INTER_MEDIUM_TTF)
+        .font(INTER_SEMIBOLD_TTF)
+        .font(INTER_BOLD_TTF)
         .default_font(ui::widgets::INTER_REGULAR)
         .antialiasing(true)
         .window(win_settings)
-        .centered();
+        .centered()
+        .run_with(move || {
+            let mut initial_state = AppState::new_with_startup(boot_banner, false, startup_args);
+            let probe_task = window::get_latest().and_then(ui::probe_native_window_handle);
+            let boot_task = ui::bootstrap_signed_in_tasks(&mut initial_state);
+            (initial_state, Task::batch([probe_task, boot_task]))
+        })
+}
 
-    // Load optional user/bundled Inter font file from the confined banner if placed in `cache/Inter.ttf`.
-    if let Ok(font_bytes) = std::fs::read(banner.cache_dir().join("Inter.ttf")) {
-        app = app.font(font_bytes);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_window_icon_decodes_to_64x64_rgba() {
+        const ICON_PNG: &[u8] = include_bytes!("../../shell/icons/64x64.png");
+        let (rgba, w, h) = png_decode_rgba(ICON_PNG).expect("64x64 PNG icon must decode");
+        assert_eq!((w, h), (64, 64));
+        assert_eq!(rgba.len(), 64 * 64 * 4);
     }
 
-    app.run_with(move || {
-        let initial_state = AppState::new_with_startup(boot_banner, false, startup_args);
-        let init_task = window::get_latest().and_then(ui::probe_native_window_handle);
-        (initial_state, init_task)
-    })
+    #[test]
+    fn all_four_bundled_inter_static_fonts_are_embedded() {
+        for font in [
+            INTER_REGULAR_TTF,
+            INTER_MEDIUM_TTF,
+            INTER_SEMIBOLD_TTF,
+            INTER_BOLD_TTF,
+        ] {
+            assert!(font.len() > 100_000, "bundled Inter TTF must be non-empty");
+        }
+    }
 }

@@ -353,6 +353,7 @@ pub struct LivingCoverCanvas {
     pub phase: f32,
     pub parallax_x: f32,
     pub parallax_y: f32,
+    pub has_aura_backdrop: bool,
 }
 
 impl Program<Message> for LivingCoverCanvas {
@@ -401,24 +402,28 @@ impl Program<Message> for LivingCoverCanvas {
         let w = bounds.width.max(10.0);
         let h = bounds.height.max(10.0);
 
-        // 1. Overscanned full-bleed base gradient (zero vertical split seam across left & right).
-        let strips = 18usize;
-        let strip_h = h / (strips as f32);
-        for idx in 0..strips {
-            let t = (idx as f32) / ((strips - 1) as f32);
-            let row_rgb = if t < 0.45 {
-                mix_rgb(self.samples.top, self.samples.right, t / 0.45)
-            } else {
-                mix_rgb(self.samples.right, self.samples.bottom, (t - 0.45) / 0.55)
-            };
-            frame.fill_rectangle(
-                Point::new(-4.0, (idx as f32) * strip_h),
-                Size::new(w + 8.0, strip_h + 1.5),
-                rgb_to_iced(row_rgb, 1.0),
-            );
+        // 1. When no GPU pre-blurred aura image is loaded yet, draw a smooth full-bleed base gradient.
+        if !self.has_aura_backdrop {
+            let strips = 18usize;
+            let strip_h = h / (strips as f32);
+            for idx in 0..strips {
+                let t = (idx as f32) / ((strips - 1) as f32);
+                let row_rgb = if t < 0.45 {
+                    mix_rgb(self.samples.top, self.samples.right, t / 0.45)
+                } else {
+                    mix_rgb(self.samples.right, self.samples.bottom, (t - 0.45) / 0.55)
+                };
+                frame.fill_rectangle(
+                    Point::new(-4.0, (idx as f32) * strip_h),
+                    Size::new(w + 8.0, strip_h + 1.5),
+                    rgb_to_iced(row_rgb, 1.0),
+                );
+            }
         }
 
         // 2. Counter-flowing overscanned liquid aura orbs driven by `phase` + 3D pointer parallax.
+        let orb_alpha_a = if self.has_aura_backdrop { 0.16 } else { 0.34 };
+        let orb_alpha_b = if self.has_aura_backdrop { 0.14 } else { 0.28 };
         let orb_a = Point::new(
             w * 0.28 + self.phase.cos() * 26.0 - self.parallax_x * 16.0,
             h * 0.36 + self.phase.sin() * 20.0 - self.parallax_y * 12.0,
@@ -429,11 +434,11 @@ impl Program<Message> for LivingCoverCanvas {
         );
         frame.fill(
             &Path::circle(orb_a, w.max(h) * 0.34),
-            rgb_to_iced(self.samples.vibrant, 0.34),
+            rgb_to_iced(self.samples.vibrant, orb_alpha_a),
         );
         frame.fill(
             &Path::circle(orb_b, w.max(h) * 0.38),
-            rgb_to_iced(self.samples.top, 0.28),
+            rgb_to_iced(self.samples.top, orb_alpha_b),
         );
 
         // 3. WCAG AA contrast-verified atmospheric scrim veil across the entire stage.

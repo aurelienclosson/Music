@@ -2,8 +2,9 @@
 //!
 //! Enforces the Desktop Player Rule:
 //! - Strictly 2 player panel tabs (`Lyrics` and `Queue`) — zero Focus mode and zero Sleep Timer.
+//! - Real GPU cover art (`cover_art`) + real synced lyrics (4-tier + LRCLIB).
 //! - 120 Hz sinusoidal `PixelWave` interactive Canvas scrubber.
-//! - Real OS hostname in the Connect output pill (`● <Hostname>`).
+//! - Real OS hostname / Connect peer in the output pill (`● <Output>`).
 //! - Inline crimson volume slider directly in `PlayerBar`.
 
 use iced::widget::canvas::Canvas;
@@ -12,9 +13,10 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
+use super::artwork::cover_art;
 use super::widgets::{
-    artwork_swatch, crimson_slider_style, floating_dock_style, ghost_button_style,
-    PixelWaveScrubber, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    crimson_slider_style, floating_dock_style, ghost_button_style, PixelWaveScrubber, INTER_BOLD,
+    INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
 };
 use crate::state::navigation::ViewRoute;
 use crate::state::player::{format_duration, DesktopPlayerTab, RepeatMode};
@@ -108,80 +110,119 @@ pub fn docked_right_panel<'a>(state: &'a AppState) -> Element<'a, Message> {
             let active_idx = state.player.active_lyric_index();
             let mut lyric_col = Column::new().spacing(10);
             if let Some(track) = state.player.current_track() {
-                for (idx, line) in track.lyrics.lines.iter().enumerate() {
-                    let is_active = active_idx == Some(idx);
-                    let jump_secs = line
-                        .start_ms
-                        .map(|ms| (ms as f64) / 1000.0)
-                        .unwrap_or(0.0);
+                if track.lyrics.lines.is_empty() {
+                    let msg = if track.lyrics_loaded {
+                        "No lyrics available for this track."
+                    } else {
+                        "Fetching synced lyrics\u{2026}"
+                    };
                     lyric_col = lyric_col.push(
-                        button(
-                            text(line.text.clone())
-                                .size(if is_active { 16.0 } else { 13.5 })
-                                .font(if is_active { INTER_BOLD } else { INTER_MEDIUM })
-                                .color(if is_active {
-                                    rgb_to_iced(tokens.on_surface, 1.0)
-                                } else {
-                                    rgb_to_iced(tokens.on_surface_variant, 0.78)
-                                }),
-                        )
-                        .on_press(Message::SeekTo(jump_secs))
-                        .width(Length::Fill)
-                        .padding([8, 10])
-                        .style(move |_, status| {
-                            ghost_button_style(tokens, is_active, 10.0, status)
-                        }),
+                        text(msg)
+                            .size(13)
+                            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                     );
+                } else {
+                    for (idx, line) in track.lyrics.lines.iter().enumerate() {
+                        let is_active = active_idx == Some(idx);
+                        let line_txt = text(line.text.clone())
+                            .size(if is_active { 16.0 } else { 13.5 })
+                            .font(if is_active { INTER_BOLD } else { INTER_MEDIUM })
+                            .color(if is_active {
+                                rgb_to_iced(tokens.on_surface, 1.0)
+                            } else {
+                                rgb_to_iced(tokens.on_surface_variant, 0.78)
+                            });
+                        let mut btn = button(line_txt)
+                            .width(Length::Fill)
+                            .padding([8, 10])
+                            .style(move |_, status| {
+                                ghost_button_style(tokens, is_active, 10.0, status)
+                            });
+                        if let Some(ms) = line.start_ms {
+                            btn = btn.on_press(Message::SeekTo((ms as f64) / 1000.0));
+                        }
+                        lyric_col = lyric_col.push(btn);
+                    }
+                    if let Some(source) = &track.lyrics.source {
+                        lyric_col = lyric_col.push(
+                            text(source.clone())
+                                .size(11)
+                                .color(rgb_to_iced(tokens.outline, 0.9)),
+                        );
+                    }
                 }
+            } else {
+                lyric_col = lyric_col.push(
+                    text("Play a track to display synced lyrics.")
+                        .size(13)
+                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                );
             }
             scrollable(lyric_col).height(Length::Fill).into()
         }
         DesktopPlayerTab::Queue => {
             let mut queue_col = Column::new().spacing(4);
-            for (idx, trk) in state.player.queue.iter().enumerate() {
-                let is_playing = idx == state.player.current_index;
-                let id = trk.id.clone();
+            if state.player.queue.is_empty() {
                 queue_col = queue_col.push(
-                    row![
-                        button(
-                            row![
-                                artwork_swatch(trk.cover_samples(), 34.0, 34.0, 6.0),
-                                column![
-                                    text(trk.title.clone())
-                                        .size(12.5)
-                                        .font(if is_playing {
-                                            INTER_BOLD
-                                        } else {
-                                            INTER_SEMIBOLD
-                                        })
-                                        .color(if is_playing {
-                                            rgb_to_iced(tokens.primary, 1.0)
-                                        } else {
-                                            rgb_to_iced(tokens.on_surface, 1.0)
-                                        }),
-                                    text(trk.artist.clone())
-                                        .size(11)
-                                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                                ]
-                                .spacing(1),
-                            ]
-                            .spacing(9)
-                            .align_y(Alignment::Center),
-                        )
-                        .on_press(Message::PlayTrackById(id))
-                        .width(Length::Fill)
-                        .padding([5, 7])
-                        .style(move |_, status| {
-                            ghost_button_style(tokens, is_playing, 9.0, status)
-                        }),
-                        button(text("\u{00d7}").size(13))
-                            .on_press(Message::RemoveQueueIndex(idx))
-                            .padding([4, 7])
-                            .style(move |_, status| ghost_button_style(tokens, false, 7.0, status)),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
+                    text("Queue is empty.")
+                        .size(13)
+                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
                 );
+            } else {
+                for (idx, trk) in state.player.queue.iter().enumerate() {
+                    let is_playing = idx == state.player.current_index;
+                    let id = trk.id.clone();
+                    queue_col = queue_col.push(
+                        row![
+                            button(
+                                row![
+                                    cover_art(
+                                        state,
+                                        trk.cover_url.as_deref(),
+                                        trk.cover_samples(),
+                                        34.0,
+                                        34.0,
+                                        6.0,
+                                    ),
+                                    column![
+                                        text(trk.title.clone())
+                                            .size(12.5)
+                                            .font(if is_playing {
+                                                INTER_BOLD
+                                            } else {
+                                                INTER_SEMIBOLD
+                                            })
+                                            .color(if is_playing {
+                                                rgb_to_iced(tokens.primary, 1.0)
+                                            } else {
+                                                rgb_to_iced(tokens.on_surface, 1.0)
+                                            }),
+                                        text(trk.artist.clone())
+                                            .size(11)
+                                            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                                    ]
+                                    .spacing(1),
+                                ]
+                                .spacing(9)
+                                .align_y(Alignment::Center),
+                            )
+                            .on_press(Message::PlayTrackById(id))
+                            .width(Length::Fill)
+                            .padding([5, 7])
+                            .style(move |_, status| {
+                                ghost_button_style(tokens, is_playing, 9.0, status)
+                            }),
+                            button(text("\u{00d7}").size(13))
+                                .on_press(Message::RemoveQueueIndex(idx))
+                                .padding([4, 7])
+                                .style(move |_, status| {
+                                    ghost_button_style(tokens, false, 7.0, status)
+                                }),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                    );
+                }
             }
             scrollable(queue_col).height(Length::Fill).into()
         }
@@ -211,7 +252,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let bar_height = state.density.player_bar_height();
 
-    let (title, artist, artist_id, track_id, duration_secs, cover_samples) =
+    let (title, artist, artist_id, track_id, duration_secs, cover_url, cover_samples) =
         if let Some(cur) = state.player.current_track() {
             (
                 cur.title.clone(),
@@ -219,6 +260,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 cur.artist_id.clone(),
                 cur.id.clone(),
                 cur.duration_secs,
+                cur.cover_url.as_deref(),
                 cur.cover_samples(),
             )
         } else {
@@ -228,24 +270,21 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 String::new(),
                 String::new(),
                 0,
+                None,
                 crate::theme::CoverPaletteSamples::from_hue(346),
             )
         };
 
+    let has_track = !track_id.is_empty();
     let liked = state.library.is_liked(&track_id);
     let in_playlist = state.library.is_in_playlist(&track_id);
 
-    // Left cluster: Cover + Title/Artist + `[♥]` + `[≣+/≣✓]`.
-    let cover_btn = button(artwork_swatch(cover_samples, 48.0, 48.0, 10.0))
+    let cover_btn = button(cover_art(state, cover_url, cover_samples, 48.0, 48.0, 10.0))
         .on_press(Message::ToggleExpandedSanctuary)
         .padding(0)
         .style(move |_, status| ghost_button_style(tokens, false, 10.0, status));
 
-    let meta_col = column![
-        text(title)
-            .size(13.5)
-            .font(INTER_SEMIBOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+    let artist_el: Element<'a, Message> = if !artist_id.is_empty() {
         button(
             text(artist)
                 .size(11.5)
@@ -254,12 +293,27 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         )
         .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
         .padding(0)
-        .style(move |_, status| ghost_button_style(tokens, false, 4.0, status)),
+        .style(move |_, status| ghost_button_style(tokens, false, 4.0, status))
+        .into()
+    } else {
+        text(artist)
+            .size(11.5)
+            .font(INTER_REGULAR)
+            .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
+            .into()
+    };
+
+    let meta_col = column![
+        text(title)
+            .size(13.5)
+            .font(INTER_SEMIBOLD)
+            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+        artist_el,
     ]
     .spacing(2);
 
     let like_id = track_id.clone();
-    let like_btn = button(
+    let mut like_btn = button(
         text(if liked { "\u{2665}" } else { "\u{2661}" })
             .size(15)
             .color(if liked {
@@ -268,11 +322,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 rgb_to_iced(tokens.on_surface_variant, 1.0)
             }),
     )
-    .on_press(Message::ToggleLike(like_id))
     .padding([5, 8])
     .style(move |_, status| ghost_button_style(tokens, false, 8.0, status));
+    if has_track {
+        like_btn = like_btn.on_press(Message::ToggleLike(like_id));
+    }
 
-    let pl_btn = button(
+    let mut pl_btn = button(
         text(if in_playlist {
             "\u{2263}\u{2713}"
         } else {
@@ -286,16 +342,17 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             rgb_to_iced(tokens.on_surface_variant, 1.0)
         }),
     )
-    .on_press(Message::TogglePlaylistSave(track_id))
     .padding([5, 8])
     .style(move |_, status| ghost_button_style(tokens, in_playlist, 8.0, status));
+    if has_track {
+        pl_btn = pl_btn.on_press(Message::TogglePlaylistSave(track_id));
+    }
 
     let left_cluster = row![cover_btn, meta_col, like_btn, pl_btn]
         .spacing(10)
         .align_y(Alignment::Center)
         .width(Length::FillPortion(3));
 
-    // Center cluster: Transport controls + 120 Hz sinusoidal PixelWave Canvas scrubber.
     let shuffle_btn = button(text("\u{292e}").size(14))
         .on_press(Message::ToggleShuffle)
         .padding([4, 8])
@@ -385,8 +442,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .spacing(4)
         .width(Length::FillPortion(5));
 
-    // Right cluster: Lyrics & Queue toggles driven by `DesktopPlayerTab::ALL` (strictly 2 tabs),
-    // `● <Hostname>`, inline crimson volume slider, Expand.
     let mut tab_toggles = iced::widget::Row::new().spacing(4).align_y(Alignment::Center);
     for tab in DesktopPlayerTab::ALL {
         let is_open = state.player.right_dock_open && state.player.active_tab == tab;

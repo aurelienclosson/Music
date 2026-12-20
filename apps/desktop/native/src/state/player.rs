@@ -1,12 +1,19 @@
-//! Desktop playback, queue, synced karaoke lyrics, density, and 2-tab panel state.
+//! Desktop playback, queue, synced karaoke lyrics, listening telemetry (`TasteEngine` Smart Flow,
+//! 8-second watch-history ping, Last.fm scrobbling), density, and 2-tab panel state.
 //!
 //! Enforces the Desktop Player Rule: Desktop exposes strictly 2 player tabs (`Lyrics` and `Queue`)
 //! — Focus mode and Sleep Timer never exist on Desktop.
 
-use seaowcore::catalog::model::{Entry, Kind, LyricLine, Lyrics};
+use std::collections::{HashMap, VecDeque};
+
+use seaowcore::catalog::model::{ArtistRef, Entry, Kind, Lyrics};
+use seaowcore::taste::TasteTrackCandidate;
+use seaowcore::ytm::LikeStatus;
 use serde::{Deserialize, Serialize};
 
 use crate::theme::CoverPaletteSamples;
+
+const MAX_RECENT_PLAYED_IDS: usize = 40;
 
 /// Strictly 2-tab Desktop player mode (`Lyrics` and `Queue` only; zero Focus mode on PC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,22 +115,27 @@ impl DensityMode {
     }
 }
 
-/// Rich playable track model bridged with `seaowcore::catalog::model::{Entry, Lyrics}`.
+/// Rich playable track model bridged directly to `seaowcore::catalog::model::{Entry, Lyrics}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackItem {
     pub id: String,
     pub title: String,
     pub artist: String,
     pub artist_id: String,
+    pub artists: Vec<ArtistRef>,
     pub album: String,
     pub album_id: String,
     pub duration_secs: u32,
     pub hue: u16,
+    pub cover_url: Option<String>,
     pub cover_override: Option<CoverPaletteSamples>,
     pub explicit: bool,
     pub has_video_clip: bool,
+    pub set_video_id: Option<String>,
+    pub like_status: LikeStatus,
     pub stream_url: Option<String>,
     pub lyrics: Lyrics,
+    pub lyrics_loaded: bool,
 }
 
 impl TrackItem {
@@ -137,19 +149,34 @@ impl TrackItem {
             kind: Kind::Track,
             id: self.id.clone(),
             title: self.title.clone(),
-            subtitle: format!("{} \u{2022} {}", self.artist, self.album),
-            cover: None,
+            subtitle: if self.album.is_empty() {
+                self.artist.clone()
+            } else {
+                format!("{} \u{2022} {}", self.artist, self.album)
+            },
+            cover: self.cover_url.clone(),
             artist: self.artist.clone(),
-            artist_id: Some(self.artist_id.clone()),
-            artists: Vec::new(),
+            artist_id: (!self.artist_id.is_empty()).then(|| self.artist_id.clone()),
+            artists: self.artists.clone(),
             album: self.album.clone(),
-            album_id: Some(self.album_id.clone()),
+            album_id: (!self.album_id.is_empty()).then(|| self.album_id.clone()),
             duration: self.duration_secs,
             explicit: self.explicit,
-            set_video_id: None,
+            set_video_id: self.set_video_id.clone(),
         };
         entry.trim_metadata();
         entry
+    }
+
+    pub fn to_taste_candidate(&self) -> TasteTrackCandidate {
+        TasteTrackCandidate {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            duration_secs: self.duration_secs,
+            cover_url: self.cover_url.clone(),
+        }
     }
 }
 
@@ -167,34 +194,13 @@ pub fn format_duration(seconds: u32) -> String {
     }
 }
 
-/// Creates timed karaoke lyrics lines across a track's duration.
-pub fn build_synced_lyrics(lines: &[&str], duration_secs: u32) -> Lyrics {
-    if lines.is_empty() {
-        return Lyrics::default();
-    }
-    let total_ms = u64::from(duration_secs.max(30)) * 1000;
-    let step_ms = (total_ms / (lines.len() as u64 + 1)).max(3200);
-    let timed = lines
-        .iter()
-        .enumerate()
-        .map(|(idx, text)| LyricLine {
-            text: (*text).to_owned(),
-            start_ms: Some((idx as u64) * step_ms + 1500),
-        })
-        .collect();
-    Lyrics {
-        lines: timed,
-        synced: true,
-        source: Some("Synced Lyrics".into()),
-    }
-}
-
 /// Reactive state for the Desktop PlayerBar, Docked 340px panel, and Expanded Sanctuary Player.
 #[derive(Debug, Clone)]
 pub struct PlayerState {
     pub queue: Vec<TrackItem>,
     pub current_index: usize,
     pub playing: bool,
+    pub loading_stream: bool,
     pub position_secs: f64,
     pub wave_phase: f32,
     pub parallax_x: f32,
@@ -207,6 +213,17 @@ pub struct PlayerState {
     pub right_dock_open: bool,
     pub expanded_sanctuary: bool,
     pub media_mode: SanctuaryMediaMode,
+    /// Monotonic counter guarding against stale async `resolve_audio` responses.
+    pub playback_request_epoch: u64,
+    pub playback_retry_used: bool,
+    /// Listening time accumulated on the active track for `TasteEngine`, watch-history ping, & Last.fm.
+    pub accumulated_listen_secs: f64,
+    pub track_start_unix_secs: u64,
+    pub pending_ping_url: Option<String>,
+    pub registered_ping_for_track: bool,
+    pub scrobbled_current_track: bool,
+    pub consecutive_fast_skips: u32,
+    pub recent_played_ids: VecDeque<String>,
 }
 
 impl PlayerState {
@@ -215,7 +232,8 @@ impl PlayerState {
             queue: initial_queue,
             current_index: 0,
             playing: false,
-            position_secs: 42.0,
+            loading_stream: false,
+            position_secs: 0.0,
             wave_phase: 0.0,
             parallax_x: 0.0,
             parallax_y: 0.0,
@@ -227,11 +245,24 @@ impl PlayerState {
             right_dock_open: false,
             expanded_sanctuary: false,
             media_mode: SanctuaryMediaMode::Song,
+            playback_request_epoch: 0,
+            playback_retry_used: false,
+            accumulated_listen_secs: 0.0,
+            track_start_unix_secs: 0,
+            pending_ping_url: None,
+            registered_ping_for_track: false,
+            scrobbled_current_track: false,
+            consecutive_fast_skips: 0,
+            recent_played_ids: VecDeque::with_capacity(MAX_RECENT_PLAYED_IDS),
         }
     }
 
     pub fn current_track(&self) -> Option<&TrackItem> {
         self.queue.get(self.current_index)
+    }
+
+    pub fn current_track_mut(&mut self) -> Option<&mut TrackItem> {
+        self.queue.get_mut(self.current_index)
     }
 
     pub fn effective_volume(&self) -> u8 {
@@ -240,6 +271,35 @@ impl PlayerState {
         } else {
             self.volume
         }
+    }
+
+    pub fn bump_playback_epoch(&mut self, now_unix: u64) -> u64 {
+        self.playback_request_epoch = self.playback_request_epoch.saturating_add(1);
+        self.playback_retry_used = false;
+        self.accumulated_listen_secs = 0.0;
+        self.track_start_unix_secs = now_unix;
+        self.pending_ping_url = None;
+        self.registered_ping_for_track = false;
+        self.scrobbled_current_track = false;
+        self.loading_stream = true;
+        if let Some(id) = self.current_track().map(|t| t.id.clone()) {
+            self.push_recent_id(id);
+        }
+        self.playback_request_epoch
+    }
+
+    pub fn push_recent_id(&mut self, id: String) {
+        if self.recent_played_ids.back().is_some_and(|last| last == &id) {
+            return;
+        }
+        if self.recent_played_ids.len() >= MAX_RECENT_PLAYED_IDS {
+            self.recent_played_ids.pop_front();
+        }
+        self.recent_played_ids.push_back(id);
+    }
+
+    pub fn recent_ids_vec(&self) -> Vec<String> {
+        self.recent_played_ids.iter().cloned().collect()
     }
 
     /// Resolves the currently active synced lyric line index for `position_secs`.
@@ -283,19 +343,33 @@ impl PlayerState {
         if let Some(existing) = self.queue.iter().position(|t| t.id == track.id) {
             self.current_index = existing;
         } else {
-            let insert_at = (self.current_index + 1).min(self.queue.len());
+            let insert_at = if self.queue.is_empty() {
+                0
+            } else {
+                (self.current_index + 1).min(self.queue.len())
+            };
             self.queue.insert(insert_at, track);
             self.current_index = insert_at;
         }
         self.position_secs = 0.0;
         self.playing = true;
-        if !self
-            .current_track()
-            .map(|t| t.has_video_clip)
-            .unwrap_or(false)
-        {
+        if !self.current_track().is_some_and(|t| t.has_video_clip) {
             self.media_mode = SanctuaryMediaMode::Song;
         }
+    }
+
+    pub fn insert_play_next(&mut self, track: TrackItem) {
+        if self.queue.is_empty() {
+            self.queue.push(track);
+            self.current_index = 0;
+            return;
+        }
+        let insert_at = (self.current_index + 1).min(self.queue.len());
+        self.queue.insert(insert_at, track);
+    }
+
+    pub fn append_to_queue(&mut self, track: TrackItem) {
+        self.queue.push(track);
     }
 
     pub fn replace_queue(&mut self, tracks: Vec<TrackItem>, start_index: usize) {
@@ -308,18 +382,38 @@ impl PlayerState {
         self.playing = true;
     }
 
+    /// Reorders upcoming tracks (`queue[current_index + 1 ..]`) to match a Smart Flow ranking.
+    pub fn reorder_upcoming_by_ids(&mut self, ranked_ids: &[String]) {
+        let start = self.current_index.saturating_add(1);
+        if start >= self.queue.len() || ranked_ids.is_empty() {
+            return;
+        }
+        let tail = self.queue.split_off(start);
+        let mut by_id: HashMap<String, VecDeque<TrackItem>> = HashMap::new();
+        for item in tail {
+            by_id.entry(item.id.clone()).or_default().push_back(item);
+        }
+        let mut reordered = Vec::new();
+        for id in ranked_ids {
+            if let Some(bucket) = by_id.get_mut(id) {
+                if let Some(item) = bucket.pop_front() {
+                    reordered.push(item);
+                }
+            }
+        }
+        for (_, mut remaining) in by_id {
+            while let Some(item) = remaining.pop_front() {
+                reordered.push(item);
+            }
+        }
+        self.queue.extend(reordered);
+    }
+
     pub fn advance_next(&mut self, auto_eof: bool) -> bool {
         if self.queue.is_empty() {
             return false;
         }
         if auto_eof && self.repeat == RepeatMode::One {
-            self.position_secs = 0.0;
-            self.playing = true;
-            return true;
-        }
-        if self.shuffle && self.queue.len() > 1 {
-            let step = 1 + ((self.wave_phase.abs() as usize) % (self.queue.len() - 1));
-            self.current_index = (self.current_index + step) % self.queue.len();
             self.position_secs = 0.0;
             self.playing = true;
             return true;
@@ -367,5 +461,19 @@ impl PlayerState {
         {
             self.current_index = self.current_index.saturating_sub(1);
         }
+    }
+
+    pub fn reset_for_sign_out(&mut self) {
+        self.queue.clear();
+        self.current_index = 0;
+        self.playing = false;
+        self.loading_stream = false;
+        self.position_secs = 0.0;
+        self.expanded_sanctuary = false;
+        self.right_dock_open = false;
+        self.pending_ping_url = None;
+        self.accumulated_listen_secs = 0.0;
+        self.consecutive_fast_skips = 0;
+        self.recent_played_ids.clear();
     }
 }

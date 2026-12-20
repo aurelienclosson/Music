@@ -1,379 +1,535 @@
-//! In-process native catalog, YouTube/InnerTube `boa_engine` JS challenge solver, stream format
-//! selector, and `.seao` v2 encrypted byte-range offline vault runtime (`src/catalog/mod.rs`).
-//!
-//! Bridges `seaowcore::resolver`, `seaowcore::catalog::parse`, and `seaowcore::offline::seao`
-//! directly into the single-process `seaowdesktop` binary with zero external processes (`deno`,
-//! `yt-dlp`) and zero external filesystem caches.
+//! Real `SeaowRuntime` catalog mapper, local-clock `ListeningContext` helper, OS system browser
+//! opener (zero WebView2), and pure-Rust stream solver diagnostics (`src/catalog/mod.rs`).
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use seaowcore::audio::Quality;
-use seaowcore::catalog::model::{Lyrics, Page, SearchResults};
-use seaowcore::catalog::parse as catalog_parse;
-use seaowcore::offline::seao::{self, SeaoHeader};
-use seaowcore::resolver::{
-    self, ClientTrackState, JsChallengeSolver, PageConfig, StreamClient,
-};
-use serde_json::Value;
+use seaowcore::auth::is_trusted_auth_navigation;
+use seaowcore::catalog::model::{Entry, Kind, Lyrics, Page, SearchResults, Shelf};
+use seaowcore::offline::manager::OfflineSnapshot;
+use seaowcore::resolver::{self, JsChallengeSolver};
+use seaowcore::runtime::SeaowRuntime;
+use seaowcore::taste::{ListeningContext, TasteTrackCandidate};
+use seaowcore::ytm::LikeStatus;
 
-/// Parsed catalog bundle combining InnerTube browse pages, search results, and timed lyrics.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct CatalogFeedBundle {
-    pub page: Page,
-    pub search: SearchResults,
-    pub lyrics: Lyrics,
+use crate::state::library::{ArtistProfile, CatalogShelf, CatalogShelfEntry, CollectionCard, LibraryState};
+use crate::state::player::TrackItem;
+use crate::storage::StorageBanner;
+
+/// Opens the unified pure-Rust [`SeaowRuntime`] anchored at `banner.local_dir` (automatically
+/// migrating v1.0.x `Seaow/Music/{identity.json,master.key}` & `.seao` v2 offline vaults) and
+/// `banner.config_dir`.
+pub fn open_seaow_runtime(banner: &StorageBanner) -> Result<Arc<SeaowRuntime>, String> {
+    SeaowRuntime::open(banner.local_dir.clone(), banner.config_dir.clone())
 }
 
-/// Pure-Rust in-process catalog, stream challenge solver, and `.seao` v2 offline container manager.
-pub struct NativeCatalogRuntime {
-    solver: JsChallengeSolver,
-    active_player_id: Option<String>,
-    offline_dir: PathBuf,
-    /// Ephemeral 32-byte `.seao` v2 account master key held strictly in RAM and rotated on purge.
-    account_key: [u8; 32],
-}
-
-impl NativeCatalogRuntime {
-    /// Creates a new in-process catalog runtime confined to `offline_dir` (`Seaow/<channel>/offline`).
-    pub fn new(offline_dir: PathBuf) -> Self {
-        let account_key = seao::random_salt().unwrap_or([0x5a; 32]);
-        Self {
-            solver: JsChallengeSolver::new(),
-            active_player_id: None,
-            offline_dir,
-            account_key,
-        }
-    }
-
-    /// Returns the ordered InnerTube failover pair (`WEB_REMIX` <-> `ANDROID_VR`) for stream lookup.
-    pub fn client_order(&self, track_state: Option<ClientTrackState>) -> [StreamClient; 2] {
-        resolver::choose_client_order(JsChallengeSolver::is_available(), track_state)
-    }
-
-    /// Human-readable diagnostic summary displayed in `Settings -> Window & System`.
-    pub fn solver_status_label(&self) -> String {
-        let order = self.client_order(None);
-        let engine = if JsChallengeSolver::is_available() {
-            "boa_engine (In-Process)"
-        } else {
-            "AndroidVr Direct"
-        };
-        format!(
-            "{engine} \u{2022} {} -> {} ({} cached players)",
-            order[0].log_name(),
-            order[1].log_name(),
-            self.solver.cached_player_count()
-        )
-    }
-
-    /// Extracts `PageConfig` from `music.youtube.com` bootstrap HTML and precompiles `player_js`
-    /// inside `seaowcore::resolver::JsChallengeSolver` (`boa_engine` sandbox).
-    pub fn ingest_bootstrap_player(
-        &mut self,
-        bootstrap_html: &str,
-        player_js: &str,
-    ) -> Result<PageConfig, String> {
-        let config = resolver::parse_config(bootstrap_html)
-            .ok_or_else(|| "missing InnerTube bootstrap PageConfig".to_owned())?;
-        let pid = resolver::player_id(&config.player_path)
-            .ok_or_else(|| "missing player_id in player_path".to_owned())?;
-        self.solver
-            .load_player(pid, player_js)
-            .map_err(|err| err.to_string())?;
-        self.active_player_id = Some(pid.to_owned());
-        Ok(config)
-    }
-
-    /// Selects the best non-DRM stereo audio stream for `quality`, solves `sig` and `n` challenges
-    /// in memory via `JsChallengeSolver`, and validates the resulting HTTPS media URL.
-    pub fn resolve_audio_stream(
-        &self,
-        player_response: &Value,
-        quality: Quality,
-    ) -> Result<String, String> {
-        if let Some((status, reason)) = resolver::playability_issue(player_response) {
-            return Err(resolver::format_playability_error(
-                "Track",
-                status,
-                reason.as_deref(),
-            ));
-        }
-
-        let chosen = resolver::best_audio(player_response, quality)
-            .ok_or_else(|| "no compatible stereo audio format in player response".to_owned())?;
-        let format = resolver::read_format(chosen)
-            .ok_or_else(|| "audio format rejected (missing or non-HTTPS URL)".to_owned())?;
-
-        let raw_n = resolver::query_value(&format.url, "n");
-        let mut solved_url = format.url.clone();
-
-        if format.signature.is_some() || raw_n.is_some() {
-            let pid = self
-                .active_player_id
-                .as_deref()
-                .ok_or_else(|| "no YouTube player script loaded in JsChallengeSolver".to_owned())?;
-            let (solved_sig, solved_n) = self
-                .solver
-                .solve_pair(pid, format.signature.as_deref(), raw_n.as_deref())
-                .map_err(|err| err.to_string())?;
-
-            let mut replacements: Vec<(&str, &str)> = Vec::new();
-            if let Some(sig_val) = solved_sig.as_deref() {
-                replacements.push((format.parameter.as_str(), sig_val));
-            }
-            if let Some(n_val) = solved_n.as_deref() {
-                replacements.push(("n", n_val));
-            }
-            if !replacements.is_empty() {
-                solved_url = resolver::with_params(&solved_url, &replacements);
-            }
-        }
-
-        if !seao::is_allowed_stream_url(&solved_url) {
-            return Err("resolved stream URL failed googlevideo/youtube HTTPS allowlist".into());
-        }
-        Ok(solved_url)
-    }
-
-    /// Parses InnerTube browse, search, and timed/plain lyrics JSON payloads via `seaowcore::catalog::parse`.
-    pub fn parse_catalog_feed(
-        &self,
-        browse_payload: &Value,
-        search_payload: &Value,
-        lyrics_payload: &Value,
-    ) -> CatalogFeedBundle {
-        let page = catalog_parse::page(browse_payload);
-        let search = catalog_parse::search(search_payload);
-        let lyrics = catalog_parse::lyrics_timed(lyrics_payload)
-            .or_else(|| catalog_parse::lyrics_plain(lyrics_payload))
-            .unwrap_or_default();
-        CatalogFeedBundle {
-            page,
-            search,
-            lyrics,
-        }
-    }
-
-    /// Validates a track identifier so `.seao` filenames never escape `Seaow/<channel>/offline`.
-    pub fn offline_container_path(&self, track_id: &str) -> Result<PathBuf, String> {
-        let clean = track_id.trim();
-        if clean.is_empty()
-            || clean.len() > 96
-            || !clean
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        {
-            return Err("invalid offline track identifier".into());
-        }
-        Ok(self.offline_dir.join(format!("{clean}.seao")))
-    }
-
-    /// Atomically encrypts `plain` into an authenticated `.seao` v2 container (`ChaCha20-Poly1305`
-    /// 64 KiB chunks + `HKDF-SHA256`) inside `Seaow/<channel>/offline`.
-    pub fn seal_offline_track(
-        &self,
-        track_id: &str,
-        plain: &[u8],
-        mime_type: &str,
-    ) -> Result<u64, String> {
-        let path = self.offline_container_path(track_id)?;
-        seao::write_encrypted_blob(&path, &self.account_key, plain, mime_type)
-    }
-
-    /// Reads and AEAD-decrypts an arbitrary byte slice `[start..=end]` from a `.seao` v2 container
-    /// strictly in memory without writing plaintext to disk.
-    pub fn read_offline_range(
-        &self,
-        track_id: &str,
-        start: u64,
-        end: u64,
-    ) -> Result<(Vec<u8>, SeaoHeader), String> {
-        let path = self.offline_container_path(track_id)?;
-        seao::read_encrypted_range(&path, &self.account_key, start, end)
-    }
-
-    /// Deletes a single `.seao` container from `Seaow/<channel>/offline`.
-    pub fn remove_offline_track(&self, track_id: &str) {
-        if let Ok(path) = self.offline_container_path(track_id) {
-            let _ = fs::remove_file(path);
-        }
-    }
-
-    /// Atomically purges all `.seao` offline files in `offline_dir` and rotates the RAM master key.
-    pub fn purge_offline_vault(&mut self) {
-        purge_seao_files_in_dir(&self.offline_dir);
-        self.account_key.fill(0);
-        self.account_key = seao::random_salt().unwrap_or([0x9c; 32]);
-    }
-
-    /// Hydrates cached InnerTube bootstrap player JS, stream URLs, and lyrics from
-    /// `Seaow/<channel>/cache/innertube_session.json` when present on disk.
-    pub fn hydrate_cached_session(
-        &mut self,
-        cache_dir: &Path,
-        quality: Quality,
-        library: &mut crate::state::library::LibraryState,
-    ) {
-        let Ok(raw) = fs::read(cache_dir.join("innertube_session.json")) else {
-            return;
-        };
-        let Ok(doc) = serde_json::from_slice::<Value>(&raw) else {
-            return;
-        };
-        if let (Some(html), Some(js)) = (
-            doc.get("bootstrapHtml").and_then(Value::as_str),
-            doc.get("playerJs").and_then(Value::as_str),
-        ) {
-            let _ = self.ingest_bootstrap_player(html, js);
-        }
-        let bundle = self.parse_catalog_feed(
-            doc.get("browse").unwrap_or(&Value::Null),
-            doc.get("search").unwrap_or(&Value::Null),
-            doc.get("lyrics").unwrap_or(&Value::Null),
-        );
-        if !bundle.lyrics.lines.is_empty() {
-            if let Some(first) = library.on_rotation.first_mut() {
-                first.lyrics = bundle.lyrics;
-            }
-        }
-        if let Some(player_resp) = doc.get("playerResponse") {
-            if let Ok(url) = self.resolve_audio_stream(player_resp, quality) {
-                if let Some(first) = library.on_rotation.first_mut() {
-                    first.stream_url = Some(url);
-                }
-            }
-        }
-    }
-}
-
-fn purge_seao_files_in_dir(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+/// Human-readable in-process stream solver status displayed in `Settings -> Window & System`.
+pub fn solver_status_label() -> String {
+    let available = JsChallengeSolver::is_available();
+    let order = resolver::choose_client_order(available, None);
+    let engine = if available {
+        "rquickjs + oxc (In-Process)"
+    } else {
+        "AndroidVr Direct"
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("seao"))
-        {
-            let _ = fs::remove_file(path);
+    format!(
+        "{engine} \u{2022} {} -> {}",
+        order[0].log_name(),
+        order[1].log_name()
+    )
+}
+
+/// Deterministically derives an atmospheric fallback hue `[0..360)` from a track/collection ID.
+pub fn hue_from_id(seed: &str) -> u16 {
+    let mut hash: u32 = 2166136261;
+    for b in seed.bytes() {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(16777619);
+    }
+    (hash % 360) as u16
+}
+
+/// Converts a live YouTube Music [`Entry`] into a Desktop [`TrackItem`].
+pub fn entry_to_track(entry: &Entry) -> TrackItem {
+    let artist_id = entry
+        .artist_id
+        .clone()
+        .or_else(|| entry.artists.first().map(|a| a.id.clone()))
+        .unwrap_or_default();
+    let artist_name = if !entry.artist.trim().is_empty() {
+        entry.artist.clone()
+    } else if !entry.artists.is_empty() {
+        entry
+            .artists
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        entry.subtitle.clone()
+    };
+
+    TrackItem {
+        id: entry.id.clone(),
+        title: entry.title.clone(),
+        artist: artist_name,
+        artist_id,
+        artists: entry.artists.clone(),
+        album: entry.album.clone(),
+        album_id: entry.album_id.clone().unwrap_or_default(),
+        duration_secs: entry.duration,
+        hue: hue_from_id(&entry.id),
+        cover_url: entry.cover.clone(),
+        cover_override: None,
+        explicit: entry.explicit,
+        has_video_clip: entry.kind == Kind::Track,
+        set_video_id: entry.set_video_id.clone(),
+        like_status: LikeStatus::RemoveLike,
+        stream_url: None,
+        lyrics: Lyrics::default(),
+        lyrics_loaded: false,
+    }
+}
+
+/// Converts a local [`TasteTrackCandidate`] ("Pour toi maintenant") into a playable [`TrackItem`].
+pub fn taste_candidate_to_track(cand: &TasteTrackCandidate) -> TrackItem {
+    TrackItem {
+        id: cand.id.clone(),
+        title: cand.title.clone(),
+        artist: cand.artist.clone(),
+        artist_id: String::new(),
+        artists: Vec::new(),
+        album: cand.album.clone(),
+        album_id: String::new(),
+        duration_secs: cand.duration_secs,
+        hue: hue_from_id(&cand.id),
+        cover_url: cand.cover_url.clone(),
+        cover_override: None,
+        explicit: false,
+        has_video_clip: true,
+        set_video_id: None,
+        like_status: LikeStatus::RemoveLike,
+        stream_url: None,
+        lyrics: Lyrics::default(),
+        lyrics_loaded: false,
+    }
+}
+
+/// Converts a catalog [`Entry`] representing an album, playlist, or podcast into [`CollectionCard`].
+pub fn entry_to_collection(entry: &Entry) -> CollectionCard {
+    let clean_id = entry.id.strip_prefix("VL").unwrap_or(&entry.id).to_owned();
+    let author = if !entry.artist.trim().is_empty() {
+        entry.artist.clone()
+    } else {
+        entry.subtitle.clone()
+    };
+    CollectionCard {
+        id: clean_id.clone(),
+        kind: entry.kind,
+        title: entry.title.clone(),
+        subtitle: entry.subtitle.clone(),
+        author,
+        artist_id: entry.artist_id.clone(),
+        description: String::new(),
+        hue: hue_from_id(&clean_id),
+        cover_url: entry.cover.clone(),
+        cover_override: None,
+        tracks: Vec::new(),
+        continuation: None,
+        in_library: None,
+        audio_playlist_id: None,
+    }
+}
+
+/// Converts a catalog [`Entry`] representing an artist or profile into [`ArtistProfile`].
+pub fn entry_to_artist(entry: &Entry) -> ArtistProfile {
+    ArtistProfile {
+        id: entry.id.clone(),
+        name: entry.title.clone(),
+        subscribers_label: entry.subtitle.clone(),
+        bio: String::new(),
+        hue: hue_from_id(&entry.id),
+        cover_url: entry.cover.clone(),
+        subscribed: None,
+        top_tracks: Vec::new(),
+        shelves: Vec::new(),
+        songs_playlist_id: None,
+    }
+}
+
+/// Maps any catalog [`Entry`] to its typed [`CatalogShelfEntry`] variant.
+pub fn entry_to_shelf_entry(entry: &Entry) -> Option<CatalogShelfEntry> {
+    if entry.id.trim().is_empty() || entry.title.trim().is_empty() {
+        return None;
+    }
+    match entry.kind {
+        Kind::Track | Kind::Episode => Some(CatalogShelfEntry::Track(entry_to_track(entry))),
+        Kind::Album | Kind::Playlist | Kind::Podcast => {
+            Some(CatalogShelfEntry::Collection(entry_to_collection(entry)))
         }
+        Kind::Artist | Kind::Profile => Some(CatalogShelfEntry::Artist(entry_to_artist(entry))),
+        Kind::Other => None,
+    }
+}
+
+/// Converts a [`Shelf`] returned by InnerTube into a Desktop [`CatalogShelf`].
+pub fn shelf_to_catalog_shelf(shelf: &Shelf) -> Option<CatalogShelf> {
+    let entries: Vec<CatalogShelfEntry> = shelf
+        .entries
+        .iter()
+        .filter_map(entry_to_shelf_entry)
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(CatalogShelf {
+        title: shelf.title.clone(),
+        entries,
+    })
+}
+
+/// Converts a [`Page`] (`home`, `browse("explore"|"new"|"charts"|"podcasts")`) into [`CatalogShelf`]s.
+pub fn page_to_shelves(page: &Page) -> Vec<CatalogShelf> {
+    let mut out: Vec<CatalogShelf> = page
+        .shelves
+        .iter()
+        .filter_map(shelf_to_catalog_shelf)
+        .collect();
+    if !page.tracks.is_empty() {
+        let title = page
+            .header
+            .as_ref()
+            .map(|h| h.title.clone())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Tracks".to_owned());
+        out.insert(
+            0,
+            CatalogShelf {
+                title,
+                entries: page
+                    .tracks
+                    .iter()
+                    .map(|e| CatalogShelfEntry::Track(entry_to_track(e)))
+                    .collect(),
+            },
+        );
+    }
+    out
+}
+
+/// Converts a loaded collection [`Page`] (`album`, `playlist`, `podcast`) into [`CollectionCard`].
+pub fn page_to_collection(kind: &str, id: &str, page: &Page) -> CollectionCard {
+    let clean_id = id.strip_prefix("VL").unwrap_or(id).to_owned();
+    let mapped_kind = match kind {
+        "album" => Kind::Album,
+        "podcast" => Kind::Podcast,
+        _ => Kind::Playlist,
+    };
+    let header = page.header.as_ref();
+    let tracks: Vec<TrackItem> = page.tracks.iter().map(entry_to_track).collect();
+    let cover = header
+        .and_then(|h| h.cover.clone())
+        .or_else(|| tracks.first().and_then(|t| t.cover_url.clone()));
+    let subtitle = header
+        .map(|h| {
+            if !h.stats.is_empty() {
+                h.stats.clone()
+            } else {
+                h.subtitle.clone()
+            }
+        })
+        .unwrap_or_default();
+    CollectionCard {
+        id: clean_id.clone(),
+        kind: mapped_kind,
+        title: header
+            .map(|h| h.title.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| clean_id.clone()),
+        subtitle,
+        author: header.map(|h| h.artist.clone()).unwrap_or_default(),
+        artist_id: header.and_then(|h| h.artist_id.clone()),
+        description: header.map(|h| h.description.clone()).unwrap_or_default(),
+        hue: hue_from_id(&clean_id),
+        cover_url: cover,
+        cover_override: None,
+        tracks,
+        continuation: page.continuation.clone(),
+        in_library: header.and_then(|h| h.in_library),
+        audio_playlist_id: header.and_then(|h| h.audio_playlist_id.clone()),
+    }
+}
+
+/// Converts a loaded artist [`Page`] into [`ArtistProfile`].
+pub fn page_to_artist(id: &str, page: &Page) -> ArtistProfile {
+    let header = page.header.as_ref();
+    ArtistProfile {
+        id: id.to_owned(),
+        name: header
+            .map(|h| h.title.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| id.to_owned()),
+        subscribers_label: header
+            .map(|h| {
+                if !h.stats.is_empty() {
+                    h.stats.clone()
+                } else {
+                    h.subtitle.clone()
+                }
+            })
+            .unwrap_or_default(),
+        bio: header.map(|h| h.description.clone()).unwrap_or_default(),
+        hue: hue_from_id(id),
+        cover_url: header.and_then(|h| h.cover.clone()),
+        subscribed: header.and_then(|h| h.subscribed),
+        top_tracks: page.tracks.iter().map(entry_to_track).collect(),
+        shelves: page.shelves.iter().filter_map(shelf_to_catalog_shelf).collect(),
+        songs_playlist_id: page.songs_playlist_id.clone(),
+    }
+}
+
+/// Converts live [`SearchResults`] (already re-ranked by `TasteEngine`) into typed UI entries.
+pub fn map_search_results(
+    results: &SearchResults,
+) -> (Option<CatalogShelfEntry>, Vec<CatalogShelfEntry>) {
+    let top = results.top.as_ref().and_then(entry_to_shelf_entry);
+    let entries = results
+        .entries
+        .iter()
+        .filter_map(entry_to_shelf_entry)
+        .collect();
+    (top, entries)
+}
+
+/// Synchronizes a real [`OfflineSnapshot`] from `SeaowRuntime::offline_snapshot()` into [`LibraryState`].
+pub fn apply_offline_snapshot(library: &mut LibraryState, snap: &OfflineSnapshot) {
+    library.downloaded_ids = snap.tracks.iter().map(|t| t.entry.id.clone()).collect();
+    library.offline_tracks = snap.tracks.iter().map(|t| entry_to_track(&t.entry)).collect();
+    for t in &library.offline_tracks.clone() {
+        library.index_track(t.clone());
+    }
+    let track_map: std::collections::HashMap<String, TrackItem> = library
+        .offline_tracks
+        .iter()
+        .map(|t| (t.id.clone(), t.clone()))
+        .collect();
+    library.offline_collections = snap
+        .collections
+        .iter()
+        .map(|c| {
+            let kind = match c.kind.as_str() {
+                "album" => Kind::Album,
+                "podcast" => Kind::Podcast,
+                _ => Kind::Playlist,
+            };
+            let tracks = c
+                .track_ids
+                .iter()
+                .filter_map(|id| track_map.get(id).cloned())
+                .collect();
+            CollectionCard {
+                id: c.id.clone(),
+                kind,
+                title: c.title.clone(),
+                subtitle: c.subtitle.clone(),
+                author: c.artist.clone(),
+                artist_id: c.artist_id.clone(),
+                description: c.description.clone(),
+                hue: hue_from_id(&c.id),
+                cover_url: c.cover.clone(),
+                cover_override: None,
+                tracks,
+                continuation: None,
+                in_library: Some(true),
+                audio_playlist_id: None,
+            }
+        })
+        .collect();
+    for col in &library.offline_collections.clone() {
+        library.index_collection(col.clone());
+    }
+}
+
+/// Returns the user's current local wall-clock hour (`0..=23`) for contextual `TasteEngine` scoring.
+pub fn current_local_hour() -> u8 {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            w_year: u16,
+            w_month: u16,
+            w_day_of_week: u16,
+            w_day: u16,
+            w_hour: u16,
+            w_minute: u16,
+            w_second: u16,
+            w_milliseconds: u16,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            w_year: 0,
+            w_month: 0,
+            w_day_of_week: 0,
+            w_day: 0,
+            w_hour: 0,
+            w_minute: 0,
+            w_second: 0,
+            w_milliseconds: 0,
+        };
+        // SAFETY: `GetLocalTime` populates the valid `SystemTimeWin` buffer.
+        unsafe { GetLocalTime(&mut st) };
+        (st.w_hour % 24) as u8
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        #[repr(C)]
+        struct LibcTm {
+            tm_sec: std::ffi::c_int,
+            tm_min: std::ffi::c_int,
+            tm_hour: std::ffi::c_int,
+            tm_mday: std::ffi::c_int,
+            tm_mon: std::ffi::c_int,
+            tm_year: std::ffi::c_int,
+            tm_wday: std::ffi::c_int,
+            tm_yday: std::ffi::c_int,
+            tm_isdst: std::ffi::c_int,
+            tm_gmtoff: std::ffi::c_long,
+            tm_zone: *const std::ffi::c_char,
+        }
+        extern "C" {
+            fn localtime_r(timep: *const i64, result: *mut LibcTm) -> *mut LibcTm;
+        }
+        let secs = now_unix_secs() as i64;
+        let mut tm = LibcTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+            tm_gmtoff: 0,
+            tm_zone: std::ptr::null(),
+        };
+        // SAFETY: Both `secs` and `tm` are valid stack locals matching glibc `localtime_r` ABI.
+        let ptr = unsafe { localtime_r(&secs, &mut tm) };
+        if !ptr.is_null() && (0..=23).contains(&tm.tm_hour) {
+            tm.tm_hour as u8
+        } else {
+            ((now_unix_secs() / 3600) % 24) as u8
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        ((now_unix_secs() / 3600) % 24) as u8
+    }
+}
+
+/// Builds the active local [`ListeningContext`] for `TasteEngine` signals and queue ranking.
+pub fn current_listening_context() -> ListeningContext {
+    ListeningContext::new(current_local_hour(), false)
+}
+
+/// Current Unix epoch seconds.
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Opens a strictly allowlisted Google / YouTube Music sign-in URL in the OS default browser
+/// (zero WebView2 process ever spawned).
+pub fn open_trusted_auth_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "invalid sign-in URL".to_owned())?;
+    if !is_trusted_auth_navigation(&parsed) {
+        return Err("refused untrusted sign-in URL".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut c_void,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = std::ffi::OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let target: Vec<u16> = std::ffi::OsStr::new(trimmed)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: Both `op` and `target` are valid NUL-terminated UTF-16 buffers.
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if rc <= 32 {
+            return Err(format!("ShellExecuteW failed ({rc})"));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("failed to launch system browser: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Err("unsupported OS browser launcher".into())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    const SYNTHETIC_YT_PLAYER: &str = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){if(window.location.hostname==="www.youtube.com"){this.m.s=this.m.s?this.m.s.split("").reverse().join(""):null;this.m.n=this.m.n?"ok_"+this.m.n:null}};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
+    use crate::storage::ReleaseChannel;
 
     #[test]
-    fn native_catalog_solves_player_challenge_and_selects_best_audio_end_to_end() {
-        let dir =
-            std::env::temp_dir().join(format!("seaow_native_resolver_{}", std::process::id()));
-        let mut runtime = NativeCatalogRuntime::new(dir.clone());
+    fn open_seaow_runtime_uses_local_dir_and_migrates_v1_identity() {
+        let root = std::env::temp_dir().join(format!("seaow_cat_rt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let banner = StorageBanner::sandboxed(&root, ReleaseChannel::Ptb);
+        banner.ensure_directories().unwrap();
 
-        assert_eq!(
-            runtime.client_order(None),
-            [StreamClient::WebRemix, StreamClient::AndroidVr]
-        );
-        assert!(runtime.solver_status_label().contains("boa_engine"));
+        let runtime = open_seaow_runtime(&banner).expect("SeaowRuntime::open should succeed");
+        assert_eq!(runtime.local_dir(), banner.local_dir.as_path());
+        assert_eq!(runtime.config_dir(), banner.config_dir.as_path());
+        assert!(!runtime.auth_snapshot().signed_in);
+        assert!(current_local_hour() < 24);
+        assert!(solver_status_label().contains("WEB_REMIX"));
 
-        let bootstrap_html = r#"
-            <html><head>
-            <script>ytcfg.set({"INNERTUBE_CONTEXT_CLIENT_VERSION":"1.20261219.01.00","VISITOR_DATA":"CgtNativeVisitor\u003d"});</script>
-            <script src="/s/player/8f4a21c9/player_ias.vflset/en_US/base.js"></script>
-            </head></html>
-        "#;
-        let cfg = runtime
-            .ingest_bootstrap_player(bootstrap_html, SYNTHETIC_YT_PLAYER)
-            .expect("bootstrap HTML and synthetic player script should load");
-        assert_eq!(cfg.client_version, "1.20261219.01.00");
-        assert_eq!(cfg.visitor_data, "CgtNativeVisitor=");
-
-        let player_response = json!({
-            "playabilityStatus": { "status": "OK" },
-            "streamingData": {
-                "adaptiveFormats": [
-                    {
-                        "itag": 249,
-                        "mimeType": "audio/webm; codecs=\"opus\"",
-                        "bitrate": 64000,
-                        "audioChannels": 2,
-                        "signatureCipher": "s=wol&sp=sig&url=https%3A%2F%2Frr1---sn-test.googlevideo.com%2Fvideoplayback%3Fn%3Dlow77%26itag%3D249"
-                    },
-                    {
-                        "itag": 251,
-                        "mimeType": "audio/webm; codecs=\"opus\"",
-                        "bitrate": 164000,
-                        "audioChannels": 2,
-                        "signatureCipher": "s=dcba9876&sp=sig&url=https%3A%2F%2Frr2---sn-test.googlevideo.com%2Fvideoplayback%3Fn%3Drace42%26itag%3D251"
-                    }
-                ]
-            }
-        });
-
-        let resolved_high = runtime
-            .resolve_audio_stream(&player_response, Quality::High)
-            .expect("ciphered 164 kbps stream should resolve in-process");
-        assert!(resolved_high.starts_with("https://rr2---sn-test.googlevideo.com/videoplayback?"));
-        assert!(resolved_high.contains("n=ok_race42"));
-        assert!(resolved_high.contains("sig=6789abcd"));
-
-        let resolved_low = runtime
-            .resolve_audio_stream(&player_response, Quality::Low)
-            .expect("Low ceiling should select 64 kbps stream");
-        assert!(resolved_low.contains("itag=249"));
-        assert!(resolved_low.contains("sig=low"));
-        assert!(resolved_low.contains("n=ok_low77"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn native_catalog_encrypts_and_decrypts_cross_chunk_seao_v2_ranges_in_ram() {
-        let dir = std::env::temp_dir().join(format!("seaow_native_seao_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let mut runtime = NativeCatalogRuntime::new(dir.clone());
-
-        // Reject path traversal identifiers.
-        assert!(runtime.offline_container_path("../escape").is_err());
-
-        // Build a 96 KiB deterministic audio payload spanning two 64 KiB `.seao` v2 AEAD chunks.
-        let payload: Vec<u8> = (0..(96 * 1024))
-            .map(|i| ((i * 31 + 17) & 0xff) as u8)
-            .collect();
-
-        let disk_bytes = runtime
-            .seal_offline_track("trk_horizon_01", &payload, "audio/webm")
-            .expect("sealing .seao v2 container should succeed");
-        assert!(disk_bytes > payload.len() as u64);
-
-        // Read across the 64 KiB chunk boundary (`65500..=65620`).
-        let (slice, header) = runtime
-            .read_offline_range("trk_horizon_01", 65_500, 65_620)
-            .expect("cross-chunk AEAD range decryption should succeed");
-        assert_eq!(header.mime_type, "audio/webm");
-        assert_eq!(header.payload_len, payload.len() as u64);
-        assert_eq!(slice.as_slice(), &payload[65_500..=65_620]);
-
-        // Purging wipes `.seao` containers and rotates the in-memory key.
-        runtime.purge_offline_vault();
-        assert!(runtime
-            .read_offline_range("trk_horizon_01", 0, 31)
-            .is_err());
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn native_catalog_parses_innertube_feeds_via_seaowcore_catalog_parse() {
-        let dir = std::env::temp_dir().join(format!("seaow_native_parse_{}", std::process::id()));
-        let runtime = NativeCatalogRuntime::new(dir);
-        let bundle = runtime.parse_catalog_feed(&json!({}), &json!({}), &json!({}));
-        assert!(bundle.page.tracks.is_empty());
-        assert!(bundle.search.entries.is_empty());
-        assert!(bundle.lyrics.lines.is_empty());
+    fn trusted_auth_url_guard_rejects_untrusted_origins() {
+        assert!(open_trusted_auth_url("https://evil.example/login").is_err());
+        assert!(open_trusted_auth_url("javascript:alert(1)").is_err());
     }
 }

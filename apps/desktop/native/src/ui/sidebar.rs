@@ -1,14 +1,14 @@
 //! Resizable Desktop left Sidebar with Canvas-drawn waveform emblem badge (zero app name text),
-//! unified 6-item navigation list, scrollable playlist list, and interactive vertical resize rail.
+//! unified 6-item navigation list, live GPU-artwork playlist list + New Playlist button, and
+//! interactive vertical resize rail.
 
 use iced::widget::{
     button, column, container, horizontal_space, mouse_area, row, scrollable, text, Column, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
-use super::widgets::{
-    artwork_swatch, ghost_button_style, waveform_emblem, INTER_MEDIUM, INTER_SEMIBOLD,
-};
+use super::artwork::cover_art;
+use super::widgets::{ghost_button_style, waveform_emblem, INTER_MEDIUM, INTER_SEMIBOLD};
 use crate::state::navigation::ViewRoute;
 use crate::state::{AppState, Message};
 use crate::theme::rgb_to_iced;
@@ -223,21 +223,41 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     if !compact {
         let mut playlist_col = Column::new().spacing(3).padding([8, 8]);
         playlist_col = playlist_col.push(
-            container(
+            row![
                 text("Playlists")
                     .size(11)
                     .font(INTER_SEMIBOLD)
                     .color(rgb_to_iced(tokens.outline, 1.0)),
-            )
-            .padding([4, 10]),
+                horizontal_space(),
+                button(text("+").size(13).font(INTER_SEMIBOLD))
+                    .on_press(Message::OpenCreatePlaylistModal)
+                    .padding([2, 7])
+                    .style(move |_, status| ghost_button_style(tokens, false, 7.0, status)),
+            ]
+            .padding([4, 10])
+            .align_y(Alignment::Center),
         );
 
         for pl in &state.library.playlists {
             let is_active =
                 matches!(cur_route, ViewRoute::Collection(active_id) if active_id == &pl.id);
             let pl_id = pl.id.clone();
+            let sub_text = if !pl.subtitle.is_empty() {
+                pl.subtitle.clone()
+            } else if !pl.tracks.is_empty() {
+                format!("{} tracks", pl.tracks.len())
+            } else {
+                "Playlist".to_owned()
+            };
             let row_item = row![
-                artwork_swatch(pl.cover_samples(), 32.0, 32.0, 6.0),
+                cover_art(
+                    state,
+                    pl.cover_url.as_deref(),
+                    pl.cover_samples(),
+                    32.0,
+                    32.0,
+                    6.0,
+                ),
                 column![
                     text(pl.title.clone())
                         .size(12.5)
@@ -247,7 +267,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                             INTER_MEDIUM
                         })
                         .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                    text(format!("{} tracks", pl.tracks.len()))
+                    text(sub_text)
                         .size(11)
                         .color(rgb_to_iced(tokens.on_surface_variant, 0.85)),
                 ]
@@ -282,7 +302,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             ..container::Style::default()
         });
 
-    // Interactive 4px resize rail between Sidebar and main viewport.
     let resize_rail = mouse_area(
         container(Space::with_width(4.0))
             .width(Length::Fixed(4.0))

@@ -13,22 +13,25 @@ pub const WCAG_AA_BODY_MIN: f64 = 4.5;
 /// Minimum WCAG AA contrast ratio required for muted metadata, icons, and pill chrome.
 pub const WCAG_AA_MUTED_MIN: f64 = 3.0;
 
-/// Sampled RGB zones from an album or playlist cover (`top`, `right`, `bottom`, plus `vibrant`).
+/// Sampled 4-zone RGB palette from an album or playlist cover (`top`, `right`, `bottom`, `overall`, plus `vibrant`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoverPaletteSamples {
     pub top: Rgb,
     pub right: Rgb,
     pub bottom: Rgb,
+    pub overall: Rgb,
     pub vibrant: Rgb,
 }
 
 impl CoverPaletteSamples {
     /// Creates a uniform cover palette where all zones share the same RGB color (e.g., solid silver cover).
+    #[cfg(test)]
     pub const fn uniform(rgb: Rgb) -> Self {
         Self {
             top: rgb,
             right: rgb,
             bottom: rgb,
+            overall: rgb,
             vibrant: rgb,
         }
     }
@@ -40,11 +43,13 @@ impl CoverPaletteSamples {
         let top = hsl_to_rgb(h, 52, 26);
         let right = hsl_to_rgb((h + 9) % 360, 50, 21);
         let bottom = hsl_to_rgb((h + 18) % 360, 48, 16);
+        let overall = hsl_to_rgb((h + 9) % 360, 50, 21);
         let vibrant = hsl_to_rgb((h + 12) % 360, 74, 52);
         Self {
             top,
             right,
             bottom,
+            overall,
             vibrant,
         }
     }
@@ -192,8 +197,9 @@ pub fn adaptive_stage_palette(
     let l_top = relative_luminance(samples.top);
     let l_right = relative_luminance(samples.right);
     let l_bottom = relative_luminance(samples.bottom);
-    // Weight the right stage (lyrics & queue) highest, followed by bottom transport and top bar.
-    let weighted_lum = 0.24 * l_top + 0.46 * l_right + 0.30 * l_bottom;
+    let l_overall = relative_luminance(samples.overall);
+    // Weight the right stage (lyrics & queue) highest, balanced across top, bottom, and overall cover luminance.
+    let weighted_lum = 0.20 * l_top + 0.40 * l_right + 0.25 * l_bottom + 0.15 * l_overall;
 
     let uses_dark_ink = match theme {
         ResolvedTheme::Daylight => weighted_lum >= 0.22,
@@ -437,6 +443,7 @@ mod tests {
                     top: [238, 242, 248],
                     right: [144, 150, 162],
                     bottom: [14, 16, 22],
+                    overall: [132, 136, 144],
                     vibrant: [56, 189, 248],
                 },
             ),

@@ -253,6 +253,7 @@ fn apply_windows_app_user_model_id(app_id: &str) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn has_live_linux_gui_bus() -> bool {
     let has_dbus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
         .is_some_and(|v| !v.is_empty());

@@ -1,10 +1,13 @@
 //! Frameless Desktop TopBar with Back/Forward navigation, `Search… (Ctrl K)` pill, Listen Together
-//! E2E popover trigger, Settings button, Account avatar, and custom window controls.
+//! E2E popover trigger, Settings button, real verified Account avatar/initials & plan badge, and
+//! custom window controls (zero hardcoded initials, zero app brand text).
 
 use iced::widget::{
-    button, column, container, horizontal_space, mouse_area, row, text, text_input,
+    button, column, container, horizontal_space, image as iced_image, mouse_area, row, text,
+    text_input,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length};
+use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
+use seaowcore::sync::SubscriptionPlan;
 
 use super::widgets::{
     floating_dock_style, ghost_button_style, primary_cta_button_style, search_input_style,
@@ -172,25 +175,110 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             ghost_button_style(tokens, state.settings_modal.is_some(), 10.0, status)
         });
 
-    let avatar_badge = container(
-        text(state.account_initials.clone())
-            .size(11.5)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_primary, 1.0)),
-    )
-    .width(Length::Fixed(28.0))
-    .height(Length::Fixed(28.0))
-    .center_x(Length::Fixed(28.0))
-    .center_y(Length::Fixed(28.0))
-    .style(move |_| container::Style {
-        background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.90))),
-        border: Border {
-            radius: 14.0.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..container::Style::default()
-    });
+    // Real verified Google Account avatar (or real full_name initials; never hardcoded initials).
+    let avatar_visual: Element<'a, Message> = if let Some(loaded) = state
+        .auth
+        .avatar_url
+        .as_deref()
+        .and_then(|u| state.artwork.get(u))
+    {
+        container(
+            iced_image::Image::new(loaded.sharp.clone())
+                .width(Length::Fixed(28.0))
+                .height(Length::Fixed(28.0))
+                .content_fit(ContentFit::Cover),
+        )
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
+        .clip(true)
+        .style(|_| container::Style {
+            border: Border {
+                radius: 14.0.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            ..container::Style::default()
+        })
+        .into()
+    } else {
+        let glyph = if !state.account_initials.is_empty() {
+            state.account_initials.clone()
+        } else {
+            "\u{25cb}".to_owned()
+        };
+        container(
+            text(glyph)
+                .size(11.5)
+                .font(INTER_BOLD)
+                .color(rgb_to_iced(tokens.on_primary, 1.0)),
+        )
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
+        .center_x(Length::Fixed(28.0))
+        .center_y(Length::Fixed(28.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(rgb_to_iced(tokens.primary, 0.90))),
+            border: Border {
+                radius: 14.0.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            ..container::Style::default()
+        })
+        .into()
+    };
+
+    let plan_tag = match state.auth.plan {
+        SubscriptionPlan::Premium => Some("Premium"),
+        SubscriptionPlan::Free => Some("Free"),
+        SubscriptionPlan::Unknown => None,
+    };
+
+    let mut account_row = row![avatar_visual].spacing(7).align_y(Alignment::Center);
+    if !state.auth.full_name.trim().is_empty() {
+        account_row = account_row.push(
+            text(state.auth.full_name.clone())
+                .size(12)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.on_surface, 0.92)),
+        );
+    }
+    if let Some(badge) = plan_tag {
+        account_row = account_row.push(
+            container(
+                text(badge)
+                    .size(10)
+                    .font(INTER_SEMIBOLD)
+                    .color(rgb_to_iced(
+                        if state.auth.plan == SubscriptionPlan::Premium {
+                            tokens.success
+                        } else {
+                            tokens.on_surface_variant
+                        },
+                        1.0,
+                    )),
+            )
+            .padding([2, 6])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(if state.auth.plan == SubscriptionPlan::Premium {
+                    tokens.success_soft.to_iced()
+                } else {
+                    tokens.v3_pill_bg.to_iced()
+                })),
+                border: Border {
+                    radius: 8.0.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                ..container::Style::default()
+            }),
+        );
+    }
+
+    let account_btn = button(account_row)
+        .on_press(Message::OpenSettings(SettingsSection::Connections))
+        .padding([3, 7])
+        .style(move |_, status| ghost_button_style(tokens, false, 16.0, status));
 
     let win_controls = frameless_window_controls(
         tokens.on_surface,
@@ -209,7 +297,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 listen_together_btn,
                 mini_player_btn,
                 settings_btn,
-                avatar_badge,
+                account_btn,
                 win_controls,
             ]
             .spacing(8)
@@ -234,19 +322,24 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
             .active_together_room()
             .map(|r| r.session.outgoing_seq())
             .unwrap_or(1);
+        let relay_status = if state.listen_together.ws_connected {
+            "Live E2E Relay Connected"
+        } else {
+            "Connecting E2E Relay\u{2026}"
+        };
         column![
             text("Active E2E Room")
                 .size(13)
                 .font(INTER_SEMIBOLD)
                 .color(rgb_to_iced(tokens.on_surface, 1.0)),
             text(format!(
-                "Code: {code} \u{2022} {} listener online",
+                "Code: {code} \u{2022} {} listener(s)",
                 state.listen_together.peers_connected
             ))
             .size(12)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
             text(format!(
-                "AES-256-GCM \u{2022} PBKDF2 210k \u{2022} seq #{seq}"
+                "{relay_status} \u{2022} AES-256-GCM \u{2022} seq #{seq}"
             ))
             .size(11)
             .color(rgb_to_iced(tokens.success, 1.0)),

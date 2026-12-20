@@ -16,6 +16,35 @@ pub enum ViewRoute {
     Search(String),
 }
 
+/// Explore sub-sections mapped to `SeaowRuntime::browse("explore" | "new" | "charts", lang)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExploreSection {
+    #[default]
+    Explore,
+    NewReleases,
+    Charts,
+}
+
+impl ExploreSection {
+    pub const ALL: [Self; 3] = [Self::Explore, Self::NewReleases, Self::Charts];
+
+    pub const fn api_slug(self) -> &'static str {
+        match self {
+            Self::Explore => "explore",
+            Self::NewReleases => "new",
+            Self::Charts => "charts",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Explore => "Explore",
+            Self::NewReleases => "New Releases",
+            Self::Charts => "Charts",
+        }
+    }
+}
+
 /// Seven canonical filter tabs in the Desktop `Library` view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LibraryFilterTab {
@@ -162,10 +191,12 @@ pub enum UpdateStatus {
     Available {
         version: String,
         url: String,
+        staged_ready: bool,
     },
     OfflineVerified {
         version: String,
     },
+    Error(String),
 }
 
 /// Listen Together E2E (`AES-256-GCM`) popover state in TopBar.
@@ -175,6 +206,7 @@ pub struct ListenTogetherState {
     pub room_code: Option<String>,
     pub peers_connected: u8,
     pub join_code_input: String,
+    pub ws_connected: bool,
 }
 
 #[cfg(unix)]
@@ -228,4 +260,3 @@ fn sanitize_hostname(raw: &str) -> String {
         cleaned
     }
 }
-

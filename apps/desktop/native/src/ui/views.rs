@@ -1,47 +1,51 @@
-//! Primary Desktop content views (`Home`, `Explore`, `Library`, `LikedSongs`, `Offline`,
-//! `Podcasts`, `Collection`, `Artist`, and `Search`).
+//! Primary live Desktop content views (`Home`, `Explore`, `Library`, `LikedSongs`, `Offline`,
+//! `Podcasts`) and reusable GPU artwork row/card/shelf/banner primitives (`src/ui/views.rs`).
 //!
-//! Enforces adaptive WCAG AA contrast (`adaptive_stage_palette`) on editorial hero & collection
-//! banners, uniform track row actions (`[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`), all 7 Library filter tabs,
-//! and zero application brand text in main chrome.
+//! Detail views (`Collection`, `Artist`, `Search`) live in `src/ui/detail_views.rs`.
 
 use iced::widget::{
     button, column, container, horizontal_space, row, scrollable, text, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
+use super::artwork::cover_art;
+use super::detail_views::{adaptive_banner, artist_detail_view, collection_detail_view, search_view};
 use super::widgets::{
-    artwork_swatch, ghost_button_style, primary_cta_button_style, surface_card_style, INTER_BOLD,
-    INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    ghost_button_style, primary_cta_button_style, surface_card_style, INTER_BOLD, INTER_MEDIUM,
+    INTER_REGULAR, INTER_SEMIBOLD,
 };
-use crate::state::library::CollectionCard;
-use crate::state::navigation::{LibraryFilterTab, ViewRoute};
+use crate::state::library::{ArtistProfile, CatalogShelf, CatalogShelfEntry, CollectionCard};
+use crate::state::navigation::{ExploreSection, LibraryFilterTab, ViewRoute};
 use crate::state::player::{format_duration, TrackItem};
 use crate::state::{AppState, Message};
-use crate::theme::{adaptive_stage_palette, rgb_to_iced, CoverPaletteSamples};
+use crate::theme::{rgb_to_iced, CoverPaletteSamples};
 
 /// Renders a uniform Desktop track row with `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]` actions and offline badge.
 pub fn track_row<'a>(
-    state: &AppState,
+    state: &'a AppState,
     index_label: Option<String>,
     track: &TrackItem,
+    from_search: bool,
 ) -> Element<'a, Message> {
     let tokens = state.tokens();
     let pad_y = state.density.track_row_padding_y();
     let is_current = state
         .player
         .current_track()
-        .map(|cur| cur.id == track.id)
-        .unwrap_or(false);
+        .is_some_and(|cur| cur.id == track.id);
     let liked = state.library.is_liked(&track.id);
     let in_playlist = state.library.is_in_playlist(&track.id);
     let downloaded = state.library.is_downloaded(&track.id);
 
-    let play_id = track.id.clone();
+    let play_msg = if from_search {
+        Message::PlayTrackFromSearch(track.id.clone())
+    } else {
+        Message::PlayTrackById(track.id.clone())
+    };
     let artist_id = track.artist_id.clone();
     let like_id = track.id.clone();
     let pl_id = track.id.clone();
-    let dl_id = track.id.clone();
+    let more_id = track.id.clone();
 
     let lead: Element<'a, Message> = if let Some(lbl) = index_label {
         container(
@@ -57,7 +61,20 @@ pub fn track_row<'a>(
         .width(Length::Fixed(28.0))
         .into()
     } else {
-        artwork_swatch(track.cover_samples(), 36.0, 36.0, 7.0)
+        cover_art(
+            state,
+            track.cover_url.as_deref(),
+            track.cover_samples(),
+            36.0,
+            36.0,
+            7.0,
+        )
+    };
+
+    let subline = if track.album.is_empty() {
+        track.artist.clone()
+    } else {
+        format!("{} \u{2022} {}", track.artist, track.album)
     };
 
     let play_btn = button(
@@ -66,17 +83,13 @@ pub fn track_row<'a>(
             column![
                 text(track.title.clone())
                     .size(13.5)
-                    .font(if is_current {
-                        INTER_BOLD
-                    } else {
-                        INTER_SEMIBOLD
-                    })
+                    .font(if is_current { INTER_BOLD } else { INTER_SEMIBOLD })
                     .color(if is_current {
                         rgb_to_iced(tokens.primary, 1.0)
                     } else {
                         rgb_to_iced(tokens.on_surface, 1.0)
                     }),
-                text(format!("{} \u{2022} {}", track.artist, track.album))
+                text(subline)
                     .size(12)
                     .font(INTER_REGULAR)
                     .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
@@ -86,22 +99,26 @@ pub fn track_row<'a>(
         .spacing(12)
         .align_y(Alignment::Center),
     )
-    .on_press(Message::PlayTrackById(play_id))
+    .on_press(play_msg)
     .width(Length::FillPortion(6))
     .padding([2, 6])
     .style(move |_, status| ghost_button_style(tokens, false, 8.0, status));
 
-    let artist_btn = button(
-        text(track.artist.clone())
-            .size(12)
-            .font(INTER_MEDIUM)
-            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-    )
-    .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
-    .padding([4, 8])
-    .style(move |_, status| ghost_button_style(tokens, false, 7.0, status));
+    let artist_btn: Element<'a, Message> = if !artist_id.is_empty() {
+        button(
+            text(track.artist.clone())
+                .size(12)
+                .font(INTER_MEDIUM)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        )
+        .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
+        .padding([4, 8])
+        .style(move |_, status| ghost_button_style(tokens, false, 7.0, status))
+        .into()
+    } else {
+        Space::with_width(0).into()
+    };
 
-    // Offline `download-done` solid green badge + white check when downloaded.
     let offline_badge: Element<'a, Message> = if downloaded {
         container(
             text("\u{2713}")
@@ -127,7 +144,6 @@ pub fn track_row<'a>(
         Space::with_width(18.0).into()
     };
 
-    // Uniform track row actions: `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`.
     let like_btn = button(
         text(if liked { "\u{2665}" } else { "\u{2661}" })
             .size(14)
@@ -180,7 +196,7 @@ pub fn track_row<'a>(
             .font(INTER_BOLD)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
     )
-    .on_press(Message::ToggleOfflineDownload(dl_id))
+    .on_press(Message::OpenTrackOverflow(more_id))
     .padding([4, 8])
     .style(move |_, status| ghost_button_style(tokens, false, 8.0, status));
 
@@ -222,28 +238,39 @@ pub fn track_row<'a>(
     .into()
 }
 
-fn collection_card<'a>(state: &AppState, card: &CollectionCard) -> Element<'a, Message> {
+pub(super) fn collection_card<'a>(state: &'a AppState, card: &CollectionCard) -> Element<'a, Message> {
     let tokens = state.tokens();
     let nav_id = card.id.clone();
     let play_id = card.id.clone();
 
     let inner = column![
-        artwork_swatch(card.cover_samples(), 156.0, 156.0, 12.0),
+        cover_art(
+            state,
+            card.cover_url.as_deref(),
+            card.cover_samples(),
+            156.0,
+            156.0,
+            12.0,
+        ),
         Space::with_height(6),
         text(card.title.clone())
             .size(13.5)
             .font(INTER_SEMIBOLD)
             .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        text(card.subtitle.clone())
-            .size(11.5)
-            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        text(if !card.subtitle.is_empty() {
+            card.subtitle.clone()
+        } else {
+            card.author.clone()
+        })
+        .size(11.5)
+        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         row![
-            button(text("\u{25b6} Play").size(11.5).font(INTER_SEMIBOLD))
-                .on_press(Message::PlayCollectionById(play_id))
+            button(text("Open").size(11.5).font(INTER_SEMIBOLD))
+                .on_press(Message::Navigate(ViewRoute::Collection(nav_id)))
                 .padding([4, 10])
                 .style(move |_, status| primary_cta_button_style(tokens, 14.0, status)),
-            button(text("Open").size(11.5).font(INTER_MEDIUM))
-                .on_press(Message::Navigate(ViewRoute::Collection(nav_id)))
+            button(text("\u{25b6}").size(11.5).font(INTER_MEDIUM))
+                .on_press(Message::PlayCollectionById(play_id))
                 .padding([4, 10])
                 .style(move |_, status| ghost_button_style(tokens, false, 14.0, status)),
         ]
@@ -264,173 +291,200 @@ fn collection_card<'a>(state: &AppState, card: &CollectionCard) -> Element<'a, M
         .into()
 }
 
-fn adaptive_banner<'a>(
-    state: &AppState,
-    overline: &'static str,
-    title: String,
-    subtitle: String,
-    samples: CoverPaletteSamples,
-    play_msg: Option<Message>,
-    secondary_btn: Option<(&'static str, Message)>,
-) -> Element<'a, Message> {
-    let stage = adaptive_stage_palette(samples, state.resolved_theme());
-    let bg_rgb = stage.effective_right;
-    let body_ink = rgb_to_iced(stage.body_ink, 1.0);
-    let muted_ink = rgb_to_iced(stage.muted_ink, 1.0);
-    let accent_ink = rgb_to_iced(stage.accent_ink, 1.0);
-
-    let mut actions = Row::new().spacing(10).align_y(Alignment::Center);
-    if let Some(msg) = play_msg {
-        let thumb_bg = stage.pill_thumb.to_iced();
-        let thumb_fg = rgb_to_iced(stage.pill_active_ink, 1.0);
-        actions = actions.push(
-            button(text("\u{25b6} Listen Now").size(13).font(INTER_BOLD))
-                .on_press(msg)
-                .padding([9, 18])
-                .style(move |_, _| button::Style {
-                    background: Some(Background::Color(thumb_bg)),
-                    text_color: thumb_fg,
-                    border: Border {
-                        radius: 18.0.into(),
-                        width: 0.0,
-                        color: Color::TRANSPARENT,
-                    },
-                    ..button::Style::default()
-                }),
-        );
-    }
-    if let Some((lbl, msg)) = secondary_btn {
-        let pill_bg = stage.pill_bg.to_iced();
-        let pill_border = stage.pill_border.to_iced();
-        let pill_fg = rgb_to_iced(stage.pill_active_ink, 1.0);
-        actions = actions.push(
-            button(text(lbl).size(12.5).font(INTER_SEMIBOLD))
-                .on_press(msg)
-                .padding([8, 16])
-                .style(move |_, _| button::Style {
-                    background: Some(Background::Color(pill_bg)),
-                    text_color: pill_fg,
-                    border: Border {
-                        radius: 18.0.into(),
-                        width: 1.0,
-                        color: pill_border,
-                    },
-                    ..button::Style::default()
-                }),
-        );
-    }
-
-    container(
-        row![
-            artwork_swatch(samples, 132.0, 132.0, 14.0),
-            column![
-                text(overline).size(11).font(INTER_BOLD).color(accent_ink),
-                text(title).size(26).font(INTER_BOLD).color(body_ink),
-                text(subtitle).size(13).font(INTER_MEDIUM).color(muted_ink),
-                Space::with_height(6),
-                actions,
-            ]
-            .spacing(4),
+pub(super) fn artist_card<'a>(state: &'a AppState, art: &ArtistProfile) -> Element<'a, Message> {
+    let tokens = state.tokens();
+    let id = art.id.clone();
+    button(
+        column![
+            cover_art(
+                state,
+                art.cover_url.as_deref(),
+                CoverPaletteSamples::from_hue(art.hue),
+                116.0,
+                116.0,
+                58.0,
+            ),
+            text(art.name.clone())
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            text(art.subscribers_label.clone())
+                .size(11)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
         ]
-        .spacing(22)
-        .align_y(Alignment::Center),
+        .spacing(6)
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(140.0)),
     )
-    .width(Length::Fill)
-    .padding(22)
-    .style(move |_| {
-        surface_card_style(rgb_to_iced(bg_rgb, 1.0), stage.pill_border.to_iced(), 18.0)
-    })
+    .on_press(Message::Navigate(ViewRoute::Artist(id)))
+    .padding(10)
+    .style(move |_, status| ghost_button_style(tokens, false, 14.0, status))
     .into()
 }
 
-fn home_view<'a>(state: &AppState) -> Element<'a, Message> {
+pub(super) fn render_shelf<'a>(state: &'a AppState, shelf: &CatalogShelf) -> Element<'a, Message> {
     let tokens = state.tokens();
-    let hero = &state.library.hero_spotlight;
+    let all_tracks = shelf
+        .entries
+        .iter()
+        .all(|e| matches!(e, CatalogShelfEntry::Track(_)));
 
-    let hero_banner = adaptive_banner(
-        state,
-        "EDITORIAL SPOTLIGHT",
-        hero.title.clone(),
-        format!("{} \u{2022} {}", hero.author, hero.subtitle),
-        hero.cover_samples(),
-        Some(Message::PlayCollectionById(hero.id.clone())),
-        Some((
-            "Open Release",
-            Message::Navigate(ViewRoute::Collection(hero.id.clone())),
-        )),
-    );
-
-    let mut rotation_table = Column::new().spacing(3);
-    for (idx, trk) in state.library.on_rotation.iter().enumerate() {
-        rotation_table = rotation_table.push(track_row(state, Some(format!("{}", idx + 1)), trk));
+    let mut section = Column::new().spacing(10);
+    if !shelf.title.trim().is_empty() {
+        section = section.push(
+            text(shelf.title.clone())
+                .size(18)
+                .font(INTER_BOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+        );
     }
 
-    let mut recent_grid = Row::new().spacing(14);
-    for card in &state.library.recently_played {
-        recent_grid = recent_grid.push(collection_card(state, card));
+    if all_tracks {
+        let mut rows = Column::new().spacing(3);
+        for (idx, entry) in shelf.entries.iter().enumerate() {
+            if let CatalogShelfEntry::Track(t) = entry {
+                rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), t, false));
+            }
+        }
+        section = section.push(rows);
+    } else {
+        let mut rail = Row::new().spacing(14);
+        for entry in &shelf.entries {
+            match entry {
+                CatalogShelfEntry::Collection(c) => rail = rail.push(collection_card(state, c)),
+                CatalogShelfEntry::Artist(a) => rail = rail.push(artist_card(state, a)),
+                CatalogShelfEntry::Track(t) => {
+                    let play_id = t.id.clone();
+                    let card = button(
+                        column![
+                            cover_art(
+                                state,
+                                t.cover_url.as_deref(),
+                                t.cover_samples(),
+                                144.0,
+                                144.0,
+                                12.0,
+                            ),
+                            text(t.title.clone())
+                                .size(13)
+                                .font(INTER_SEMIBOLD)
+                                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+                            text(t.artist.clone())
+                                .size(11.5)
+                                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                        ]
+                        .spacing(5)
+                        .width(Length::Fixed(156.0)),
+                    )
+                    .on_press(Message::PlayTrackById(play_id))
+                    .padding(8)
+                    .style(move |_, status| ghost_button_style(tokens, false, 14.0, status));
+                    rail = rail.push(card);
+                }
+            }
+        }
+        section = section.push(
+            scrollable(rail).direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            )),
+        );
     }
-
-    column![
-        hero_banner,
-        text("On Rotation")
-            .size(18)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        rotation_table,
-        text("Recently Played")
-            .size(18)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        scrollable(recent_grid).direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(4).scroller_width(4),
-        )),
-    ]
-    .spacing(18)
-    .padding([8, 22])
-    .into()
+    section.into()
 }
 
-fn explore_view<'a>(state: &AppState) -> Element<'a, Message> {
+fn home_view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let mut col = Column::new().spacing(20).padding([8, 22]);
 
-    let mut spotlights = Row::new().spacing(14);
-    for card in &state.library.explore_spotlights {
-        spotlights = spotlights.push(collection_card(state, card));
+    // Local on-device `TasteEngine` shelf ("Pour toi maintenant") prepended whenever non-empty!
+    if !state.library.for_you_now.is_empty() {
+        let mut rows = Column::new().spacing(3);
+        for (idx, trk) in state.library.for_you_now.iter().enumerate() {
+            rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), trk, false));
+        }
+        col = col.push(
+            column![
+                text("Pour toi maintenant")
+                    .size(20)
+                    .font(INTER_BOLD)
+                    .color(rgb_to_iced(tokens.on_surface, 1.0)),
+                rows,
+            ]
+            .spacing(10),
+        );
     }
 
-    let mut charts_col = Column::new().spacing(4);
-    for item in &state.library.explore_charts {
-        let trend = if item.delta > 0 {
-            format!("#{} \u{25b2}", item.rank)
-        } else if item.delta < 0 {
-            format!("#{} \u{25bc}", item.rank)
-        } else {
-            format!("#{}", item.rank)
-        };
-        charts_col = charts_col.push(track_row(state, Some(trend), &item.track));
+    if state.library.loading_home && state.library.home_shelves.is_empty() {
+        col = col.push(
+            text("Loading your YouTube Music feed\u{2026}")
+                .size(14)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        );
+    } else if state.library.home_shelves.is_empty() && state.library.for_you_now.is_empty() {
+        col = col.push(
+            text("Your home shelves will appear here once synced with YouTube Music.")
+                .size(14)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        );
+    } else {
+        for shelf in &state.library.home_shelves {
+            col = col.push(render_shelf(state, shelf));
+        }
     }
 
-    column![
-        text("Curated Spotlights")
-            .size(20)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        spotlights,
-        text("Top Charts")
-            .size(20)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        charts_col,
-    ]
-    .spacing(18)
-    .padding([8, 22])
-    .into()
+    if let Some(err) = &state.library.last_error {
+        col = col.push(
+            text(err.clone())
+                .size(12)
+                .color(rgb_to_iced(tokens.error, 1.0)),
+        );
+    }
+    col.into()
 }
 
-fn library_view<'a>(state: &AppState) -> Element<'a, Message> {
+fn explore_view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
+    let mut section_tabs = Row::new().spacing(8);
+    for sec in ExploreSection::ALL {
+        let active = state.library.explore_section == sec;
+        section_tabs = section_tabs.push(
+            button(
+                text(sec.label())
+                    .size(12.5)
+                    .font(if active { INTER_BOLD } else { INTER_MEDIUM }),
+            )
+            .on_press(Message::SelectExploreSection(sec))
+            .padding([6, 14])
+            .style(move |_, status| {
+                if active {
+                    primary_cta_button_style(tokens, 16.0, status)
+                } else {
+                    ghost_button_style(tokens, false, 16.0, status)
+                }
+            }),
+        );
+    }
 
-    // All 7 canonical Library tabs.
+    let mut col = Column::new()
+        .spacing(18)
+        .padding([8, 22])
+        .push(section_tabs);
+    if state.library.loading_explore && state.library.explore_shelves.is_empty() {
+        col = col.push(
+            text("Loading Explore\u{2026}")
+                .size(14)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        );
+    } else {
+        for shelf in &state.library.explore_shelves {
+            col = col.push(render_shelf(state, shelf));
+        }
+    }
+    col.into()
+}
+
+fn library_view<'a>(state: &'a AppState) -> Element<'a, Message> {
+    let tokens = state.tokens();
     let mut tabs_row = Row::new().spacing(8);
     for tab in LibraryFilterTab::ALL {
         let active = state.library_tab == tab;
@@ -455,47 +509,28 @@ fn library_view<'a>(state: &AppState) -> Element<'a, Message> {
     let content: Element<'a, Message> = match state.library_tab {
         LibraryFilterTab::Songs => {
             let mut list = Column::new().spacing(3);
-            for t in &state.library.on_rotation {
-                list = list.push(track_row(state, None, t));
+            for t in state.library.all_known_songs() {
+                list = list.push(track_row(state, None, &t, false));
             }
             list.into()
         }
         LibraryFilterTab::Downloaded => {
             let mut list = Column::new().spacing(3);
             for t in state.library.offline_tracks() {
-                list = list.push(track_row(state, None, &t));
+                list = list.push(track_row(state, None, &t, false));
             }
             list.into()
         }
         LibraryFilterTab::Artists => {
-            let mut list = Column::new().spacing(10);
+            let mut list = Row::new().spacing(14);
             for art in &state.library.artists {
-                let id = art.id.clone();
-                list = list.push(
-                    button(
-                        row![
-                            artwork_swatch(CoverPaletteSamples::from_hue(art.hue), 48.0, 48.0, 24.0),
-                            column![
-                                text(art.name.clone())
-                                    .size(14.5)
-                                    .font(INTER_BOLD)
-                                    .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                                text(art.subscribers_label.clone())
-                                    .size(12)
-                                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                            ]
-                            .spacing(2),
-                        ]
-                        .spacing(12)
-                        .align_y(Alignment::Center),
-                    )
-                    .on_press(Message::Navigate(ViewRoute::Artist(id)))
-                    .width(Length::Fill)
-                    .padding(10)
-                    .style(move |_, status| ghost_button_style(tokens, false, 12.0, status)),
-                );
+                list = list.push(artist_card(state, art));
             }
-            list.into()
+            scrollable(list)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(4).scroller_width(4),
+                ))
+                .into()
         }
         tab => {
             let mut cards = Row::new().spacing(14);
@@ -523,33 +558,24 @@ fn library_view<'a>(state: &AppState) -> Element<'a, Message> {
     };
 
     column![
-        text("Library")
-            .size(22)
-            .font(INTER_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
+        row![
+            text("Library")
+                .size(22)
+                .font(INTER_BOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            horizontal_space(),
+            button(text("+ New Playlist").size(12).font(INTER_SEMIBOLD))
+                .on_press(Message::OpenCreatePlaylistModal)
+                .padding([6, 14])
+                .style(move |_, status| primary_cta_button_style(tokens, 14.0, status)),
+        ]
+        .align_y(Alignment::Center),
         tabs_row,
         content,
     ]
     .spacing(16)
     .padding([8, 22])
     .into()
-}
-
-fn collection_or_tracks_view<'a>(
-    state: &AppState,
-    overline: &'static str,
-    title: String,
-    subtitle: String,
-    samples: CoverPaletteSamples,
-    tracks: Vec<TrackItem>,
-    play_all: Option<Message>,
-) -> Element<'a, Message> {
-    let banner = adaptive_banner(state, overline, title, subtitle, samples, play_all, None);
-    let mut rows = Column::new().spacing(3);
-    for (idx, trk) in tracks.iter().enumerate() {
-        rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), trk));
-    }
-    column![banner, rows].spacing(18).padding([8, 22]).into()
 }
 
 /// Dispatches the active `ViewRoute` inside a vertical scrollable stage.
@@ -561,102 +587,69 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         ViewRoute::Library => library_view(state),
         ViewRoute::LikedSongs => {
             let liked = state.library.liked_tracks();
-            let first_id = liked.first().map(|t| Message::PlayTrackById(t.id.clone()));
-            collection_or_tracks_view(
+            let first = liked
+                .first()
+                .map(|t| ("\u{25b6} Play All", Message::PlayTrackById(t.id.clone())));
+            let banner = adaptive_banner(
                 state,
                 "COLLECTION",
                 "Liked Songs".into(),
                 format!("{} saved tracks", liked.len()),
+                liked.first().and_then(|t| t.cover_url.as_deref()),
                 CoverPaletteSamples::from_hue(348),
-                liked,
-                first_id,
-            )
+                first,
+                Vec::new(),
+            );
+            let mut rows = Column::new().spacing(3);
+            for (idx, trk) in liked.iter().enumerate() {
+                rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), trk, false));
+            }
+            column![banner, rows].spacing(18).padding([8, 22]).into()
         }
         ViewRoute::Offline => {
             let dl = state.library.offline_tracks();
-            let first_id = dl.first().map(|t| Message::PlayTrackById(t.id.clone()));
-            collection_or_tracks_view(
+            let first = dl
+                .first()
+                .map(|t| ("\u{25b6} Play Offline", Message::PlayTrackById(t.id.clone())));
+            let banner = adaptive_banner(
                 state,
                 "ENCRYPTED OFFLINE VAULT (.SEAO V2)",
                 "Downloaded".into(),
                 format!("{} tracks available offline (ChaCha20-Poly1305)", dl.len()),
+                dl.first().and_then(|t| t.cover_url.as_deref()),
                 CoverPaletteSamples::from_hue(152),
-                dl,
-                first_id,
-            )
+                first,
+                Vec::new(),
+            );
+            let mut rows = Column::new().spacing(3);
+            for (idx, trk) in dl.iter().enumerate() {
+                rows = rows.push(track_row(state, Some(format!("{}", idx + 1)), trk, false));
+            }
+            column![banner, rows].spacing(18).padding([8, 22]).into()
         }
         ViewRoute::Podcasts => {
-            let mut cards = Row::new().spacing(14);
-            for pod in &state.library.podcasts {
-                cards = cards.push(collection_card(state, pod));
-            }
-            column![
+            let mut col = Column::new().spacing(18).padding([8, 22]).push(
                 text("Podcasts")
                     .size(22)
                     .font(INTER_BOLD)
                     .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                cards,
-            ]
-            .spacing(16)
-            .padding([8, 22])
-            .into()
-        }
-        ViewRoute::Collection(id) => {
-            if let Some(col) = state.library.find_collection(id) {
-                let overline = match col.kind {
-                    seaowcore::catalog::model::Kind::Album => "ALBUM",
-                    seaowcore::catalog::model::Kind::Podcast => "PODCAST",
-                    _ => "PLAYLIST",
-                };
-                collection_or_tracks_view(
-                    state,
-                    overline,
-                    col.title.clone(),
-                    format!("{} \u{2022} {}", col.author, col.subtitle),
-                    col.cover_samples(),
-                    col.tracks,
-                    Some(Message::PlayCollectionById(col.id)),
-                )
+            );
+            if state.library.loading_podcasts && state.library.podcasts_shelves.is_empty() {
+                col = col.push(
+                    text("Loading Podcasts\u{2026}")
+                        .size(14)
+                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+                );
             } else {
-                home_view(state)
+                for shelf in &state.library.podcasts_shelves {
+                    col = col.push(render_shelf(state, shelf));
+                }
             }
+            col.into()
         }
-        ViewRoute::Artist(id) => {
-            if let Some(art) = state.library.find_artist(id) {
-                let first = art
-                    .top_tracks
-                    .first()
-                    .map(|t| Message::PlayTrackById(t.id.clone()));
-                collection_or_tracks_view(
-                    state,
-                    "ARTIST",
-                    art.name,
-                    format!("{} \u{2022} {}", art.subscribers_label, art.bio),
-                    CoverPaletteSamples::from_hue(art.hue),
-                    art.top_tracks,
-                    first,
-                )
-            } else {
-                home_view(state)
-            }
-        }
-        ViewRoute::Search(query) => {
-            let matches = state.library.search_tracks(query);
-            let mut list = Column::new().spacing(3);
-            for t in &matches {
-                list = list.push(track_row(state, None, t));
-            }
-            column![
-                text(format!("Results for \"{query}\" ({})", matches.len()))
-                    .size(20)
-                    .font(INTER_BOLD)
-                    .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                list,
-            ]
-            .spacing(14)
-            .padding([8, 22])
-            .into()
-        }
+        ViewRoute::Collection(id) => collection_detail_view(state, id),
+        ViewRoute::Artist(id) => artist_detail_view(state, id),
+        ViewRoute::Search(query) => search_view(state, query),
     };
 
     scrollable(column![page, Space::with_height(24.0)])

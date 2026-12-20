@@ -1,17 +1,18 @@
 //! Native `372x128` compact always-on-top Mini-Player surface (`src/ui/mini_player.rs`).
 //!
-//! Renders compact album artwork, track title & artist, `[♥]` favorite toggle, `Prev / Play-Pause / Next`
-//! transport controls, a live 120 Hz sinusoidal `PixelWaveScrubber` mini bar, always-on-top pin,
-//! and Restore button — strictly enforcing zero `"Seaow"` / `"Seaow Music"` brand text and full
-//! Nocturne & Daylight WCAG AA parity.
+//! Renders real GPU album artwork, track title & artist, `[♥]` favorite toggle,
+//! `Prev / Play-Pause / Next` transport controls, live 120 Hz sinusoidal `PixelWaveScrubber`,
+//! always-on-top pin, and Restore button — strictly enforcing zero `"Seaow"` / `"Seaow Music"`
+//! brand text and full Nocturne & Daylight WCAG AA parity.
 
 use iced::widget::canvas::Canvas;
 use iced::widget::{button, column, container, horizontal_space, mouse_area, row, text};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
+use super::artwork::cover_art;
 use super::widgets::{
-    artwork_swatch, floating_dock_style, ghost_button_style, PixelWaveScrubber, INTER_BOLD,
-    INTER_MEDIUM, INTER_REGULAR, INTER_SEMIBOLD,
+    floating_dock_style, ghost_button_style, PixelWaveScrubber, INTER_BOLD, INTER_MEDIUM,
+    INTER_REGULAR, INTER_SEMIBOLD,
 };
 use crate::platform::window_modes::{MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH};
 use crate::state::player::format_duration;
@@ -23,13 +24,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let pinned = state.os_runtime.window_modes.mode.always_on_top();
 
-    let (title, artist, track_id, duration_secs, cover_samples) =
+    let (title, artist, track_id, duration_secs, cover_url, cover_samples) =
         if let Some(cur) = state.player.current_track() {
             (
                 cur.title.clone(),
                 cur.artist.clone(),
                 cur.id.clone(),
                 cur.duration_secs,
+                cur.cover_url.as_deref(),
                 cur.cover_samples(),
             )
         } else {
@@ -38,13 +40,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 "\u{2014}".into(),
                 String::new(),
                 0,
+                None,
                 CoverPaletteSamples::from_hue(346),
             )
         };
 
     let liked = state.library.is_liked(&track_id);
 
-    let cover = mouse_area(artwork_swatch(cover_samples, 52.0, 52.0, 10.0))
+    let cover = mouse_area(cover_art(state, cover_url, cover_samples, 52.0, 52.0, 10.0))
         .on_press(Message::WindowDragStart);
 
     let meta_drag = mouse_area(

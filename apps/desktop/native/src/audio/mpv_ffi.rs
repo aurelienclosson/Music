@@ -4,13 +4,32 @@
 //! - `config=no` & `load-scripts=no`: `libmpv` never reads or creates `%APPDATA%\mpv` or `~/.config/mpv`.
 //! - `ytdl=no`: `libmpv` never invokes `ytdl_hook` or spawns an external `yt-dlp` child process.
 //! - `vo=null` & `force-window=no`: pure headless audio pipeline inside the single `Seaow Music` OS process.
+//! - Registers in-RAM `.seao` v2 streaming (`seao://<track_id>`) via `mpv_stream_cb_add_ro`, adapts
+//!   `loadfile` arity across `libmpv` `<= 0.37` (API 2.2) vs `>= 0.38` (API 2.3), and polls
+//!   `mpv_wait_event` for EOF, restart, and failover errors.
 
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_ulong, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use libloading::Library;
+use seaowcore::runtime::SeaowRuntime;
+
+use super::seao_stream::{seao_open_ro, seao_protocol_scheme, MpvStreamCbOpenRoFn, SeaoProtocolContext};
 
 pub type MpvHandle = *mut c_void;
+
+/// `MPV_MAKE_VERSION(2, 3)` (mpv 0.38+): `loadfile` gained the 4th positional `index` (`"-1"`).
+pub const MPV_API_LOADFILE_INDEX: u64 = (2 << 16) | 3;
+
+const MPV_EVENT_NONE: c_int = 0;
+const MPV_EVENT_END_FILE: c_int = 7;
+const MPV_EVENT_FILE_LOADED: c_int = 8;
+const MPV_EVENT_PLAYBACK_RESTART: c_int = 21;
+
+const MPV_END_FILE_REASON_EOF: c_int = 0;
+const MPV_END_FILE_REASON_STOP: c_int = 2;
+const MPV_END_FILE_REASON_ERROR: c_int = 4;
 
 /// Dynamic library filenames probed per target platform.
 #[cfg(target_os = "windows")]
@@ -21,6 +40,36 @@ pub const MPV_LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so"];
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub const MPV_LIBRARY_NAMES: &[&str] = &["libmpv.2.dylib", "libmpv.dylib"];
+
+/// High-level lifecycle events drained non-blockingly from `mpv_wait_event`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MpvPolledEvent {
+    FileLoaded,
+    PlaybackRestart,
+    EndFileEof,
+    EndFileStop,
+    EndFileError(i32),
+}
+
+#[repr(C)]
+struct MpvEventRaw {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventEndFileRaw {
+    reason: c_int,
+    error: c_int,
+    playlist_entry_id: i64,
+}
+
+/// Returns `true` when `libmpv` expects the mpv 0.38+ 5-argument `loadfile` (`index = "-1"`).
+pub const fn loadfile_uses_index_arg(api_version: u64) -> bool {
+    api_version >= MPV_API_LOADFILE_INDEX
+}
 
 /// Returns the hardened zero-leak `libmpv` initialization option table.
 pub fn zero_leak_mpv_options() -> Vec<(&'static str, &'static str)> {
@@ -116,7 +165,11 @@ pub fn scrub_diagnostic(text: &str) -> String {
     scrubbed
 }
 
+type StreamCbAddRoFn =
+    unsafe extern "C" fn(MpvHandle, *const c_char, *mut c_void, MpvStreamCbOpenRoFn) -> c_int;
+
 struct MpvVtable {
+    client_api_version: Option<unsafe extern "C" fn() -> c_ulong>,
     create: unsafe extern "C" fn() -> MpvHandle,
     initialize: unsafe extern "C" fn(MpvHandle) -> c_int,
     set_option_string: unsafe extern "C" fn(MpvHandle, *const c_char, *const c_char) -> c_int,
@@ -124,6 +177,8 @@ struct MpvVtable {
     get_property_string: unsafe extern "C" fn(MpvHandle, *const c_char) -> *mut c_char,
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(MpvHandle, *const *const c_char) -> c_int,
+    wait_event: unsafe extern "C" fn(MpvHandle, f64) -> *mut MpvEventRaw,
+    stream_cb_add_ro: Option<StreamCbAddRoFn>,
     terminate_destroy: unsafe extern "C" fn(MpvHandle),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     _library: Library,
@@ -133,6 +188,8 @@ struct MpvVtable {
 pub struct MpvClient {
     vtable: MpvVtable,
     handle: MpvHandle,
+    api_version: u64,
+    seao_ctx: Option<Box<SeaoProtocolContext>>,
 }
 
 // SAFETY: `libmpv` client handles are thread-safe by specification (`mpv/client.h`).
@@ -142,9 +199,12 @@ unsafe impl Sync for MpvClient {}
 impl Drop for MpvClient {
     fn drop(&mut self) {
         if !self.handle.is_null() {
-            // SAFETY: `self.handle` was created by `mpv_create` and is destroyed exactly once.
+            // SAFETY: `self.handle` was created by `mpv_create` and is destroyed before `seao_ctx`
+            // is dropped, guaranteeing `libmpv` never calls `seao_open_ro` after teardown.
             unsafe { (self.vtable.terminate_destroy)(self.handle) };
+            self.handle = std::ptr::null_mut();
         }
+        self.seao_ctx = None;
     }
 }
 
@@ -159,7 +219,7 @@ impl MpvClient {
         let mut loaded_lib: Option<Library> = None;
 
         for candidate in candidate_library_paths(confined_bin_dir) {
-            // SAFETY: Dynamically loads the standard `libmpv` shared library without executing untrusted paths.
+            // SAFETY: Dynamically loads standard `libmpv` shared library without executing untrusted paths.
             match unsafe { Library::new(&candidate) } {
                 Ok(lib) => {
                     loaded_lib = Some(lib);
@@ -173,8 +233,12 @@ impl MpvClient {
 
         let library = loaded_lib.ok_or(last_err)?;
 
-        // SAFETY: Resolves stable C ABI symbols exported by `libmpv` v2 (`mpv/client.h`).
+        // SAFETY: Resolves stable C ABI symbols exported by `libmpv` v2 (`mpv/client.h`, `mpv/stream_cb.h`).
         let vtable = unsafe {
+            let client_api_version = library
+                .get::<unsafe extern "C" fn() -> c_ulong>(b"mpv_client_api_version\0")
+                .ok()
+                .map(|s| *s);
             let create = *library
                 .get::<unsafe extern "C" fn() -> MpvHandle>(b"mpv_create\0")
                 .map_err(|e| e.to_string())?;
@@ -204,6 +268,15 @@ impl MpvClient {
                     b"mpv_command\0",
                 )
                 .map_err(|e| e.to_string())?;
+            let wait_event = *library
+                .get::<unsafe extern "C" fn(MpvHandle, f64) -> *mut MpvEventRaw>(
+                    b"mpv_wait_event\0",
+                )
+                .map_err(|e| e.to_string())?;
+            let stream_cb_add_ro = library
+                .get::<StreamCbAddRoFn>(b"mpv_stream_cb_add_ro\0")
+                .ok()
+                .map(|s| *s);
             let terminate_destroy = *library
                 .get::<unsafe extern "C" fn(MpvHandle)>(b"mpv_terminate_destroy\0")
                 .map_err(|e| e.to_string())?;
@@ -212,6 +285,7 @@ impl MpvClient {
                 .map_err(|e| e.to_string())?;
 
             MpvVtable {
+                client_api_version,
                 create,
                 initialize,
                 set_option_string,
@@ -219,11 +293,19 @@ impl MpvClient {
                 get_property_string,
                 free,
                 command,
+                wait_event,
+                stream_cb_add_ro,
                 terminate_destroy,
                 error_string,
                 _library: library,
             }
         };
+
+        // SAFETY: `mpv_client_api_version` is a pure query returning packed `(major << 16) | minor`.
+        #[allow(clippy::useless_conversion)]
+        let api_version = vtable
+            .client_api_version
+            .map_or(0, |f| u64::from(unsafe { f() }));
 
         // SAFETY: Creates a fresh uninitialized `mpv_handle`.
         let handle = unsafe { (vtable.create)() };
@@ -231,7 +313,12 @@ impl MpvClient {
             return Err("mpv_create returned null handle".into());
         }
 
-        let client = Self { vtable, handle };
+        let client = Self {
+            vtable,
+            handle,
+            api_version,
+            seao_ctx: None,
+        };
 
         // Apply every zero-leak option BEFORE `mpv_initialize` so `libmpv` never touches `%APPDATA%\mpv`.
         for (key, value) in zero_leak_mpv_options() {
@@ -242,6 +329,25 @@ impl MpvClient {
         let rc = unsafe { (client.vtable.initialize)(client.handle) };
         client.check_status(rc, "mpv_initialize")?;
         Ok(client)
+    }
+
+    /// Registers the in-RAM `seao://` custom read-only stream protocol backed by `runtime`.
+    pub fn register_seao_protocol(&mut self, runtime: Arc<SeaowRuntime>) -> Result<(), String> {
+        if self.seao_ctx.is_some() {
+            return Ok(());
+        }
+        let add_ro = self
+            .vtable
+            .stream_cb_add_ro
+            .ok_or_else(|| "libmpv does not export mpv_stream_cb_add_ro".to_owned())?;
+        let proto = to_cstring(seao_protocol_scheme())?;
+        let mut ctx = Box::new(SeaoProtocolContext { runtime });
+        let ctx_ptr = (&mut *ctx as *mut SeaoProtocolContext).cast::<c_void>();
+        // SAFETY: `ctx` is heap-allocated and stored in `self.seao_ctx`, outliving `self.handle`.
+        let rc = unsafe { add_ro(self.handle, proto.as_ptr(), ctx_ptr, seao_open_ro) };
+        self.check_status(rc, "mpv_stream_cb_add_ro(seao)")?;
+        self.seao_ctx = Some(ctx);
+        Ok(())
     }
 
     fn check_status(&self, code: c_int, context: &str) -> Result<(), String> {
@@ -299,8 +405,53 @@ impl MpvClient {
         self.check_status(rc, "mpv_command")
     }
 
-    pub fn load_url(&self, stream_url: &str) -> Result<(), String> {
-        self.command(&["loadfile", stream_url, "replace"])
+    /// Loads `stream_url` with optional per-stream HTTP `user-agent` and mpv 0.37 vs >= 0.38
+    /// `loadfile` arity adaptation (`ytdl=no` enforced on every load).
+    pub fn load_url_with_user_agent(
+        &self,
+        stream_url: &str,
+        user_agent: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(ua) = user_agent.filter(|s| !s.trim().is_empty()) {
+            let _ = self.set_property("user-agent", ua.trim());
+        }
+        if loadfile_uses_index_arg(self.api_version) {
+            self.command(&["loadfile", stream_url, "replace", "-1", "ytdl=no"])
+        } else {
+            self.command(&["loadfile", stream_url, "replace", "ytdl=no"])
+        }
+    }
+
+    /// Drains queued `libmpv` events non-blockingly (`timeout = 0.0`) up to 64 events per tick.
+    pub fn poll_events(&self) -> Vec<MpvPolledEvent> {
+        let mut out = Vec::new();
+        for _ in 0..64 {
+            // SAFETY: `mpv_wait_event(handle, 0.0)` returns a valid pointer owned by mpv until the next call.
+            let ev_ptr = unsafe { (self.vtable.wait_event)(self.handle, 0.0) };
+            if ev_ptr.is_null() {
+                break;
+            }
+            let ev = unsafe { &*ev_ptr };
+            match ev.event_id {
+                MPV_EVENT_NONE => break,
+                MPV_EVENT_FILE_LOADED => out.push(MpvPolledEvent::FileLoaded),
+                MPV_EVENT_PLAYBACK_RESTART => out.push(MpvPolledEvent::PlaybackRestart),
+                MPV_EVENT_END_FILE if !ev.data.is_null() => {
+                    // SAFETY: For `MPV_EVENT_END_FILE`, `ev.data` points to `mpv_event_end_file`.
+                    let end = unsafe { &*(ev.data as *const MpvEventEndFileRaw) };
+                    match end.reason {
+                        MPV_END_FILE_REASON_EOF => out.push(MpvPolledEvent::EndFileEof),
+                        MPV_END_FILE_REASON_STOP => out.push(MpvPolledEvent::EndFileStop),
+                        MPV_END_FILE_REASON_ERROR => {
+                            out.push(MpvPolledEvent::EndFileError(end.error))
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {
@@ -327,6 +478,13 @@ impl MpvClient {
 
     pub fn position_seconds(&self) -> Option<f64> {
         self.get_property("time-pos")?.parse::<f64>().ok()
+    }
+
+    pub fn duration_seconds(&self) -> Option<f64> {
+        self.get_property("duration")?
+            .parse::<f64>()
+            .ok()
+            .filter(|d| d.is_finite() && *d > 0.5)
     }
 
     /// Switches the in-process `libmpv` video output between headless `vo=null` and an embedded

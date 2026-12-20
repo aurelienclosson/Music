@@ -1,12 +1,17 @@
-//! Native in-process audio engine combining `libmpv` FFI with `seaowcore::audio` DSP filter chains
-//! and a deterministic simulated playback deck fallback for headless CI environments.
+//! Native in-process audio engine combining `libmpv` FFI, RAM-only `.seao` v2 `mpv_stream_cb`
+//! playback (`seao://<track_id>`), `seaowcore::audio` DSP filter chains, and a deterministic
+//! simulated playback deck fallback for headless CI environments.
 
 pub mod mpv_ffi;
+pub mod seao_stream;
 
 use std::path::Path;
+use std::sync::Arc;
 
-use mpv_ffi::{MpvClient, MpvVideoSurfaceConfig};
+use mpv_ffi::{MpvClient, MpvPolledEvent, MpvVideoSurfaceConfig};
 use seaowcore::audio::Audio;
+use seaowcore::runtime::{ResolvedPlaybackSource, SeaowRuntime};
+use seao_stream::format_seao_uri;
 
 /// Active audio output runtime mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +35,10 @@ impl AudioBackendKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaybackTick {
     pub position_secs: f64,
+    pub duration_secs: Option<f64>,
     pub ended: bool,
+    pub playback_error: Option<i32>,
+    pub playback_restarted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -72,14 +80,24 @@ pub struct NativeAudioEngine {
 }
 
 impl NativeAudioEngine {
-    /// Initializes the audio engine, probing `libmpv` dynamically and falling back cleanly to
-    /// `Simulated` playback when `libmpv` is not installed on the system.
-    pub fn new(confined_bin_dir: Option<&Path>, initial_settings: Audio) -> Self {
+    /// Initializes the audio engine, probing `libmpv` dynamically, registering the in-RAM
+    /// `seao://` `.seao` v2 stream protocol when `runtime` is provided, and falling back cleanly
+    /// to `Simulated` playback when `libmpv` is unavailable.
+    pub fn new(
+        confined_bin_dir: Option<&Path>,
+        initial_settings: Audio,
+        runtime: Option<Arc<SeaowRuntime>>,
+    ) -> Self {
         let clean = initial_settings.sanitized();
         let filter_chain = clean.filter_chain();
 
         match MpvClient::try_load(confined_bin_dir) {
-            Ok(client) => {
+            Ok(mut client) => {
+                if let Some(rt) = runtime {
+                    if let Err(err) = client.register_seao_protocol(rt) {
+                        log::warn!("seao:// stream callback unavailable: {err}");
+                    }
+                }
                 if !filter_chain.is_empty() {
                     let _ = client.set_audio_filter(&filter_chain);
                 }
@@ -154,8 +172,36 @@ impl NativeAudioEngine {
         self.active_filter_chain = chain;
     }
 
-    /// Loads a new track stream (or resets the simulated playhead when `stream_url` is `None`).
+    /// Loads a resolved playback source (`Offline` `.seao` v2 in-RAM `seao://` OR signed HTTPS stream).
+    pub fn load_resolved_source(
+        &mut self,
+        source: &ResolvedPlaybackSource,
+        duration_secs: f64,
+    ) -> Result<(), String> {
+        match source {
+            ResolvedPlaybackSource::Offline { track_id, .. } => {
+                let uri = format_seao_uri(track_id)
+                    .ok_or_else(|| "invalid offline track identifier".to_owned())?;
+                self.load_track_with_ua(Some(&uri), None, duration_secs)
+            }
+            ResolvedPlaybackSource::Stream {
+                url, user_agent, ..
+            } => self.load_track_with_ua(Some(url), Some(user_agent.as_str()), duration_secs),
+        }
+    }
+
+    /// Loads a new track stream (or stops/resets when `stream_url` is `None`).
     pub fn load_track(&mut self, stream_url: Option<&str>, duration_secs: f64) {
+        let _ = self.load_track_with_ua(stream_url, None, duration_secs);
+    }
+
+    /// Loads a URL with optional per-stream HTTP `user-agent` into `libmpv`.
+    pub fn load_track_with_ua(
+        &mut self,
+        stream_url: Option<&str>,
+        user_agent: Option<&str>,
+        duration_secs: f64,
+    ) -> Result<(), String> {
         let safe_duration = if duration_secs.is_finite() && duration_secs > 1.0 {
             duration_secs
         } else {
@@ -170,18 +216,22 @@ impl NativeAudioEngine {
                 fallback_clock.position_secs = 0.0;
                 fallback_clock.duration_secs = safe_duration;
                 if let Some(url) = stream_url.filter(|u| !u.is_empty()) {
-                    *has_live_stream = client.load_url(url).is_ok();
+                    let res = client.load_url_with_user_agent(url, user_agent);
+                    *has_live_stream = res.is_ok();
                     if *has_live_stream && fallback_clock.playing {
                         let _ = client.set_paused(false);
                     }
+                    res
                 } else {
                     *has_live_stream = false;
                     let _ = client.stop();
+                    Ok(())
                 }
             }
             BackendImpl::Simulated(deck) => {
                 deck.position_secs = 0.0;
                 deck.duration_secs = safe_duration;
+                Ok(())
             }
         }
     }
@@ -201,6 +251,26 @@ impl NativeAudioEngine {
             }
             BackendImpl::Simulated(deck) => {
                 deck.playing = playing;
+            }
+        }
+    }
+
+    /// Stops playback and unloads any active stream cleanly.
+    pub fn stop(&mut self) {
+        match &mut self.backend {
+            BackendImpl::LibMpv {
+                client,
+                fallback_clock,
+                has_live_stream,
+            } => {
+                fallback_clock.playing = false;
+                fallback_clock.position_secs = 0.0;
+                *has_live_stream = false;
+                let _ = client.stop();
+            }
+            BackendImpl::Simulated(deck) => {
+                deck.playing = false;
+                deck.position_secs = 0.0;
             }
         }
     }
@@ -245,7 +315,7 @@ impl NativeAudioEngine {
         }
     }
 
-    /// Advances playback time by `dt_secs` (or reads live `libmpv` `time-pos`) and reports EOF.
+    /// Advances playback time by `dt_secs` (or drains live `libmpv` events and `time-pos`).
     pub fn tick(&mut self, dt_secs: f64) -> PlaybackTick {
         let step = if dt_secs.is_finite() && dt_secs > 0.0 {
             dt_secs.min(0.5)
@@ -259,19 +329,67 @@ impl NativeAudioEngine {
                 fallback_clock,
                 has_live_stream,
             } => {
+                let mut ended = false;
+                let mut playback_error = None;
+                let mut playback_restarted = false;
+                for ev in client.poll_events() {
+                    match ev {
+                        MpvPolledEvent::EndFileEof => {
+                            ended = true;
+                            *has_live_stream = false;
+                        }
+                        MpvPolledEvent::EndFileError(code) => {
+                            playback_error = Some(code);
+                            *has_live_stream = false;
+                        }
+                        MpvPolledEvent::PlaybackRestart | MpvPolledEvent::FileLoaded => {
+                            playback_restarted = true;
+                        }
+                        MpvPolledEvent::EndFileStop => {}
+                    }
+                }
+
+                let live_duration = if *has_live_stream {
+                    client.duration_seconds()
+                } else {
+                    None
+                };
+                if let Some(d) = live_duration {
+                    fallback_clock.duration_secs = d;
+                }
+
                 if *has_live_stream {
                     if let Some(pos) = client.position_seconds() {
                         fallback_clock.position_secs =
-                            pos.clamp(0.0, fallback_clock.duration_secs);
-                        let ended = fallback_clock.duration_secs > 0.0
-                            && fallback_clock.position_secs >= fallback_clock.duration_secs;
-                        return PlaybackTick {
-                            position_secs: fallback_clock.position_secs,
-                            ended,
-                        };
+                            pos.clamp(0.0, fallback_clock.duration_secs.max(pos));
                     }
+                    return PlaybackTick {
+                        position_secs: fallback_clock.position_secs,
+                        duration_secs: live_duration,
+                        ended,
+                        playback_error,
+                        playback_restarted,
+                    };
                 }
-                advance_deck(fallback_clock, step)
+
+                if ended || playback_error.is_some() {
+                    return PlaybackTick {
+                        position_secs: fallback_clock.position_secs,
+                        duration_secs: live_duration,
+                        ended,
+                        playback_error,
+                        playback_restarted,
+                    };
+                }
+
+                // When libmpv is loaded without an active stream yet (resolving), stay stationary.
+                PlaybackTick {
+                    position_secs: fallback_clock.position_secs,
+                    duration_secs: live_duration,
+                    ended: false,
+                    playback_error: None,
+                    playback_restarted,
+                }
             }
             BackendImpl::Simulated(deck) => advance_deck(deck, step),
         }
@@ -285,20 +403,29 @@ fn advance_deck(deck: &mut SimulatedDeck, step: f64) -> PlaybackTick {
             deck.playing = false;
             return PlaybackTick {
                 position_secs: deck.duration_secs,
+                duration_secs: Some(deck.duration_secs),
                 ended: true,
+                playback_error: None,
+                playback_restarted: false,
             };
         }
     }
     PlaybackTick {
         position_secs: deck.position_secs,
+        duration_secs: Some(deck.duration_secs),
         ended: false,
+        playback_error: None,
+        playback_restarted: false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mpv_ffi::{candidate_library_paths, scrub_diagnostic, zero_leak_mpv_options};
+    use mpv_ffi::{
+        candidate_library_paths, loadfile_uses_index_arg, scrub_diagnostic, zero_leak_mpv_options,
+        MPV_API_LOADFILE_INDEX,
+    };
     use seaowcore::audio::BANDS;
 
     #[test]
@@ -313,6 +440,14 @@ mod tests {
         assert_eq!(find("force-window"), Some("no"));
         assert_eq!(find("terminal"), Some("no"));
         assert_eq!(find("audio-client-name"), Some("Seaow Music"));
+    }
+
+    #[test]
+    fn loadfile_arity_adapts_at_client_api_2_3_boundary() {
+        assert!(!loadfile_uses_index_arg((2 << 16) | 2));
+        assert!(!loadfile_uses_index_arg((1 << 16) | 109));
+        assert!(loadfile_uses_index_arg(MPV_API_LOADFILE_INDEX));
+        assert!(loadfile_uses_index_arg((2 << 16) | 5));
     }
 
     #[test]
@@ -367,7 +502,6 @@ mod tests {
         engine.load_track(None, 10.0);
         engine.set_volume(65, false);
 
-        // Paused deck does not advance.
         assert_eq!(engine.tick(0.5).position_secs, 0.0);
 
         engine.set_playing(true);

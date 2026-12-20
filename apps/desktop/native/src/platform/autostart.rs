@@ -5,10 +5,15 @@
 //! commands (`"...\SeaowMusic.exe" --minimized`) and Linux XDG `~/.config/autostart/seaow-music*.desktop`
 //! entries without referencing legacy `deno`, `yt-dlp`, or WebView wrappers.
 
+#[cfg(any(target_os = "linux", test))]
 use std::fs;
+#[cfg(any(target_os = "linux", test))]
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", test))]
+use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", test))]
 use seaowcore::library::fs_secure;
 
 use crate::storage::ReleaseChannel;
@@ -149,6 +154,7 @@ pub fn build_windows_registry_args(
 }
 
 /// Generates a freedesktop.org XDG autostart `.desktop` file for Linux desktop environments.
+#[cfg(any(target_os = "linux", test))]
 pub fn build_linux_desktop_entry(
     channel: ReleaseChannel,
     exe_path: &Path,
@@ -173,6 +179,7 @@ pub fn build_linux_desktop_entry(
 }
 
 /// Resolves `<xdg_config_root>/autostart/<seaow-music[-ptb|-canary]>.desktop`.
+#[cfg(any(target_os = "linux", test))]
 pub fn linux_autostart_desktop_path(xdg_config_root: &Path, channel: ReleaseChannel) -> PathBuf {
     let id = AutostartIdentity::for_channel(channel);
     xdg_config_root
@@ -181,6 +188,7 @@ pub fn linux_autostart_desktop_path(xdg_config_root: &Path, channel: ReleaseChan
 }
 
 /// Writes or removes the channel-isolated Linux XDG autostart `.desktop` entry inside `xdg_config_root`.
+#[cfg(any(target_os = "linux", test))]
 pub fn sync_linux_xdg_autostart(
     xdg_config_root: &Path,
     channel: ReleaseChannel,

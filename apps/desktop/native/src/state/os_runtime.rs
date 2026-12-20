@@ -1,5 +1,6 @@
 //! OS shell runtime synchronization for `AppState` (`SMTC`/`MPRIS2`, Discord Rich Presence IPC,
-//! single-banner autostart, `close_to_tray`, `372x128` Mini-Player mode, and `--wid` video stage).
+//! single-banner autostart, `close_to_tray`, `372x128` Mini-Player mode, `--wid` video stage,
+//! and platform/settings reducer backed by `SeaowRuntime`).
 
 use std::path::PathBuf;
 
@@ -11,6 +12,7 @@ use crate::platform::media_transport::{
     MediaMetadataInput, MediaTransportBridge, MediaTransportCommand,
 };
 use crate::platform::window_modes::{VideoSurfaceBinder, WindowModeController};
+use crate::state::navigation::ViewRoute;
 use crate::state::player::SanctuaryMediaMode;
 use crate::state::AppState;
 use crate::storage::ReleaseChannel;
@@ -64,10 +66,9 @@ impl AppState {
             .seal_together_transport(self.player.playing, self.player.position_secs);
 
         if let Some(track) = self.player.current_track() {
-            let cover_url = Some(format!(
-                "https://i.ytimg.com/vi/{}/hqdefault.jpg",
-                track.id
-            ));
+            let cover_url = track.cover_url.clone().or_else(|| {
+                Some(format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", track.id))
+            });
             self.os_runtime
                 .media_transport
                 .publish(&MediaMetadataInput {
@@ -162,21 +163,17 @@ impl AppState {
                     self.audio_engine.set_playing(self.player.playing);
                 }
                 MediaTransportCommand::Next => {
+                    self.record_track_transition_signal(false);
+                    if self.player.shuffle || self.player.consecutive_fast_skips >= 2 {
+                        self.smart_rerank_upcoming_queue();
+                    }
                     if self.player.advance_next(false) {
-                        if let Some(t) = self.player.current_track() {
-                            self.audio_engine
-                                .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                            self.audio_engine.set_playing(self.player.playing);
-                        }
+                        self.prepare_active_track_playback();
                     }
                 }
                 MediaTransportCommand::Previous => {
                     if self.player.advance_prev() {
-                        if let Some(t) = self.player.current_track() {
-                            self.audio_engine
-                                .load_track(t.stream_url.as_deref(), f64::from(t.duration_secs));
-                            self.audio_engine.set_playing(self.player.playing);
-                        }
+                        self.prepare_active_track_playback();
                     }
                 }
                 MediaTransportCommand::Seek(secs) => {
@@ -185,15 +182,14 @@ impl AppState {
                         .current_track()
                         .map(|t| f64::from(t.duration_secs))
                         .unwrap_or(0.0);
-                    let clamped = secs.clamp(0.0, max);
+                    let clamped = secs.clamp(0.0, max.max(secs.max(0.0)));
                     self.player.position_secs = clamped;
                     self.audio_engine.seek(clamped);
                 }
                 MediaTransportCommand::Stop => {
                     self.player.playing = false;
                     self.player.position_secs = 0.0;
-                    self.audio_engine.set_playing(false);
-                    self.audio_engine.seek(0.0);
+                    self.audio_engine.stop();
                 }
             }
         }
@@ -212,7 +208,7 @@ impl AppState {
             WindowCloseAction::ExitProcess => {
                 let detached = self.os_runtime.video_binder.detach_to_headless_audio();
                 self.audio_engine.apply_video_surface(detached);
-                self.audio_engine.set_playing(false);
+                self.audio_engine.stop();
                 self.os_runtime.media_transport.stop();
                 self.os_runtime.discord_ipc.disconnect();
             }
@@ -223,9 +219,23 @@ impl AppState {
     /// Resolves an async `RemoteUpdateOutcome` into `UpdateStatus`.
     pub fn apply_remote_update_outcome(&mut self, outcome: RemoteUpdateOutcome) {
         self.update_status = match outcome {
-            RemoteUpdateOutcome::UpToDate(version) => crate::state::UpdateStatus::UpToDate { version },
-            RemoteUpdateOutcome::Available { version, url } => {
-                crate::state::UpdateStatus::Available { version, url }
+            RemoteUpdateOutcome::UpToDate(version) => {
+                crate::state::UpdateStatus::UpToDate { version }
+            }
+            RemoteUpdateOutcome::Available {
+                version,
+                url,
+                staged_ready,
+            } => {
+                if staged_ready {
+                    self.os_runtime.verified_shadow_binary =
+                        Self::detect_verified_shadow_binary(&self.banner);
+                }
+                crate::state::UpdateStatus::Available {
+                    version,
+                    url,
+                    staged_ready,
+                }
             }
             RemoteUpdateOutcome::OfflineVerified(version) => {
                 crate::state::UpdateStatus::OfflineVerified { version }
@@ -300,7 +310,7 @@ impl AppState {
                         .current_track()
                         .map(|t| f64::from(t.duration_secs))
                         .unwrap_or(0.0);
-                    let clamped = position_seconds.clamp(0.0, max);
+                    let clamped = position_seconds.clamp(0.0, max.max(position_seconds.max(0.0)));
                     self.player.position_secs = clamped;
                     self.audio_engine.seek(clamped);
                 }
@@ -321,37 +331,6 @@ impl AppState {
         outcome
     }
 
-    /// Stages and verifies candidate credentials through `AccountSessionGuard`, halting playback and
-    /// purging `.seao` offline vaults automatically when switching accounts.
-    #[cfg(test)]
-    pub fn verify_and_sign_in_account<F>(
-        &mut self,
-        candidate: seaowcore::sync::CandidateCredentials,
-        verifier: F,
-    ) -> Result<seaowcore::sync::AccountCommitOutcome, seaowcore::sync::AccountGuardError>
-    where
-        F: FnOnce(
-            &seaowcore::sync::StagedVerification,
-        ) -> Result<seaowcore::sync::VerifiedAccountProfile, String>,
-    {
-        let outcome = self.network.verify_and_commit_account(candidate, verifier)?;
-        self.apply_account_commit_effects(&outcome);
-        Ok(outcome)
-    }
-
-    fn apply_account_commit_effects(&mut self, outcome: &seaowcore::sync::AccountCommitOutcome) {
-        self.account_initials = self.network.account_initials();
-        if outcome.halt_playback {
-            self.player.playing = false;
-            self.audio_engine.set_playing(false);
-        }
-        if outcome.purge_offline_vault {
-            self.library.purge_offline();
-            self.catalog_runtime.purge_offline_vault();
-        }
-        self.sync_os_presence_and_media();
-    }
-
     /// Drains queued inbound Listen Together `AES-256-GCM` and Seaow Connect frames.
     pub fn drain_network_frames(&mut self) {
         while let Some(wire) = self.network.pop_inbound_together_frame() {
@@ -362,34 +341,11 @@ impl AppState {
         }
     }
 
-    /// Consumes an optional one-time confined `account_bootstrap.json` inside `Seaow/<channel>/cache/`
-    /// through `AccountSessionGuard` (`parse_innertube_account_menu` + atomic `identity.json` commit).
-    pub fn hydrate_staged_account_bootstrap(&mut self) {
-        let bootstrap_path = self.banner.cache_dir().join("account_bootstrap.json");
-        if !self.banner.is_confined_path(&bootstrap_path) || !bootstrap_path.is_file() {
-            return;
-        }
-        if let Ok(raw) = std::fs::read_to_string(&bootstrap_path) {
-            let _ = std::fs::remove_file(&bootstrap_path);
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-                let cookie = v
-                    .get("cookieHeader")
-                    .and_then(|c| c.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let menu = v
-                    .get("accountMenu")
-                    .map(|m| m.to_string())
-                    .unwrap_or_default();
-                if let Ok(outcome) = self.network.verify_cookie_with_account_menu(cookie, &menu) {
-                    self.apply_account_commit_effects(&outcome);
-                }
-            }
-        }
-    }
-
-    /// Handles Stage 2 OS integration, Connect/Listen Together E2E, AccountGuard, audio DSP, and updater messages cleanly.
-    pub(crate) fn apply_platform_or_settings_message(&mut self, message: &crate::state::Message) -> bool {
+    /// Handles OS integration, Connect/Listen Together E2E, Sign Out, audio DSP, and updater messages.
+    pub(crate) fn apply_platform_or_settings_message(
+        &mut self,
+        message: &crate::state::Message,
+    ) -> bool {
         use crate::state::Message;
         use seaowcore::audio::BANDS;
 
@@ -406,7 +362,9 @@ impl AppState {
             }
             Message::JoinListenTogetherRoom => {
                 let candidate = self.listen_together.join_code_input.clone();
-                if let Ok((canonical_code, _wire)) = self.network.join_listen_together_room(&candidate) {
+                if let Ok((canonical_code, _wire)) =
+                    self.network.join_listen_together_room(&candidate)
+                {
                     self.listen_together.room_code = Some(canonical_code);
                     self.listen_together.peers_connected = 2;
                     self.listen_together.join_code_input.clear();
@@ -416,24 +374,23 @@ impl AppState {
                 let _ = self.network.leave_listen_together_room();
                 self.listen_together.room_code = None;
                 self.listen_together.peers_connected = 0;
+                self.listen_together.ws_connected = false;
             }
             Message::SelectConnectOutput(target_id) => {
                 let _ = self.network.select_connect_output(target_id.as_deref());
                 self.sync_os_presence_and_media();
             }
             Message::SignOutAccount => {
-                if let Ok(outcome) = self.network.sign_out_account() {
-                    self.account_initials = self.network.account_initials();
-                    if outcome.halt_playback {
-                        self.player.playing = false;
-                        self.audio_engine.set_playing(false);
-                    }
-                    if outcome.purge_offline_vault {
-                        self.library.purge_offline();
-                        self.catalog_runtime.purge_offline_vault();
-                    }
-                    self.sync_os_presence_and_media();
-                }
+                let _ = self.runtime.sign_out();
+                self.sync_auth_snapshot(self.runtime.auth_snapshot());
+                self.player.reset_for_sign_out();
+                self.audio_engine.stop();
+                self.library.reset_all();
+                self.artwork.clear();
+                self.settings_modal = None;
+                self.overlay = None;
+                self.nav.push(ViewRoute::Home);
+                self.sync_os_presence_and_media();
             }
             Message::ToggleMiniPlayer => {
                 let (_, reopen_sanctuary) = self
@@ -443,6 +400,7 @@ impl AppState {
                 if self.os_runtime.window_modes.mode.is_mini() {
                     self.player.expanded_sanctuary = false;
                     self.settings_modal = None;
+                    self.overlay = None;
                     self.listen_together.popover_open = false;
                 } else if reopen_sanctuary {
                     self.player.expanded_sanctuary = true;
@@ -457,9 +415,7 @@ impl AppState {
                 let cfg = self.os_runtime.video_binder.set_floating_mode(next_float);
                 self.audio_engine.apply_video_surface(cfg);
             }
-            Message::BindNativeWindowHandle(wid) => {
-                self.bind_native_window_handle(*wid);
-            }
+            Message::BindNativeWindowHandle(wid) => self.bind_native_window_handle(*wid),
             Message::RestoreFromTray => {
                 self.os_runtime.window_modes.hidden_to_tray = false;
                 self.sync_video_surface_binding();
@@ -531,8 +487,9 @@ impl AppState {
                 self.sync_autostart_registration();
             }
             Message::PurgeOfflineCache => {
+                self.runtime.purge_offline();
                 self.library.purge_offline();
-                self.catalog_runtime.purge_offline_vault();
+                self.refresh_offline_state();
             }
             Message::CheckForUpdates => {
                 self.update_status = crate::state::UpdateStatus::Checking;
@@ -548,14 +505,14 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use crate::catalog::entry_to_track;
     use crate::platform::autostart::{StartupArgs, WindowCloseAction};
     use crate::platform::media_transport::{MediaTransportCommand, OsPlaybackStatus};
-    use crate::platform::window_modes::{
-        WindowMode, MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH,
-    };
+    use crate::platform::window_modes::{WindowMode, MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH};
     use crate::state::player::SanctuaryMediaMode;
     use crate::state::{AppState, Message};
     use crate::storage::{ReleaseChannel, StorageBanner};
+    use seaowcore::catalog::model::{Entry, Kind};
 
     fn make_runtime_state(startup: StartupArgs) -> AppState {
         let root = std::env::temp_dir().join(format!(
@@ -563,6 +520,7 @@ mod tests {
             std::process::id(),
             startup.start_minimized as u8
         ));
+        let _ = std::fs::remove_dir_all(&root);
         let banner = StorageBanner::sandboxed(&root, ReleaseChannel::Ptb);
         AppState::new_with_startup(banner, true, startup)
     }
@@ -575,9 +533,19 @@ mod tests {
         state.apply(Message::RestoreFromTray);
         assert!(!state.os_runtime.window_modes.hidden_to_tray);
 
-        // Bind a native window handle and play a clip-capable track (`trk_silver_02`).
+        let track = entry_to_track(&Entry {
+            kind: Kind::Track,
+            id: "vid_os_test_01".into(),
+            title: "Clip Test Track".into(),
+            artist: "Test Artist".into(),
+            album: "Test Album".into(),
+            duration: 210,
+            ..Default::default()
+        });
+        state.library.index_track(track);
+
         state.apply(Message::BindNativeWindowHandle(0x00AA_5500));
-        state.apply(Message::PlayTrackById("trk_silver_02".into()));
+        state.apply(Message::PlayTrackById("vid_os_test_01".into()));
         assert_eq!(state.audio_engine.video_surface().vo, "null");
         assert_eq!(
             state.os_runtime.media_transport.playback_status(),
@@ -585,12 +553,10 @@ mod tests {
         );
         assert!(state.os_runtime.discord_ipc.last_activity_fingerprint().is_some());
 
-        // Switching Song -> Clip promotes audio_engine to vo=gpu + wid=0x00AA_5500.
         state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
         assert_eq!(state.audio_engine.video_surface().vo, "gpu");
         assert_eq!(state.audio_engine.video_surface().wid, Some(0x00AA_5500));
 
-        // Toggling into 372x128 Mini-Player detaches video surface back to vo=null and pins on top.
         state.apply(Message::SetExpandedSanctuary(true));
         state.apply(Message::ToggleMiniPlayer);
         assert_eq!(
@@ -599,17 +565,21 @@ mod tests {
                 always_on_top: true
             }
         );
-        assert_eq!(state.os_runtime.window_modes.mode.geometry().width, MINI_PLAYER_WIDTH);
-        assert_eq!(state.os_runtime.window_modes.mode.geometry().height, MINI_PLAYER_HEIGHT);
+        assert_eq!(
+            state.os_runtime.window_modes.mode.geometry().width,
+            MINI_PLAYER_WIDTH
+        );
+        assert_eq!(
+            state.os_runtime.window_modes.mode.geometry().height,
+            MINI_PLAYER_HEIGHT
+        );
         assert_eq!(state.audio_engine.video_surface().vo, "null");
 
-        // Restoring from Mini-Player re-enters Expanded Sanctuary and re-attaches --wid video output.
         state.apply(Message::ToggleMiniPlayer);
         assert_eq!(state.os_runtime.window_modes.mode, WindowMode::Standard);
         assert!(state.player.expanded_sanctuary);
         assert_eq!(state.audio_engine.video_surface().vo, "gpu");
 
-        // Inject OS MPRIS/SMTC Seek and Pause commands and verify deterministic execution.
         state
             .os_runtime
             .media_transport
@@ -622,7 +592,6 @@ mod tests {
         assert!((state.player.position_secs - 33.5).abs() < 1e-6);
         assert!(!state.player.playing);
 
-        // close_to_tray intercepts close without exiting; explicit quit exits cleanly.
         assert_eq!(state.evaluate_window_close(false), WindowCloseAction::HideToTray);
         assert!(state.os_runtime.window_modes.hidden_to_tray);
         assert_eq!(state.evaluate_window_close(true), WindowCloseAction::ExitProcess);

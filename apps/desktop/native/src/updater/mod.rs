@@ -6,6 +6,7 @@
 //! confinement via `staging` (excluding legacy `deno` and `yt-dlp` external binaries).
 
 pub mod staging;
+pub mod trampoline;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,6 +21,9 @@ use crate::storage::StorageBanner;
 
 pub use staging::{
     stage_verified_shadow_update, sync_mpv_companions_only, verify_installed_shadow_binary_with_key,
+};
+pub use trampoline::{
+    maybe_delegate_to_shadow_bin, spawn_verified_shadow_update, wait_for_previous_instance,
 };
 
 /// Official Seaow Desktop Minisign public key (`481DFBE96ADEDA3F`, matches `tauri.conf.json` & `shadow.rs`).
@@ -334,7 +338,11 @@ pub fn evaluate_manifest_for_platform(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteUpdateOutcome {
     UpToDate(String),
-    Available { version: String, url: String },
+    Available {
+        version: String,
+        url: String,
+        staged_ready: bool,
+    },
     OfflineVerified(String),
 }
 
@@ -370,6 +378,7 @@ pub async fn check_remote_updates(
 
     match evaluate_manifest_for_platform(&manifest, current_version, current_platform_key()) {
         Ok(Some(entry)) => {
+            let mut staged_ready = false;
             if let Ok(dl) = client.get(&entry.url).send().await {
                 if dl.status().is_success() {
                     if let Ok(bytes) = dl.bytes().await {
@@ -382,6 +391,7 @@ pub async fn check_remote_updates(
                             entry.sha256.as_deref(),
                             None,
                         ) {
+                            staged_ready = true;
                             log::info!(
                                 "Staged verified shadow update v{} ({})",
                                 staged.version,
@@ -394,6 +404,7 @@ pub async fn check_remote_updates(
             RemoteUpdateOutcome::Available {
                 version: manifest.version,
                 url: entry.url,
+                staged_ready,
             }
         }
         _ => RemoteUpdateOutcome::UpToDate(current_version.to_owned()),

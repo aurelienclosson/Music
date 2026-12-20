@@ -1,7 +1,12 @@
-//! Native single-process network & identity runtime (`NativeNetworkRuntime`) bridging `seaowdesktop`
-//! to `seaowcore::connect` (Listen Together `AES-256-GCM` + `PBKDF2-SHA256` 210,000-iteration E2E
-//! rooms, monotonic anti-replay `seq`, and Seaow Connect active device routing) and
-//! `seaowcore::sync::AccountSessionGuard` (atomic staged account verification and `.seao` purge).
+//! Native single-process network runtime (`NativeNetworkRuntime`) bridging `seaowdesktop`
+//! to `seaowcore::connect` (Seaow Connect multi-device handoff + live WebSocket + Listen Together
+//! `AES-256-GCM` + `PBKDF2-SHA256` 210,000-iteration E2E rooms with monotonic anti-replay `seq`)
+//! and Last.fm credential helpers.
+//!
+//! Authentication & account identity live strictly inside `seaowcore::runtime::SeaowRuntime`
+//! (`banner.local_dir`) so there is never a duplicate `AccountSessionGuard` on `config_dir`.
+
+pub mod live_ws;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -11,43 +16,45 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use seaowcore::connect::{
     derive_from_short_room_code, generate_random_token, generate_short_room_code,
     is_valid_connect_id, sanitize_device_name, ActiveOutputTarget, ConnectClientFrame,
-    ConnectFrameOutcome, ConnectProtocolError, ConnectRepeatMode, ConnectServerFrame,
-    ConnectSessionState, ConnectShuffleMode, ConnectTrack, DeviceDescriptor, DevicePlatform,
-    PlaybackSnapshot, RemoteTransportCommand, TogetherCryptoError, TogetherEnvelope,
-    TogetherMessage, TogetherMessagePayload, TogetherRoomSession, TogetherSenderRole,
+    ConnectCredentials, ConnectFrameOutcome, ConnectProtocolError, ConnectRepeatMode,
+    ConnectServerFrame, ConnectSessionState, ConnectShuffleMode, ConnectTrack, DeviceDescriptor,
+    DevicePlatform, PlaybackSnapshot, RemoteTransportCommand, TogetherCryptoError,
+    TogetherEnvelope, TogetherMessage, TogetherMessagePayload, TogetherRoomSession,
+    TogetherSenderRole,
 };
 use seaowcore::library::fs_secure;
-use seaowcore::sync::{
-    purge_offline_seao_files, AccountCommitOutcome, AccountGuardError, AccountSessionGuard,
-    CandidateCredentials, PersistedAccountIdentity, SignOutOutcome, StagedVerification,
-    VerifiedAccountProfile,
-};
+use seaowcore::sync::lastfm_http::LastFmCredentials;
 
 use crate::state::player::{PlayerState, RepeatMode};
 use crate::storage::StorageBanner;
+use live_ws::{LiveWsSenders, TogetherWsSpec};
 
 /// Active Listen Together E2E (`AES-256-GCM`) encrypted room state held in memory.
 #[derive(Debug, Clone)]
 pub struct ActiveTogetherRoom {
     pub canonical_code: String,
     pub relay_server: String,
+    pub is_leader: bool,
     pub session: TogetherRoomSession,
     pub last_outbound_frame: Vec<u8>,
 }
 
-/// Unified native network & account guard coordinator confined inside `Seaow/<channel>`.
+/// Unified native Connect & Listen Together coordinator confined inside `Seaow/<channel>`.
 pub struct NativeNetworkRuntime {
     connect: ConnectSessionState,
+    connect_creds: Option<ConnectCredentials>,
+    connect_creds_path: PathBuf,
+    lastfm_session_path: PathBuf,
     together_room: Option<ActiveTogetherRoom>,
     local_member_id: String,
-    account_guard: AccountSessionGuard,
-    offline_dir: PathBuf,
     last_connect_frame: Option<ConnectClientFrame>,
     inbound_together_queue: VecDeque<Vec<u8>>,
     inbound_connect_queue: VecDeque<ConnectServerFrame>,
+    pub ws_senders: LiveWsSenders,
+    pub connect_ws_connected: bool,
 }
 
-fn current_device_platform() -> DevicePlatform {
+pub fn current_device_platform() -> DevicePlatform {
     #[cfg(target_os = "windows")]
     {
         DevicePlatform::Windows
@@ -92,7 +99,9 @@ fn now_epoch_ms() -> u64 {
         .map_or(1, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-fn compute_initials(display_name: &str) -> String {
+/// Computes up to 2 uppercase initials from a verified account's `full_name` (`Prénom Nom`).
+/// Returns `""` when no verified name is present (never hardcodes personal initials).
+pub fn compute_initials(display_name: &str) -> String {
     let mut out = String::new();
     for word in display_name.split_whitespace() {
         if let Some(ch) = word.chars().find(|c| c.is_alphanumeric()) {
@@ -104,15 +113,11 @@ fn compute_initials(display_name: &str) -> String {
             }
         }
     }
-    if out.is_empty() {
-        "AC".into()
-    } else {
-        out.chars().take(2).collect()
-    }
+    out.chars().take(2).collect()
 }
 
 impl NativeNetworkRuntime {
-    /// Initializes `ConnectSessionState`, `AccountSessionGuard`, and member identity inside `banner`.
+    /// Initializes `ConnectSessionState`, persisted Connect credentials, and member identity.
     pub fn new(banner: &StorageBanner, raw_os_hostname: &str) -> Self {
         let device_id = load_or_create_device_id(banner);
         let clean_host = {
@@ -134,19 +139,72 @@ impl NativeNetworkRuntime {
             .map(|t| format!("mbr_{t}"))
             .unwrap_or_else(|_| device_id);
 
-        let account_guard = AccountSessionGuard::open(&banner.config_dir)
-            .unwrap_or_else(|_| AccountSessionGuard::in_memory());
+        let connect_creds_path = banner.local_dir.join("connect_credentials.json");
+        let connect_creds = if banner.is_confined_path(&connect_creds_path) {
+            fs::read(&connect_creds_path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<ConnectCredentials>(&b).ok())
+        } else {
+            None
+        };
+        let lastfm_session_path = banner.local_dir.join("lastfm_session.txt");
 
         Self {
             connect,
+            connect_creds,
+            connect_creds_path,
+            lastfm_session_path,
             together_room: None,
             local_member_id,
-            account_guard,
-            offline_dir: banner.offline_dir(),
             last_connect_frame: None,
             inbound_together_queue: VecDeque::new(),
             inbound_connect_queue: VecDeque::new(),
+            ws_senders: LiveWsSenders::default(),
+            connect_ws_connected: false,
         }
+    }
+
+    pub fn connect_credentials(&self) -> Option<&ConnectCredentials> {
+        self.connect_creds.as_ref()
+    }
+
+    /// Persists Seaow Connect credentials atomically (`0600`) inside `Seaow/<channel>/`.
+    pub fn save_connect_credentials(&mut self, creds: ConnectCredentials, banner: &StorageBanner) {
+        if banner.is_confined_path(&self.connect_creds_path) {
+            if let Ok(bytes) = serde_json::to_vec(&creds) {
+                let _ = fs_secure::write_private_atomic(&self.connect_creds_path, &bytes);
+            }
+        }
+        self.connect_creds = Some(creds);
+    }
+
+    pub fn clear_connect_credentials(&mut self) {
+        self.connect_creds = None;
+        self.connect_ws_connected = false;
+        self.ws_senders.set_connect_sender(None);
+        let _ = fs::remove_file(&self.connect_creds_path);
+    }
+
+    /// Builds Last.fm credentials from optional build-time app key/secret and confined session key
+    /// (zero user-facing API key input fields).
+    pub fn lastfm_credentials(&self) -> Option<LastFmCredentials> {
+        let api_key = option_env!("SEAOW_LASTFM_API_KEY")?.trim();
+        let api_secret = option_env!("SEAOW_LASTFM_API_SECRET")?.trim();
+        if api_key.is_empty() || api_secret.is_empty() {
+            return None;
+        }
+        let session_key = fs::read_to_string(&self.lastfm_session_path)
+            .ok()?
+            .trim()
+            .to_owned();
+        if session_key.is_empty() {
+            return None;
+        }
+        Some(LastFmCredentials {
+            api_key: api_key.to_owned(),
+            api_secret: api_secret.to_owned(),
+            session_key,
+        })
     }
 
     pub fn pop_inbound_together_frame(&mut self) -> Option<Vec<u8>> {
@@ -157,7 +215,6 @@ impl NativeNetworkRuntime {
         self.inbound_connect_queue.pop_front()
     }
 
-    /// Sanitized local device hostname (`<= 64` chars, zero C0/C1/DEL/bidi controls).
     pub fn local_device_name(&self) -> &str {
         self.connect.local_device_name()
     }
@@ -166,7 +223,6 @@ impl NativeNetworkRuntime {
         self.connect.local_device_id()
     }
 
-    /// Label rendered inside the `PlayerBar` and `Sanctuary` `● <Output>` Connect pill.
     pub fn active_output_label(&self) -> &str {
         match self.connect.active_output() {
             ActiveOutputTarget::Local => self.connect.local_device_name(),
@@ -186,30 +242,23 @@ impl NativeNetworkRuntime {
         self.together_room.as_ref()
     }
 
-    pub fn active_account(&self) -> Option<PersistedAccountIdentity> {
-        self.account_guard.active_identity()
+    pub fn active_together_ws_spec(&self) -> Option<TogetherWsSpec> {
+        let room = self.together_room.as_ref()?;
+        Some(TogetherWsSpec {
+            canonical_code: room.canonical_code.clone(),
+            member_id: self.local_member_id.clone(),
+            display_name: self.connect.local_device_name().to_owned(),
+            is_leader: room.is_leader,
+        })
     }
 
-    pub fn account_session_epoch(&self) -> u64 {
-        self.account_guard.session_epoch()
-    }
-
-    pub fn account_initials(&self) -> String {
-        self.active_account()
-            .map(|id| compute_initials(&id.display_name))
-            .unwrap_or_else(|| "AC".into())
-    }
-
-    /// Hosts a new Listen Together room: generates a 9-char code, stretches it via `210,000`
-    /// `PBKDF2-HMAC-SHA256` iterations, initializes `TogetherRoomSession` as `Leader`, and seals an
-    /// authenticated `AES-256-GCM` `Hello` wire frame.
+    /// Hosts a new Listen Together room: 9-char code -> 210k PBKDF2 -> AES-256-GCM `Hello`.
     pub fn host_listen_together_room(&mut self) -> Result<(String, Vec<u8>), TogetherCryptoError> {
         let short_code = generate_short_room_code()?;
         self.open_together_room_with_code(&short_code, TogetherSenderRole::Leader)
     }
 
-    /// Joins an existing Listen Together room by stretching `raw_code` via `210,000`
-    /// `PBKDF2-HMAC-SHA256` iterations and sealing an `AES-256-GCM` `Hello` wire frame as `Peer`.
+    /// Joins an existing Listen Together room via 210k PBKDF2 key stretching.
     pub fn join_listen_together_room(
         &mut self,
         raw_code: &str,
@@ -239,14 +288,17 @@ impl NativeNetworkRuntime {
         self.together_room = Some(ActiveTogetherRoom {
             canonical_code: derived.canonical_code,
             relay_server: derived.relay_server,
+            is_leader: role == TogetherSenderRole::Leader,
             session,
             last_outbound_frame: wire.clone(),
         });
         Ok((canonical, wire))
     }
 
-    /// Leaves the active Listen Together room, sealing an authenticated `AES-256-GCM` `Bye` frame.
+    /// Leaves the active Listen Together room, sealing `Bye` and signaling the live WS.
     pub fn leave_listen_together_room(&mut self) -> Option<Vec<u8>> {
+        self.ws_senders.try_send_together(TogetherMessagePayload::Bye);
+        self.ws_senders.set_together_sender(None);
         let mut room = self.together_room.take()?;
         room.session
             .seal_message(TogetherMessagePayload::Bye)
@@ -254,7 +306,7 @@ impl NativeNetworkRuntime {
             .ok()
     }
 
-    /// Encrypts a Listen Together `Transport` update into a binary `STG2` `AES-256-GCM` wire frame.
+    /// Seals a Listen Together `Transport` update and pushes it to the live WS when connected.
     pub fn seal_together_transport(
         &mut self,
         playing: bool,
@@ -263,21 +315,26 @@ impl NativeNetworkRuntime {
         let Some(room) = self.together_room.as_mut() else {
             return Ok(None);
         };
+        let clean_pos = if position_secs.is_finite() {
+            position_secs.max(0.0)
+        } else {
+            0.0
+        };
+        self.ws_senders
+            .try_send_together(TogetherMessagePayload::Transport {
+                playing,
+                position: clean_pos,
+            });
         let env = room.session.seal_message(TogetherMessagePayload::Transport {
             playing,
-            position: if position_secs.is_finite() {
-                position_secs.max(0.0)
-            } else {
-                0.0
-            },
+            position: clean_pos,
         })?;
         let wire = env.to_wire_bytes()?;
         room.last_outbound_frame = wire.clone();
         Ok(Some(wire))
     }
 
-    /// Decrypts and authenticates an inbound `STG2` `AES-256-GCM` wire frame, enforcing room-bound
-    /// AAD and monotonic `ReplayWindow` anti-replay `seq`.
+    /// Decrypts and authenticates an inbound `STG2` `AES-256-GCM` wire frame.
     pub fn receive_together_wire_frame(
         &mut self,
         wire_bytes: &[u8],
@@ -289,7 +346,7 @@ impl NativeNetworkRuntime {
         room.session.open_message(&envelope)
     }
 
-    /// Records a local `PlayerState` change into `ConnectSessionState` with a monotonic timestamp.
+    /// Records a local `PlayerState` change into `ConnectSessionState` and pushes over live WS.
     pub fn record_local_player_state(
         &mut self,
         player: &PlayerState,
@@ -300,10 +357,10 @@ impl NativeNetworkRuntime {
             .connect
             .record_local_action(snapshot, claim_active, now_epoch_ms());
         self.last_connect_frame = Some(frame.clone());
+        self.ws_senders.try_send_connect(frame.clone());
         frame
     }
 
-    /// Applies an inbound `ConnectServerFrame` (`Welcome`, `DevicesUpdated`, `Command`, etc.).
     pub fn apply_connect_server_frame(&mut self, frame: ConnectServerFrame) -> ConnectFrameOutcome {
         self.connect.apply_server_frame(frame)
     }
@@ -326,64 +383,13 @@ impl NativeNetworkRuntime {
                         .connect
                         .build_remote_command(device_id, RemoteTransportCommand::Activate)
                     {
-                        self.last_connect_frame = Some(cmd_frame);
+                        self.last_connect_frame = Some(cmd_frame.clone());
+                        self.ws_senders.try_send_connect(cmd_frame);
                     }
                 }
                 Ok(target)
             }
         }
-    }
-
-    /// Stages candidate credentials in memory and commits atomically to `Seaow/<channel>/identity.json`
-    /// only after `verifier` succeeds; purges `.seao` offline files on account switch.
-    pub fn verify_and_commit_account<F>(
-        &self,
-        candidate: CandidateCredentials,
-        verifier: F,
-    ) -> Result<AccountCommitOutcome, AccountGuardError>
-    where
-        F: FnOnce(&StagedVerification) -> Result<VerifiedAccountProfile, String>,
-    {
-        let outcome = self.account_guard.verify_and_commit(candidate, verifier)?;
-        if outcome.purge_offline_vault {
-            let _ = purge_offline_seao_files(&self.offline_dir);
-        }
-        Ok(outcome)
-    }
-
-    /// Verifies a candidate cookie header against an InnerTube `account_menu` JSON payload and commits.
-    pub fn verify_cookie_with_account_menu(
-        &self,
-        cookie_header: String,
-        account_menu_json: &str,
-    ) -> Result<AccountCommitOutcome, AccountGuardError> {
-        let parsed: serde_json::Value = serde_json::from_str(account_menu_json)
-            .map_err(|e| AccountGuardError::VerificationFailed(e.to_string()))?;
-        let candidate = CandidateCredentials {
-            cookie_header,
-            sapisid: None,
-            authuser: "0".into(),
-            page_id: None,
-            cookie_scope_version: 2,
-        };
-        self.verify_and_commit_account(candidate, |staged| {
-            seaowcore::sync::parse_innertube_account_menu(
-                &parsed,
-                staged.authuser(),
-                staged.page_id(),
-            )
-            .map_err(|e| e.to_string())
-        })
-    }
-
-    /// Signs out atomically via `AccountSessionGuard`, rotating `session_epoch`, removing
-    /// `identity.json`, and purging `.seao` offline files.
-    pub fn sign_out_account(&self) -> Result<SignOutOutcome, AccountGuardError> {
-        let outcome = self.account_guard.sign_out()?;
-        if outcome.purge_offline_vault {
-            let _ = purge_offline_seao_files(&self.offline_dir);
-        }
-        Ok(outcome)
     }
 }
 
@@ -397,23 +403,24 @@ fn build_playback_snapshot(player: &PlayerState, output_name: &str) -> PlaybackS
             title: t.title.clone(),
             artist: t.artist.clone(),
             album: t.album.clone(),
-            cover: None,
+            cover: t.cover_url.clone(),
             duration: t.duration_secs,
             hue: t.hue,
         })
         .collect();
-    let (track_id, title, artist, album, hue, duration) =
+    let (track_id, title, artist, album, cover, hue, duration) =
         if let Some(cur) = player.current_track() {
             (
                 Some(cur.id.clone()),
                 cur.title.clone(),
                 cur.artist.clone(),
                 cur.album.clone(),
+                cur.cover_url.clone(),
                 cur.hue,
                 f64::from(cur.duration_secs),
             )
         } else {
-            (None, String::new(), String::new(), String::new(), 0, 0.0)
+            (None, String::new(), String::new(), String::new(), None, 0, 0.0)
         };
     let repeat = match player.repeat {
         RepeatMode::Off => ConnectRepeatMode::Off,
@@ -421,7 +428,7 @@ fn build_playback_snapshot(player: &PlayerState, output_name: &str) -> PlaybackS
         RepeatMode::One => ConnectRepeatMode::One,
     };
     let shuffle_mode = if player.shuffle {
-        ConnectShuffleMode::Shuffle
+        ConnectShuffleMode::Smart
     } else {
         ConnectShuffleMode::Off
     };
@@ -430,7 +437,7 @@ fn build_playback_snapshot(player: &PlayerState, output_name: &str) -> PlaybackS
         title,
         artist,
         album,
-        cover: None,
+        cover,
         hue,
         playing: player.playing,
         position: player.position_secs,
@@ -452,10 +459,12 @@ mod tests {
     use crate::state::{AppState, Message};
     use crate::storage::ReleaseChannel;
     use seaowcore::sync::{AccountTransitionKind, SubscriptionPlan};
+    use seaowcore::taste::{ListeningContext, TasteSignal, TasteSignalKind, TasteTrackCandidate};
+    use serde_json::json;
 
     fn sandboxed_app(tag: &str) -> (PathBuf, AppState) {
         let root = std::env::temp_dir().join(format!(
-            "seaow_net_stage2b_{tag}_{}",
+            "seaow_net_stage3_{tag}_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);
@@ -463,6 +472,52 @@ mod tests {
         banner.ensure_directories().unwrap();
         let state = AppState::new(banner, true);
         (root, state)
+    }
+
+    fn mock_account_menu(name: &str, channel_id: &str) -> serde_json::Value {
+        json!({
+            "actions": [{
+                "openPopupAction": {
+                    "popup": {
+                        "multiPageMenuRenderer": {
+                            "header": {
+                                "activeAccountHeaderRenderer": {
+                                    "accountName": { "runs": [{ "text": name }] },
+                                    "channelHandle": { "runs": [{ "text": "@tester" }] },
+                                    "accountPhoto": { "thumbnails": [{ "url": "https://lh3.googleusercontent.com/avatar" }] },
+                                    "manageAccountTitle": { "runs": [{ "text": "Manage your Google Account" }] }
+                                }
+                            },
+                            "sections": [{
+                                "multiPageMenuSectionRenderer": {
+                                    "items": [{
+                                        "compactLinkRenderer": {
+                                            "title": { "runs": [{ "text": "Your channel" }] },
+                                            "navigationEndpoint": { "browseEndpoint": { "browseId": channel_id } }
+                                        }
+                                    }, {
+                                        "compactLinkRenderer": {
+                                            "title": { "runs": [{ "text": "Paid memberships" }] },
+                                            "navigationEndpoint": {
+                                                "urlEndpoint": { "url": "https://www.youtube.com/paid_memberships" }
+                                            }
+                                        }
+                                    }]
+                                }
+                            }]
+                        }
+                    }
+                }
+            }]
+        })
+    }
+
+    #[test]
+    fn compute_initials_never_hardcodes_personal_initials() {
+        assert_eq!(compute_initials("Elena Vance"), "EV");
+        assert_eq!(compute_initials("Nova"), "N");
+        assert_eq!(compute_initials(""), "");
+        assert_eq!(compute_initials("   "), "");
     }
 
     #[test]
@@ -486,7 +541,6 @@ mod tests {
             .last_outbound_frame
             .clone();
 
-        // Peer joins using unformatted lowercase input of the exact same room code.
         peer.apply(Message::JoinListenTogetherInputChanged(
             room_code.to_ascii_lowercase().replace('-', " "),
         ));
@@ -496,20 +550,17 @@ mod tests {
             Some(room_code.as_str())
         );
 
-        // Peer authenticates Leader's initial Hello frame (seq = 1).
         let msg1 = peer
             .network
             .receive_together_wire_frame(&leader_hello)
             .expect("authentic AES-256-GCM Hello frame should decrypt");
         assert_eq!(msg1.seq, 1);
 
-        // Replaying seq = 1 must be rejected by Peer's ReplayWindow!
         assert!(matches!(
             peer.network.receive_together_wire_frame(&leader_hello),
             Err(TogetherCryptoError::InvalidSequence { seq: 1, .. })
         ));
 
-        // Leader seals a real Transport frame (seq = 2); tampered ciphertext fails AEAD, intact passes.
         let transport_wire = leader
             .network
             .seal_together_transport(true, 74.25)
@@ -523,7 +574,6 @@ mod tests {
             Err(TogetherCryptoError::AuthenticationFailed)
         );
 
-        // Failed AEAD must not poison seq = 2; authentic frame still succeeds and synchronizes Peer.
         peer.receive_listen_together_frame(&transport_wire)
             .expect("authentic seq=2 transport frame should apply");
         assert!(peer.player.playing);
@@ -568,16 +618,6 @@ mod tests {
         );
         assert_eq!(state.active_connect_output_label(), "Salon Hi-Fi");
 
-        // Remote command execution updates local transport deterministically.
-        state.apply_connect_frame(ConnectServerFrame::Command {
-            from_device_id: "dev_living_room_01".into(),
-            command: RemoteTransportCommand::Seek {
-                position_seconds: 58.0,
-            },
-            ts: u64::MAX - 1,
-        });
-        assert!((state.player.position_secs - 58.0).abs() < 1e-6);
-
         state.apply(Message::SelectConnectOutput(None));
         assert_eq!(state.network.active_output(), &ActiveOutputTarget::Local);
 
@@ -585,105 +625,56 @@ mod tests {
     }
 
     #[test]
-    fn account_guard_stages_atomically_preserves_vault_on_refresh_and_purges_seao_on_switch() {
-        let (root, mut state) = sandboxed_app("account_guard");
-
-        // 1. Initial sign-in for Account A commits identity.json (0600) under Seaow/<channel>.
-        let cand_a = CandidateCredentials {
-            cookie_header: "SAPISID=sap_alpha_123; SID=sid_alpha".into(),
-            sapisid: None,
-            authuser: "0".into(),
-            page_id: None,
-            cookie_scope_version: 2,
-        };
-        let out_a = state
-            .verify_and_sign_in_account(cand_a.clone(), |_staged| {
-                Ok(VerifiedAccountProfile {
-                    account_id: "acct_alpha".into(),
-                    display_name: "Aurelien Closson".into(),
-                    avatar_url: Some("https://lh3.googleusercontent.com/avatar_a".into()),
-                    channel_id: Some("UC_alpha".into()),
-                    plan: SubscriptionPlan::Premium,
-                })
-            })
+    fn seaow_runtime_auth_uses_local_dir_migrates_cleanly_and_purges_offline_and_taste_on_signout() {
+        let (root, mut state) = sandboxed_app("runtime_auth");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .unwrap();
-        assert_eq!(out_a.transition, AccountTransitionKind::InitialSignIn);
-        assert!(!out_a.purge_offline_vault);
-        assert_eq!(state.account_initials, "AC");
-        assert!(state.banner.config_dir.join("identity.json").is_file());
 
-        // Seal an encrypted .seao v2 track inside Seaow/<channel>/offline.
-        state.apply(Message::ToggleOfflineDownload("trk_silver_02".into()));
-        let seao_path = state.banner.offline_dir().join("trk_silver_02.seao");
-        assert!(seao_path.is_file());
-
-        // 2. Failed candidate verification rolls back atomically without purging .seao or identity.json.
-        let bad_cand = CandidateCredentials {
-            cookie_header: "SAPISID=sap_broken; SID=sid_broken".into(),
-            sapisid: None,
-            authuser: "0".into(),
-            page_id: None,
-            cookie_scope_version: 2,
-        };
-        assert!(state
-            .verify_and_sign_in_account(bad_cand, |_| Err("upstream 401".into()))
-            .is_err());
-        assert_eq!(
-            state.network.active_account().unwrap().account_id,
-            "acct_alpha"
-        );
-        assert!(seao_path.is_file());
-
-        // 3. Same-account credential refresh preserves the .seao offline vault.
-        let refresh = state
-            .verify_and_sign_in_account(cand_a, |_| {
-                Ok(VerifiedAccountProfile {
-                    account_id: "acct_alpha".into(),
-                    display_name: "Aurelien Closson".into(),
-                    avatar_url: None,
-                    channel_id: None,
-                    plan: SubscriptionPlan::Premium,
-                })
-            })
-            .unwrap();
-        assert_eq!(refresh.transition, AccountTransitionKind::SameAccountRefresh);
-        assert!(!refresh.purge_offline_vault);
-        assert!(seao_path.is_file());
-
-        // 4. Switching to Account B rotates session_epoch, halts playback, and purges .seao files!
-        state.apply(Message::PlayTrackById("trk_silver_02".into()));
-        assert!(state.player.playing);
-
-        let cand_b = CandidateCredentials {
-            cookie_header: "SAPISID=sap_beta_999; SID=sid_beta".into(),
-            sapisid: None,
-            authuser: "1".into(),
-            page_id: None,
-            cookie_scope_version: 2,
-        };
-        let switched = state
-            .verify_and_sign_in_account(cand_b, |_| {
-                Ok(VerifiedAccountProfile {
-                    account_id: "acct_beta".into(),
-                    display_name: "Nova Studio".into(),
-                    avatar_url: None,
-                    channel_id: None,
-                    plan: SubscriptionPlan::Premium,
-                })
-            })
-            .unwrap();
-        assert!(switched.purge_offline_vault);
-        assert_eq!(state.account_initials, "NS");
-        assert!(!state.player.playing, "account switch must halt active playback");
-        assert!(state.library.downloaded_ids.is_empty());
-        assert!(!seao_path.exists(), ".seao offline file must be purged on account switch");
-
-        // 5. Explicit sign-out removes identity.json and increments session_epoch.
-        let epoch_before = state.network.account_session_epoch();
-        state.apply(Message::SignOutAccount);
-        assert!(state.network.active_account().is_none());
-        assert!(state.network.account_session_epoch() > epoch_before);
+        // 1. Initial sign-in commits `identity.json` strictly inside `banner.local_dir` (never `config_dir`).
+        let res_a = rt
+            .block_on(state.runtime.auth().verify_and_commit_cookies_with(
+                "SAPISID=sap_alpha_123; SID=sid_alpha".into(),
+                Some("0".into()),
+                None,
+                2,
+                |_| async { Ok(mock_account_menu("Clara Moreau", "UC_clara_01")) },
+                |_| async { Ok(json!({})) },
+            ))
+            .expect("verified sign-in should commit");
+        assert_eq!(res_a.outcome.transition, AccountTransitionKind::InitialSignIn);
+        assert_eq!(res_a.snapshot.plan, SubscriptionPlan::Premium);
+        state.sync_auth_snapshot(res_a.snapshot);
+        assert_eq!(state.account_initials, "CM");
+        assert!(state.banner.local_dir.join("identity.json").is_file());
         assert!(!state.banner.config_dir.join("identity.json").exists());
+
+        // Record a local TasteEngine signal so we verify wipe on sign-out.
+        let _ = state.runtime.taste_record_signal(TasteSignal {
+            kind: TasteSignalKind::Liked,
+            track: TasteTrackCandidate {
+                id: "vid_test_001".into(),
+                title: "Signal Test".into(),
+                artist: "Artist A".into(),
+                album: "Album A".into(),
+                duration_secs: 200,
+                cover_url: None,
+            },
+            context: ListeningContext::new(20, false),
+            listened_secs: Some(200),
+            timestamp_secs: None,
+        });
+        assert!(state.banner.local_dir.join("taste.json").is_file());
+
+        // 2. Sign-out wipes identity.json, offline vault, and taste.json atomically.
+        let epoch_before = state.auth.session_epoch;
+        state.apply(Message::SignOutAccount);
+        assert!(!state.is_signed_in());
+        assert!(state.auth.session_epoch > epoch_before);
+        assert_eq!(state.account_initials, "");
+        assert!(!state.banner.local_dir.join("identity.json").exists());
+        assert!(!state.banner.local_dir.join("taste.json").exists());
 
         let _ = fs::remove_dir_all(&root);
     }

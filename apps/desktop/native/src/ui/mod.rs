@@ -1,28 +1,35 @@
-//! Pure-Rust `iced` Desktop v3 root composer, runtime task dispatcher, global keyboard/pointer
-//! subscriptions (`Ctrl+K` Search, `Escape`, sidebar drag resize, 120 Hz animation loop), and
-//! UI design-invariant test suite.
+//! Pure-Rust `iced` Desktop v3 root composer, live Connect & Listen Together WebSocket
+//! subscriptions, global keyboard/pointer subscriptions (`Ctrl+K`, `Escape`, sidebar drag resize,
+//! 120 Hz animation loop), and UI design-invariant test suite.
 
+pub mod artwork;
+mod catalog_tasks;
+mod detail_views;
 pub mod mini_player;
+pub mod onboarding;
+pub mod overlays;
 pub mod player_bar;
 pub mod sanctuary;
 pub mod settings;
+mod settings_panes;
 pub mod sidebar;
+pub mod tasks;
 pub mod topbar;
 pub mod views;
 pub mod widgets;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use iced::keyboard::{self, key};
-use iced::widget::{column, container, horizontal_space, row, stack, text_input, Space};
-use iced::{
-    event, mouse, time, window, Background, Element, Event, Length, Size, Subscription, Task, Theme,
-};
+use iced::widget::{column, container, horizontal_space, row, stack, Space};
+use iced::{event, mouse, time, window, Background, Element, Event, Length, Subscription, Task, Theme};
 
-use crate::platform::autostart::WindowCloseAction;
+use crate::network::live_ws::{connect_ws_subscription, together_ws_subscription};
 use crate::state::{AppState, Message};
 use crate::theme::{rgb_to_iced, ResolvedTheme};
-use crate::updater::check_remote_updates;
+
+pub use tasks::{bootstrap_signed_in_tasks, update};
 
 /// Maps the active Seaow theme (`Nocturne` or `Daylight`) to `iced::Theme`.
 pub fn theme(state: &AppState) -> Theme {
@@ -38,98 +45,13 @@ pub fn probe_native_window_handle(id: window::Id) -> Task<Message> {
         use window::raw_window_handle::RawWindowHandle;
         match handle.as_raw() {
             RawWindowHandle::Win32(h) => h.hwnd.get() as u64,
-            RawWindowHandle::Xlib(h) => h.window,
+            #[allow(clippy::useless_conversion)]
+            RawWindowHandle::Xlib(h) => u64::from(h.window),
             RawWindowHandle::Xcb(h) => u64::from(h.window.get()),
             _ => 0,
         }
     })
     .map(Message::BindNativeWindowHandle)
-}
-
-fn sync_window_geometry_task(state: &AppState) -> Task<Message> {
-    let geo = state.os_runtime.window_modes.mode.geometry();
-    let level = if geo.always_on_top {
-        window::Level::AlwaysOnTop
-    } else {
-        window::Level::Normal
-    };
-    window::get_latest().and_then(move |id| {
-        Task::batch([
-            window::resize(id, Size::new(geo.width, geo.height)),
-            window::change_level(id, level),
-        ])
-    })
-}
-
-/// Processes `Message` updates and returns native window / focus / async update-check `Task`s.
-pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
-    match message {
-        Message::FocusSearchShortcut => {
-            state.apply(Message::FocusSearchShortcut);
-            text_input::focus(topbar::search_input_id())
-        }
-        Message::WindowMinimize => {
-            window::get_latest().and_then(|id| window::minimize(id, true))
-        }
-        Message::WindowToggleMaximize => {
-            if state.os_runtime.window_modes.mode.is_mini() {
-                state.apply(Message::ToggleMiniPlayer);
-                return sync_window_geometry_task(state);
-            }
-            state.apply(Message::WindowToggleMaximize);
-            window::get_latest().and_then(window::toggle_maximize)
-        }
-        Message::WindowClose => match state.evaluate_window_close(false) {
-            WindowCloseAction::HideToTray => {
-                window::get_latest().and_then(|id| window::change_mode(id, window::Mode::Hidden))
-            }
-            WindowCloseAction::ExitProcess => window::get_latest().and_then(window::close),
-        },
-        Message::QuitApplication => {
-            let _ = state.evaluate_window_close(true);
-            window::get_latest().and_then(window::close)
-        }
-        Message::RestoreFromTray => {
-            state.apply(Message::RestoreFromTray);
-            window::get_latest().and_then(|id| {
-                Task::batch([
-                    window::change_mode(id, window::Mode::Windowed),
-                    window::gain_focus(id),
-                ])
-            })
-        }
-        Message::WindowDragStart => window::get_latest().and_then(window::drag),
-        Message::ToggleMiniPlayer => {
-            state.apply(Message::ToggleMiniPlayer);
-            sync_window_geometry_task(state)
-        }
-        Message::ToggleMiniAlwaysOnTop => {
-            state.apply(Message::ToggleMiniAlwaysOnTop);
-            let level = if state.os_runtime.window_modes.mode.always_on_top() {
-                window::Level::AlwaysOnTop
-            } else {
-                window::Level::Normal
-            };
-            window::get_latest().and_then(move |id| window::change_level(id, level))
-        }
-        Message::CheckForUpdates => {
-            state.apply(Message::CheckForUpdates);
-            let banner = state.banner.clone();
-            Task::perform(
-                async move { check_remote_updates(banner, env!("CARGO_PKG_VERSION")).await },
-                Message::UpdateOutcomeResolved,
-            )
-        }
-        other => {
-            let was_mini = state.os_runtime.window_modes.mode.is_mini();
-            state.apply(other);
-            if was_mini != state.os_runtime.window_modes.mode.is_mini() {
-                sync_window_geometry_task(state)
-            } else {
-                Task::none()
-            }
-        }
-    }
 }
 
 fn handle_global_keyboard(
@@ -174,8 +96,8 @@ fn handle_sidebar_resize_pointer(
     }
 }
 
-/// Subscribes to global keyboard shortcuts (`Ctrl+K`, `Ctrl+Shift+M`, `Escape`), OS close requests
-/// (`close_to_tray` policy), horizontal sidebar drag events, and an on-demand 120 Hz (`8 ms`) frame clock.
+/// Subscribes to global shortcuts, OS close requests, sidebar resize drag, 120 Hz animation clock,
+/// and live `Seaow Connect` / `Listen Together` E2E WebSocket relays when active.
 pub fn subscription(state: &AppState) -> Subscription<Message> {
     let mut subs = vec![
         event::listen_with(handle_global_keyboard),
@@ -187,10 +109,24 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
     if state.needs_high_rate_animation() {
         subs.push(time::every(Duration::from_millis(8)).map(Message::AnimationTick));
     }
+    if let Some(creds) = state.network.connect_credentials().cloned() {
+        subs.push(connect_ws_subscription(
+            Arc::clone(state.runtime.connect_client()),
+            creds,
+            state.network.ws_senders.clone(),
+        ));
+    }
+    if let Some(spec) = state.network.active_together_ws_spec() {
+        subs.push(together_ws_subscription(
+            spec,
+            state.network.ws_senders.clone(),
+        ));
+    }
     Subscription::batch(subs)
 }
 
-/// Composes the full pure-Rust Desktop v3 UI tree (routing `372x128` Mini-Player when active).
+/// Composes the full pure-Rust Desktop v3 UI tree (signed-out onboarding, `372x128` Mini-Player,
+/// Expanded Sanctuary, or standard workspace with contextual overlays and Settings modal).
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     if state.os_runtime.window_modes.mode.is_mini() {
         return mini_player::view(state);
@@ -198,7 +134,9 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     let tokens = state.tokens();
 
-    let base_shell: Element<'a, Message> = if state.player.expanded_sanctuary {
+    let base_shell: Element<'a, Message> = if !state.is_signed_in() {
+        onboarding::view(state)
+    } else if state.player.expanded_sanctuary {
         sanctuary::view(state)
     } else {
         let mut center_stage = row![views::view(state)].height(Length::Fill);
@@ -230,7 +168,8 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     let mut layers: Vec<Element<'a, Message>> = vec![base_shell];
 
-    if state.listen_together.popover_open && !state.player.expanded_sanctuary {
+    if state.is_signed_in() && state.listen_together.popover_open && !state.player.expanded_sanctuary
+    {
         let anchored = column![
             Space::with_height(56.0),
             row![
@@ -242,6 +181,10 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
         layers.push(anchored.into());
+    }
+
+    if let Some(modal) = &state.overlay {
+        layers.push(overlays::view(state, modal));
     }
 
     if let Some(section) = state.settings_modal {
@@ -258,8 +201,8 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     }
 }
 
-/// Collects every visible chrome label in the main Desktop window and Mini-Player (excluding `Settings -> About`)
-/// so automated tests enforce the Zero App Name in Main Chrome and 2-tab Desktop invariants.
+/// Collects visible chrome labels in the main Desktop window and Mini-Player (excluding `Settings -> About`)
+/// so automated tests enforce Zero App Name in Main Chrome and 2-tab Desktop invariants.
 #[cfg(test)]
 pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     use crate::state::navigation::LibraryFilterTab;
@@ -284,42 +227,31 @@ pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     if let Some(code) = &state.listen_together.room_code {
         labels.push(code.clone());
     }
-    for pl in &state.library.playlists {
-        labels.push(pl.title.clone());
-        labels.push(pl.subtitle.clone());
-    }
-    for alb in &state.library.albums {
-        labels.push(alb.title.clone());
-        labels.push(alb.subtitle.clone());
-    }
-    for trk in &state.library.on_rotation {
-        labels.push(trk.title.clone());
-        labels.push(trk.artist.clone());
-        labels.push(trk.album.clone());
-        if let Some(src) = &trk.lyrics.source {
-            labels.push(src.clone());
-        }
-    }
     labels
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::entry_to_track;
     use crate::state::navigation::{LibraryFilterTab, SettingsSection, ViewRoute};
     use crate::state::player::{DesktopPlayerTab, SanctuaryMediaMode};
     use crate::storage::{ReleaseChannel, StorageBanner};
-    use crate::theme::ThemePreference;
+    use crate::theme::{CoverPaletteSamples, ThemePreference};
+    use seaowcore::auth::AuthSnapshot;
+    use seaowcore::catalog::model::{Entry, Kind};
+    use seaowcore::sync::SubscriptionPlan;
 
-    fn make_test_app() -> AppState {
-        let root = std::env::temp_dir().join(format!("seaow_ui_test_{}", std::process::id()));
+    fn make_test_app(tag: &str) -> AppState {
+        let root = std::env::temp_dir().join(format!("seaow_ui_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let banner = StorageBanner::sandboxed(&root, ReleaseChannel::Ptb);
         AppState::new(banner, true)
     }
 
     #[test]
     fn main_chrome_contains_zero_brand_text_focus_mode_sleep_timer_or_ai_labels() {
-        let mut state = make_test_app();
+        let mut state = make_test_app("invariants");
         state.apply(Message::StartListenTogetherRoom);
 
         for label in main_chrome_visible_labels(&state) {
@@ -336,7 +268,6 @@ mod tests {
             assert!(!lower.contains("api key"), "Zero API key UI allowed: {label}");
         }
 
-        // Brand title & dedicated update action live exclusively in `Settings -> About`.
         assert_eq!(settings::ABOUT_BRAND_TITLE, "Seaow Music");
         assert_eq!(settings::CHECK_FOR_UPDATES_LABEL, "Check for updates");
     }
@@ -352,8 +283,42 @@ mod tests {
     }
 
     #[test]
-    fn full_iced_view_tree_builds_cleanly_across_all_routes_themes_and_sanctuary_modes() {
-        let mut state = make_test_app();
+    fn full_iced_view_tree_builds_cleanly_signed_out_and_signed_in_across_all_routes_and_overlays() {
+        let mut state = make_test_app("view_tree");
+
+        // Signed-out onboarding renders cleanly in Nocturne and Daylight.
+        for pref in [ThemePreference::Nocturne, ThemePreference::Daylight] {
+            state.apply(Message::SetThemePreference(pref));
+            let _ = view(&state);
+        }
+
+        // Simulate signed-in session with a live-shaped track for full workspace render testing.
+        state.sync_auth_snapshot(AuthSnapshot {
+            signed_in: true,
+            account_id: Some("UC_test_user".into()),
+            full_name: "Elena Vance".into(),
+            handle: Some("@elena".into()),
+            avatar_url: None,
+            channel_id: Some("UC_test_user".into()),
+            plan: SubscriptionPlan::Premium,
+            authuser: "0".into(),
+            page_id: None,
+            cookie_header: String::new(),
+            session_epoch: 1,
+        });
+        let mut track = entry_to_track(&Entry {
+            kind: Kind::Track,
+            id: "vid_test_render".into(),
+            title: "Render Probe".into(),
+            artist: "Probe Artist".into(),
+            artist_id: Some("UC_probe".into()),
+            album: "Probe Album".into(),
+            album_id: Some("MPREb_probe".into()),
+            duration: 196,
+            ..Default::default()
+        });
+        track.cover_override = Some(CoverPaletteSamples::uniform([205, 208, 212]));
+        state.library.index_track(track);
 
         for pref in [
             ThemePreference::Nocturne,
@@ -370,19 +335,28 @@ mod tests {
                 ViewRoute::LikedSongs,
                 ViewRoute::Offline,
                 ViewRoute::Podcasts,
-                ViewRoute::Collection("alb_silver".into()),
-                ViewRoute::Artist("art_nova".into()),
-                ViewRoute::Search("Argent".into()),
+                ViewRoute::Collection("MPREb_probe".into()),
+                ViewRoute::Artist("UC_probe".into()),
+                ViewRoute::Search("Probe".into()),
             ] {
                 state.apply(Message::Navigate(route));
-                let _element = view(&state);
+                let _ = view(&state);
             }
 
             state.apply(Message::Navigate(ViewRoute::Library));
             for tab in LibraryFilterTab::ALL {
                 state.apply(Message::SelectLibraryTab(tab));
-                let _element = view(&state);
+                let _ = view(&state);
             }
+
+            // Track Overflow Menu (`⋮`), Playlist Picker (`≣+`), and Create Playlist modal.
+            state.apply(Message::OpenTrackOverflow("vid_test_render".into()));
+            let _ = view(&state);
+            state.apply(Message::TogglePlaylistSave("vid_test_render".into()));
+            let _ = view(&state);
+            state.apply(Message::OpenCreatePlaylistModal);
+            let _ = view(&state);
+            state.apply(Message::CloseOverlay);
 
             // Docked 340px right panel (Lyrics and Queue).
             state.apply(Message::ToggleDockTab(DesktopPlayerTab::Lyrics));
@@ -390,13 +364,8 @@ mod tests {
             state.apply(Message::ToggleDockTab(DesktopPlayerTab::Queue));
             let _ = view(&state);
 
-            // Listen Together popover.
-            state.apply(Message::ToggleListenTogetherPopover);
-            let _ = view(&state);
-            state.apply(Message::ToggleListenTogetherPopover);
-
-            // Fullscreen Expanded Sanctuary over bright silver cover [205, 208, 212].
-            state.apply(Message::PlayTrackById("trk_silver_02".into()));
+            // Expanded Sanctuary over bright silver cover.
+            state.apply(Message::PlayTrackById("vid_test_render".into()));
             state.apply(Message::SetExpandedSanctuary(true));
             state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
             let _ = view(&state);
@@ -411,7 +380,7 @@ mod tests {
             }
             state.apply(Message::CloseSettings);
 
-            // Compact 372x128 always-on-top Mini-Player mode.
+            // Mini-Player.
             state.apply(Message::ToggleMiniPlayer);
             let _ = view(&state);
             state.apply(Message::ToggleMiniPlayer);
