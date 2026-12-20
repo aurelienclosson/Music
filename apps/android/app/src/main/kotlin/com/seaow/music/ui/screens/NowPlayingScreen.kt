@@ -22,25 +22,31 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.seaow.music.bridge.FfiLyricsLine
 import com.seaow.music.media.NativePlayerTrack
 import com.seaow.music.media.NativeRepeatMode
 import com.seaow.music.media.NativeShuffleMode
@@ -50,26 +56,38 @@ import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.toComposeColor
+import com.seaow.music.ui.LyricsUiState
+import com.seaow.music.ui.SleepTimerUiState
+import com.seaow.music.ui.VideoClipUiState
+import com.seaow.music.ui.components.CarModeOverlay
 import com.seaow.music.ui.components.FusedNowPlayingPill
+import com.seaow.music.ui.components.NowPlayingClipStage
 import com.seaow.music.ui.components.PixelWaveScrubber
+import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
 import com.seaow.music.ui.components.SeaowTrackRow
 import com.seaow.music.ui.components.SeaowTrackRowItem
-import com.seaow.music.ui.components.TrackCoverTile
+import com.seaow.music.ui.components.SleepTimerSheet
+import com.seaow.music.ui.components.rememberAdaptiveBackdropStyle
+import com.seaow.music.ui.toTrackRowItem
 
 /**
  * Full-screen Mobile NowPlaying view (`Penpot Screens 05 Now Playing, 07 Paroles, 08 File d'attente`).
  *
  * Invariants:
  * - Symmetrical 3-column header (`[ ⌄ ]` left, `[ Titre | Clip ]` center, `[ ↓✓ / ↓ ] [ ⋮ ]` right).
- * - Whisper-thin centered audio output indicator directly above the transport controls opening [DevicesSheet].
- * - `Pause` / `Play` button sits on the exact vertical axis above the centered `Focus` tab in
- *   [FusedNowPlayingPill] (`Paroles · Focus · File d'attente`).
+ * - Smooth blurred Coil 3 artwork backdrop with `androidx.palette` WCAG AA (`>= 4.5:1`) scrim adaptation.
+ * - Real clickable Download & Overflow header actions, Media3 `PlayerView` Clip mode, synced lyrics
+ *   auto-scroll, Sleep Timer, Car Mode, and 3-tab [FusedNowPlayingPill] (`Paroles · Focus · File d'attente`).
  */
 @Composable
 fun NowPlayingScreen(
     snapshot: SeaowPlayerSnapshot,
-    lyricsLines: List<FfiLyricsLine>,
+    lyricsState: LyricsUiState,
+    clipState: VideoClipUiState,
+    sleepTimer: SleepTimerUiState,
+    carMode: Boolean,
+    playbackError: String?,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -78,84 +96,192 @@ fun NowPlayingScreen(
     onCycleRepeat: () -> Unit,
     onCycleShuffle: () -> Unit,
     onToggleFocus: () -> Unit,
-    onToggleLikeCurrent: () -> Unit,
-    onTogglePlaylistCurrent: () -> Unit,
+    onToggleLikeTrack: (SeaowTrackRowItem) -> Unit,
+    onOpenPlaylistPicker: (SeaowTrackRowItem) -> Unit,
+    onToggleDownloadCurrent: (SeaowTrackRowItem) -> Unit,
+    onOpenOverflowTrack: (SeaowTrackRowItem) -> Unit,
     onOpenDevicesSheet: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onClearUpcomingQueue: () -> Unit,
+    onRequestVideoClip: (String) -> Unit,
+    onClearVideoClip: () -> Unit,
+    onSetSleepTimerMinutes: (Int) -> Unit,
+    onSetSleepTimerEndOfTrack: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onSetCarMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = SeaowTheme.palette
     val track = snapshot.currentTrack ?: return
+    val trackRow = track.toTrackRowItem()
     var activeSideTab by rememberSaveable { mutableStateOf<FusedPillTab?>(null) }
     var clipSelected by rememberSaveable { mutableStateOf(false) }
+    var sleepSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    Column(
+    LaunchedEffect(clipSelected, track.id) {
+        if (clipSelected) {
+            onRequestVideoClip(track.id)
+        } else {
+            onClearVideoClip()
+        }
+    }
+
+    if (carMode) {
+        CarModeOverlay(
+            snapshot = snapshot,
+            onTogglePlayPause = onTogglePlayPause,
+            onSkipPrevious = onSkipPrevious,
+            onSkipNext = onSkipNext,
+            onToggleLike = { onToggleLikeTrack(trackRow) },
+            onExitCarMode = { onSetCarMode(false) },
+            modifier = modifier
+        )
+        return
+    }
+
+    val backdrop = rememberAdaptiveBackdropStyle(
+        coverUrl = track.cover,
+        fallbackHue = track.hue,
+        isDarkTheme = palette.isDark
+    )
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background.toComposeColor())
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        NowPlayingSymmetricalHeader(
-            track = track,
-            clipSelected = clipSelected,
-            focusMode = snapshot.focusMode,
-            onCollapse = onCollapse,
-            onSelectClip = { clipSelected = it }
-        )
-
+        // Blurred GPU artwork atmosphere + WCAG AA (>= 4.5:1) protective scrim
+        if (!track.cover.isNullOrBlank()) {
+            SeaowArtworkImage(
+                coverUrl = track.cover,
+                hue = track.hue,
+                contentDescription = null,
+                cornerRadiusDp = 0,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(48.dp)
+                    .alpha(if (palette.isDark) 0.34f else 0.24f)
+            )
+        }
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            backdrop.topGlow,
+                            backdrop.midGlow,
+                            palette.background.toComposeColor()
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            when (activeSideTab) {
-                FusedPillTab.LYRICS -> NowPlayingLyricsBody(
-                    track = track,
-                    lyricsLines = lyricsLines,
-                    positionSeconds = snapshot.positionSeconds,
-                    durationSeconds = snapshot.durationSeconds,
-                    playing = snapshot.playing,
-                    onSeekSeconds = onSeekSeconds,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext
-                )
-                FusedPillTab.QUEUE -> NowPlayingQueueBody(
-                    snapshot = snapshot,
-                    onSelectQueueIndex = onSelectQueueIndex,
-                    onClearUpcomingQueue = onClearUpcomingQueue
-                )
-                else -> NowPlayingStageBody(
-                    track = track,
-                    snapshot = snapshot,
-                    lyricsLines = lyricsLines,
-                    onToggleLikeCurrent = onToggleLikeCurrent,
-                    onTogglePlaylistCurrent = onTogglePlaylistCurrent,
-                    onSeekSeconds = onSeekSeconds,
-                    onOpenDevicesSheet = onOpenDevicesSheet,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onSkipPrevious = onSkipPrevious,
-                    onSkipNext = onSkipNext,
-                    onCycleRepeat = onCycleRepeat,
-                    onCycleShuffle = onCycleShuffle
-                )
+            NowPlayingSymmetricalHeader(
+                track = track,
+                clipSelected = clipSelected,
+                focusMode = snapshot.focusMode,
+                onCollapse = onCollapse,
+                onSelectClip = { clipSelected = it },
+                onToggleDownload = { onToggleDownloadCurrent(trackRow) },
+                onOpenOverflow = { onOpenOverflowTrack(trackRow) }
+            )
+
+            if (!playbackError.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.accentCrimsonSoft.toComposeColor())
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = playbackError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkPrimary.toComposeColor(),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (activeSideTab) {
+                    FusedPillTab.LYRICS -> NowPlayingLyricsBody(
+                        track = track,
+                        lyricsState = lyricsState,
+                        positionSeconds = snapshot.positionSeconds,
+                        durationSeconds = snapshot.durationSeconds,
+                        playing = snapshot.playing,
+                        onSeekSeconds = onSeekSeconds,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext
+                    )
+                    FusedPillTab.QUEUE -> NowPlayingQueueBody(
+                        snapshot = snapshot,
+                        onSelectQueueIndex = onSelectQueueIndex,
+                        onClearUpcomingQueue = onClearUpcomingQueue,
+                        onToggleLike = onToggleLikeTrack,
+                        onAddToPlaylist = onOpenPlaylistPicker,
+                        onOpenOverflow = onOpenOverflowTrack
+                    )
+                    else -> NowPlayingStageBody(
+                        track = track,
+                        snapshot = snapshot,
+                        lyricsState = lyricsState,
+                        clipSelected = clipSelected,
+                        clipState = clipState,
+                        sleepTimer = sleepTimer,
+                        onToggleLikeCurrent = { onToggleLikeTrack(trackRow) },
+                        onOpenPlaylistCurrent = { onOpenPlaylistPicker(trackRow) },
+                        onOpenSleepTimer = { sleepSheetOpen = true },
+                        onEnterCarMode = { onSetCarMode(true) },
+                        onSeekSeconds = onSeekSeconds,
+                        onOpenDevicesSheet = onOpenDevicesSheet,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipPrevious = onSkipPrevious,
+                        onSkipNext = onSkipNext,
+                        onCycleRepeat = onCycleRepeat,
+                        onCycleShuffle = onCycleShuffle
+                    )
+                }
+            }
+
+            FusedNowPlayingPill(
+                activeSideTab = activeSideTab,
+                focusActive = snapshot.focusMode,
+                onToggleLyrics = {
+                    activeSideTab = if (activeSideTab == FusedPillTab.LYRICS) null else FusedPillTab.LYRICS
+                },
+                onToggleFocus = onToggleFocus,
+                onToggleQueue = {
+                    activeSideTab = if (activeSideTab == FusedPillTab.QUEUE) null else FusedPillTab.QUEUE
+                },
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+            )
         }
 
-        FusedNowPlayingPill(
-            activeSideTab = activeSideTab,
-            focusActive = snapshot.focusMode,
-            onToggleLyrics = {
-                activeSideTab = if (activeSideTab == FusedPillTab.LYRICS) null else FusedPillTab.LYRICS
-            },
-            onToggleFocus = onToggleFocus,
-            onToggleQueue = {
-                activeSideTab = if (activeSideTab == FusedPillTab.QUEUE) null else FusedPillTab.QUEUE
-            },
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
-        )
+        if (sleepSheetOpen) {
+            SleepTimerSheet(
+                sleepTimer = sleepTimer,
+                onSelectMinutes = onSetSleepTimerMinutes,
+                onSelectEndOfTrack = onSetSleepTimerEndOfTrack,
+                onCancelTimer = onCancelSleepTimer,
+                onDismiss = { sleepSheetOpen = false }
+            )
+        }
     }
 }
 
@@ -165,7 +291,9 @@ private fun NowPlayingSymmetricalHeader(
     clipSelected: Boolean,
     focusMode: Boolean,
     onCollapse: () -> Unit,
-    onSelectClip: (Boolean) -> Unit
+    onSelectClip: (Boolean) -> Unit,
+    onToggleDownload: () -> Unit,
+    onOpenOverflow: () -> Unit
 ) {
     val palette = SeaowTheme.palette
     val minTouch = SeaowTypography.MIN_TOUCH_TARGET_DP.dp
@@ -214,7 +342,7 @@ private fun NowPlayingSymmetricalHeader(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     if (active) palette.surfaceElevated.toComposeColor()
-                                    else palette.background.toComposeColor().copy(alpha = 0f)
+                                    else Color.Transparent
                                 )
                                 .clickable(role = Role.Tab) { onSelectClip(isClip) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -240,19 +368,18 @@ private fun NowPlayingSymmetricalHeader(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape),
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onToggleDownload),
                 contentAlignment = Alignment.Center
             ) {
-                if (track.isDownloadedOffline) {
-                    SeaowIcons.DownloadDone(size = 21.dp)
-                } else {
-                    SeaowIcons.DownloadIdle(size = 21.dp)
-                }
+                if (track.isDownloadedOffline) SeaowIcons.DownloadDone(size = 21.dp)
+                else SeaowIcons.DownloadIdle(size = 21.dp)
             }
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(CircleShape),
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenOverflow),
                 contentAlignment = Alignment.Center
             ) {
                 SeaowIcons.MoreVertical(size = 20.dp)
@@ -265,9 +392,14 @@ private fun NowPlayingSymmetricalHeader(
 private fun NowPlayingStageBody(
     track: NativePlayerTrack,
     snapshot: SeaowPlayerSnapshot,
-    lyricsLines: List<FfiLyricsLine>,
+    lyricsState: LyricsUiState,
+    clipSelected: Boolean,
+    clipState: VideoClipUiState,
+    sleepTimer: SleepTimerUiState,
     onToggleLikeCurrent: () -> Unit,
-    onTogglePlaylistCurrent: () -> Unit,
+    onOpenPlaylistCurrent: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onEnterCarMode: () -> Unit,
     onSeekSeconds: (Double) -> Unit,
     onOpenDevicesSheet: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -277,8 +409,13 @@ private fun NowPlayingStageBody(
     onCycleShuffle: () -> Unit
 ) {
     val palette = SeaowTheme.palette
+    val lyricsLines = lyricsState.lyrics.lines
     val nowMs = (snapshot.positionSeconds * 1000.0).toLong().coerceAtLeast(0L).toULong()
-    val activeLyric = lyricsLines.lastOrNull { (it.startMs ?: 0uL) <= nowMs } ?: lyricsLines.firstOrNull()
+    val activeLyric = if (lyricsState.lyrics.synced) {
+        lyricsLines.lastOrNull { (it.startMs ?: 0uL) <= nowMs } ?: lyricsLines.firstOrNull()
+    } else {
+        lyricsLines.firstOrNull()
+    }
 
     Column(
         modifier = Modifier
@@ -291,19 +428,26 @@ private fun NowPlayingStageBody(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(vertical = 12.dp),
+                .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            TrackCoverTile(
-                hue = track.hue,
-                isCurrentTrack = false,
-                isPlaying = snapshot.playing,
-                modifier = Modifier
-                    .fillMaxWidth(if (snapshot.focusMode) 0.72f else 0.88f)
-                    .aspectRatio(1f),
-                tileSizeDp = 320,
-                cornerRadiusDp = 24
-            )
+            if (clipSelected) {
+                NowPlayingClipStage(
+                    clipState = clipState,
+                    audioPositionSeconds = snapshot.positionSeconds,
+                    audioPlaying = snapshot.playing
+                )
+            } else {
+                SeaowArtworkImage(
+                    coverUrl = track.cover,
+                    hue = track.hue,
+                    contentDescription = track.title,
+                    cornerRadiusDp = 24,
+                    modifier = Modifier
+                        .fillMaxWidth(if (snapshot.focusMode) 0.72f else 0.88f)
+                        .aspectRatio(1f)
+                )
+            }
         }
 
         if (snapshot.focusMode && activeLyric != null) {
@@ -316,14 +460,14 @@ private fun NowPlayingStageBody(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 10.dp)
+                modifier = Modifier.padding(bottom = 8.dp)
             )
         }
 
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = track.title,
@@ -342,14 +486,14 @@ private fun NowPlayingStageBody(
                 textAlign = TextAlign.Center
             )
 
-            // Quick Actions: [ ♥ / ♡ ] [ ≣✓ / ≣+ ]
+            // Quick Actions: [ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ Minuteur ] [ Voiture ]
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onToggleLikeCurrent),
                     contentAlignment = Alignment.Center
@@ -358,16 +502,52 @@ private fun NowPlayingStageBody(
                 }
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onTogglePlaylistCurrent),
+                        .clickable(role = Role.Button, onClick = onOpenPlaylistCurrent),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (track.isInPlaylist) {
-                        SeaowIcons.PlaylistDone(size = 21.dp)
-                    } else {
-                        SeaowIcons.ListPlus(size = 21.dp)
+                    if (track.isInPlaylist) SeaowIcons.PlaylistDone(size = 21.dp)
+                    else SeaowIcons.ListPlus(size = 21.dp)
+                }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (sleepTimer.active) palette.accentCrimsonSoft.toComposeColor()
+                            else palette.surfaceContainer.toComposeColor()
+                        )
+                        .clickable(role = Role.Button, onClick = onOpenSleepTimer)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val timerLabel = when {
+                        sleepTimer.active && sleepTimer.endOfTrack -> "Fin titre"
+                        sleepTimer.active -> "%d min".format((sleepTimer.remainingSeconds + 59) / 60)
+                        else -> "Veille"
                     }
+                    Text(
+                        text = timerLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (sleepTimer.active) palette.accentCrimson.toComposeColor()
+                        else palette.inkSecondary.toComposeColor()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.surfaceContainer.toComposeColor())
+                        .clickable(role = Role.Button, onClick = onEnterCarMode)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Voiture",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.inkSecondary.toComposeColor()
+                    )
                 }
             }
 
@@ -379,7 +559,6 @@ private fun NowPlayingStageBody(
                 showTimestamps = true
             )
 
-            // Centered audio output indicator directly above Play/Pause controls (Penpot Screen 05)
             Row(
                 modifier = Modifier
                     .heightIn(min = 40.dp)
@@ -397,17 +576,14 @@ private fun NowPlayingStageBody(
                 Text(
                     text = snapshot.activeOutputLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (snapshot.isRemoteConnectActive) {
-                        palette.accentCrimson.toComposeColor()
-                    } else {
-                        palette.inkPrimary.toComposeColor()
-                    },
+                    color = if (snapshot.isRemoteConnectActive) palette.accentCrimson.toComposeColor()
+                    else palette.inkPrimary.toComposeColor(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Symmetric 5-button Transport Row (Pause strictly centered above Focus)
+            // Symmetric 5-button Transport Row (Pause optically centered above Focus)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -421,10 +597,7 @@ private fun NowPlayingStageBody(
                     palette.inkSecondary.toComposeColor()
                 }
                 Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onCycleRepeat),
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCycleRepeat),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -435,10 +608,7 @@ private fun NowPlayingStageBody(
                 }
 
                 Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onSkipPrevious),
+                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipPrevious),
                     contentAlignment = Alignment.Center
                 ) {
                     SeaowIcons.Skip(forward = false, size = 25.dp)
@@ -452,18 +622,19 @@ private fun NowPlayingStageBody(
                         .clickable(role = Role.Button, onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    SeaowIcons.PlayPause(
-                        playing = snapshot.playing,
-                        size = 30.dp,
-                        tint = palette.playCtaInk.toComposeColor()
-                    )
+                    if (snapshot.buffering) {
+                        CircularProgressIndicator(
+                            color = palette.playCtaInk.toComposeColor(),
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    } else {
+                        SeaowIcons.PlayPause(playing = snapshot.playing, size = 30.dp, tint = palette.playCtaInk.toComposeColor())
+                    }
                 }
 
                 Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onSkipNext),
+                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipNext),
                     contentAlignment = Alignment.Center
                 ) {
                     SeaowIcons.Skip(forward = true, size = 25.dp)
@@ -475,10 +646,7 @@ private fun NowPlayingStageBody(
                     palette.inkSecondary.toComposeColor()
                 }
                 Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onCycleShuffle),
+                    modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onCycleShuffle),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -492,171 +660,3 @@ private fun NowPlayingStageBody(
     }
 }
 
-@Composable
-private fun NowPlayingLyricsBody(
-    track: NativePlayerTrack,
-    lyricsLines: List<FfiLyricsLine>,
-    positionSeconds: Double,
-    durationSeconds: Double,
-    playing: Boolean,
-    onSeekSeconds: (Double) -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit
-) {
-    val palette = SeaowTheme.palette
-    val nowMs = (positionSeconds * 1000.0).toLong().coerceAtLeast(0L).toULong()
-    val activeIdx = lyricsLines.indexOfLast { (it.startMs ?: 0uL) <= nowMs }.coerceAtLeast(0)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp)
-    ) {
-        Text(
-            text = "${track.title} · ${track.artist}",
-            style = MaterialTheme.typography.titleSmall,
-            color = palette.inkSecondary.toComposeColor(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(vertical = 6.dp)
-        )
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            itemsIndexed(lyricsLines) { idx, line ->
-                val isCurrent = idx == activeIdx
-                Text(
-                    text = line.text,
-                    fontFamily = SeaowInterFontFamily,
-                    fontSize = if (isCurrent) 24.sp else 19.sp,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (isCurrent) {
-                        palette.inkPrimary.toComposeColor()
-                    } else {
-                        palette.inkMuted.toComposeColor().copy(alpha = 0.52f)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            line.startMs?.let { ms -> onSeekSeconds(ms.toDouble() / 1000.0) }
-                        }
-                )
-            }
-        }
-
-        PixelWaveScrubber(
-            positionSeconds = positionSeconds,
-            durationSeconds = durationSeconds,
-            playing = playing,
-            onSeekSeconds = onSeekSeconds,
-            showTimestamps = false
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onSkipPrevious),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.Skip(forward = false, size = 22.dp)
-            }
-            Spacer(modifier = Modifier.width(18.dp))
-            Box(
-                modifier = Modifier.size(54.dp).clip(CircleShape).clickable(onClick = onTogglePlayPause),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.PlayPause(playing = playing, size = 26.dp)
-            }
-            Spacer(modifier = Modifier.width(18.dp))
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onSkipNext),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.Skip(forward = true, size = 22.dp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun NowPlayingQueueBody(
-    snapshot: SeaowPlayerSnapshot,
-    onSelectQueueIndex: (Int) -> Unit,
-    onClearUpcomingQueue: () -> Unit
-) {
-    val palette = SeaowTheme.palette
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "À suivre (${snapshot.upNextTracks.size})",
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.inkPrimary.toComposeColor()
-            )
-            if (snapshot.upNextTracks.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(role = Role.Button, onClick = onClearUpcomingQueue)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Vider",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.accentCrimson.toComposeColor()
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            itemsIndexed(items = snapshot.queue, key = { idx, tr -> "q_${idx}_${tr.id}" }) { idx, tr ->
-                SeaowTrackRow(
-                    track = SeaowTrackRowItem(
-                        id = tr.id,
-                        title = tr.title,
-                        artist = tr.artist,
-                        album = tr.album,
-                        durationSeconds = tr.durationSeconds,
-                        coverHue = tr.hue,
-                        isLiked = tr.isLiked,
-                        isInPlaylist = tr.isInPlaylist,
-                        isDownloaded = tr.isDownloadedOffline
-                    ),
-                    isCurrentTrack = idx == snapshot.currentIndex,
-                    isPlaying = snapshot.playing,
-                    onPlayTrack = { onSelectQueueIndex(idx) },
-                    onToggleLike = {},
-                    onAddToPlaylist = {},
-                    onOpenOverflow = {}
-                )
-            }
-        }
-    }
-}

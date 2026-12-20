@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seaow.music.AndroidDistributionPolicy
+import com.seaow.music.UpdateUiState
 import com.seaow.music.bridge.FfiEqPresetId
 import com.seaow.music.bridge.FfiStreamQuality
 import com.seaow.music.media.SeaowPlayerSnapshot
@@ -50,35 +52,34 @@ import com.seaow.music.theme.SeaowThemeMode
 import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.seaowOpticalPillPadding
 import com.seaow.music.theme.toComposeColor
+import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
 import java.util.Locale
 
 /**
  * Validated Penpot Screen D06 / N06 **`Paramètres`** bottom sheet (`MobileSettingsView.svelte`).
  *
- * Covers:
- * - **Account**: Google / YouTube Music session status and sign-out action (with `.seao` v2 atomic purge).
- * - **Appearance**: Live selector for `Seaow Nocturne`, `Seaow Daylight`, and `Système`.
- * - **Audio & 10-Band EQ**: Preset chips (`Plat`, `Basses`, `Aigus`, `Voix`), 10 octave band sliders
- *   (`31 Hz .. 16 kHz`, `[-12, +12]` dB) synced via `SeaowCoreBridge`, `-14 LUFS` normalization,
- *   equal-power crossfade (`1–12 s`), and streaming quality (`Basse`, `Normale`, `Haute`).
- * - **Offline Storage**: `Seaow/Music/offline` Scoped Storage path & `.seao` v2 ChaCha20-Poly1305 summary.
- * - **Seaow Logs & Updates**: `direct` vs `store` distribution awareness via [AndroidDistributionPolicy].
+ * Covers Account (Switch Account + Sign Out), Appearance (Nocturne / Daylight / System),
+ * Audio & 10-Band EQ, Car Mode Bluetooth auto-off, Smart Flow reset, `.seao` v2 Offline storage,
+ * live `AndroidUpdateController` self-update (`direct` vs `store`), and About / Logs.
  *
- * Non-negotiable Seaow invariant: **zero AI UI & zero user API key input fields**.
+ * Non-negotiable Seaow invariants:
+ * - Zero AI UI & zero user API key input fields.
+ * - Text branding (`Seaow Music`) appears exclusively in Settings -> About.
  */
 @Composable
 fun SettingsScreen(
     accountName: String,
-    accountEmail: String,
+    accountSubtitle: String,
+    accountAvatarUrl: String?,
     themeMode: SeaowThemeMode,
     snapshot: SeaowPlayerSnapshot,
+    carModeAutoOffBt: Boolean,
     offlineDirectoryPath: String,
     offlineTrackCount: Int,
+    offlineTotalBytes: Long,
     appVersionName: String,
-    distributionFlavor: String,
-    isStoreManaged: Boolean,
-    storeDisplayName: String,
+    updateState: UpdateUiState,
     logsEntries: List<String>,
     onSelectThemeMode: (SeaowThemeMode) -> Unit,
     onSelectEqPreset: (FfiEqPresetId) -> Unit,
@@ -86,7 +87,14 @@ fun SettingsScreen(
     onToggleNormalization: (Boolean) -> Unit,
     onToggleCrossfade: (Boolean) -> Unit,
     onSelectStreamQuality: (FfiStreamQuality) -> Unit,
+    onToggleCarModeAutoOffBt: (Boolean) -> Unit,
+    onResetTasteProfile: () -> Unit,
     onClearOfflineStorage: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onCancelUpdate: () -> Unit,
+    onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -96,13 +104,14 @@ fun SettingsScreen(
     var eqExpanded by rememberSaveable { mutableStateOf(false) }
     var logsExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val distributionSummary = if (isStoreManaged) {
-        val storeLabel = storeDisplayName.ifBlank { "App Store" }
-        "Canal Store ($storeLabel) · Bundles UI OTA signés Minisign"
+    val distributionSummary = if (updateState.isStoreManaged) {
+        val storeLabel = updateState.storeDisplayName.ifBlank { "App Store" }
+        "Canal Store ($storeLabel) · Mises à jour gérées par la boutique"
     } else {
-        val normalized = AndroidDistributionPolicy.normalizeFlavor(distributionFlavor)
-        "Canal Direct ($normalized) · APK signé v2+v3 & Bundles UI OTA Minisign"
+        val normalized = AndroidDistributionPolicy.normalizeFlavor(updateState.distributionFlavor)
+        "Canal Direct ($normalized) · APK natif signé v2+v3"
     }
+    val offlineMb = String.format(Locale.ROOT, "%.1f Mo", offlineTotalBytes / (1024.0 * 1024.0))
 
     Box(
         modifier = modifier
@@ -145,10 +154,7 @@ fun SettingsScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .sizeIn(
-                            minWidth = SeaowTypography.MIN_TOUCH_TARGET_DP.dp,
-                            minHeight = SeaowTypography.MIN_TOUCH_TARGET_DP.dp
-                        )
+                        .sizeIn(minWidth = SeaowTypography.MIN_TOUCH_TARGET_DP.dp, minHeight = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(palette.surfaceContainer.toComposeColor())
@@ -159,16 +165,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Account Card
+            // 1. Account Card (Switch Account + Sign Out)
             SettingsCardSection(eyebrow = "COMPTE") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
@@ -177,14 +179,24 @@ fun SettingsScreen(
                                 .background(palette.accentCrimsonSoft.toComposeColor()),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = accountName.take(1).ifBlank { "S" }.uppercase(Locale.ROOT),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.accentCrimson.toComposeColor()
-                            )
+                            if (!accountAvatarUrl.isNullOrBlank()) {
+                                SeaowArtworkImage(
+                                    coverUrl = accountAvatarUrl,
+                                    hue = 345f,
+                                    contentDescription = accountName,
+                                    cornerRadiusDp = 999,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = accountName.take(1).ifBlank { "M" }.uppercase(Locale.ROOT),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.accentCrimson.toComposeColor()
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = accountName,
                                 style = MaterialTheme.typography.titleSmall,
@@ -193,7 +205,7 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = accountEmail,
+                                text = accountSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.inkSecondary.toComposeColor(),
                                 maxLines = 1,
@@ -202,25 +214,47 @@ fun SettingsScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.surfaceContainerHigh.toComposeColor())
-                            .clickable(role = Role.Button, onClick = onSignOut)
-                            .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "Déconnexion",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.error.toComposeColor()
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.surfaceContainerHigh.toComposeColor())
+                                .clickable(role = Role.Button, onClick = onSwitchAccount)
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Changer de compte",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.inkPrimary.toComposeColor()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.surfaceContainerHigh.toComposeColor())
+                                .clickable(role = Role.Button, onClick = onSignOut)
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Déconnexion",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.error.toComposeColor()
+                            )
+                        }
                     }
                 }
             }
 
-            // 2. Appearance (Seaow Nocturne / Seaow Daylight / System)
+            // 2. Appearance (Nocturne / Daylight / System)
             SettingsCardSection(eyebrow = "APPARENCE") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -256,7 +290,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Audio & 10-Band Equalizer
+            // 3. Audio & 10-Band Equalizer + Car Mode Bluetooth Auto-Off
             SettingsCardSection(eyebrow = "AUDIO & ÉGALISEUR 10 BANDES") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -306,10 +340,15 @@ fun SettingsScreen(
                         onCheckedChange = onToggleCrossfade
                     )
 
+                    SettingsToggleRow(
+                        title = "Quitter le mode Voiture sans Bluetooth",
+                        subtitle = "Désactive automatiquement le mode Voiture à la déconnexion",
+                        checked = carModeAutoOffBt,
+                        onCheckedChange = onToggleCarModeAutoOffBt
+                    )
+
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
@@ -366,15 +405,8 @@ fun SettingsScreen(
                     if (eqExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             snapshot.eqBands.forEach { band ->
-                                val freqLabel = if (band.centerHz >= 1000u) {
-                                    "${band.centerHz / 1000u} kHz"
-                                } else {
-                                    "${band.centerHz} Hz"
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                val freqLabel = if (band.centerHz >= 1000u) "${band.centerHz / 1000u} kHz" else "${band.centerHz} Hz"
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = freqLabel,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -383,9 +415,7 @@ fun SettingsScreen(
                                     )
                                     Slider(
                                         value = band.gainDb.toFloat(),
-                                        onValueChange = { nextVal ->
-                                            onChangeEqBandGain(band.index.toInt(), nextVal.toDouble())
-                                        },
+                                        onValueChange = { nextVal -> onChangeEqBandGain(band.index.toInt(), nextVal.toDouble()) },
                                         valueRange = -12f..12f,
                                         colors = SliderDefaults.colors(
                                             thumbColor = palette.accentCrimson.toComposeColor(),
@@ -408,16 +438,13 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Offline Storage (`Seaow/Music`)
-            SettingsCardSection(eyebrow = "STOCKAGE HORS LIGNE (.SEAO V2)") {
+            // 4. Offline Storage & Smart Flow Local Privacy
+            SettingsCardSection(eyebrow = "STOCKAGE HORS LIGNE (.SEAO V2) & SMART FLOW") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SeaowIcons.DownloadDone(size = 18.dp)
                         Text(
-                            text = "$offlineTrackCount titres chiffrés (ChaCha20-Poly1305 · 64 Kio)",
+                            text = "$offlineTrackCount titres chiffrés · $offlineMb",
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.inkPrimary.toComposeColor()
                         )
@@ -429,28 +456,37 @@ fun SettingsScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (offlineTrackCount > 0) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (offlineTrackCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.surfaceContainerHigh.toComposeColor())
+                                    .clickable(role = Role.Button, onClick = onClearOfflineStorage)
+                                    .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Vider hors ligne", style = MaterialTheme.typography.labelLarge, color = palette.error.toComposeColor())
+                            }
+                        }
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(palette.surfaceContainerHigh.toComposeColor())
-                                .clickable(role = Role.Button, onClick = onClearOfflineStorage)
-                                .seaowOpticalPillPadding(horizontalDp = 16f, verticalDp = 9f),
+                                .clickable(role = Role.Button, onClick = onResetTasteProfile)
+                                .seaowOpticalPillPadding(horizontalDp = 14f, verticalDp = 8f),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "Vider les téléchargements hors ligne",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.error.toComposeColor()
-                            )
+                            Text("Réinitialiser Smart Flow", style = MaterialTheme.typography.labelLarge, color = palette.inkPrimary.toComposeColor())
                         }
                     }
                 }
             }
 
-            // 5. Updates & Seaow Logs (direct vs store aware via AndroidDistributionPolicy)
-            SettingsCardSection(eyebrow = "MISES À JOUR & JOURNAUX SEAOW") {
+            // 5. About & Self-Updates (ONLY place where "Seaow Music" text branding appears!)
+            SettingsCardSection(eyebrow = "À PROPOS & MISES À JOUR") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier
@@ -481,6 +517,58 @@ fun SettingsScreen(
                         )
                     }
 
+                    if (!updateState.isStoreManaged) {
+                        if (updateState.stage in setOf("preparing", "downloading", "installing")) {
+                            LinearProgressIndicator(
+                                progress = { updateState.percent / 100f },
+                                color = palette.accentCrimson.toComposeColor(),
+                                trackColor = palette.waveTrack.toComposeColor(),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
+                            )
+                            Text(
+                                text = "Mise à jour : ${updateState.stage} (${updateState.percent}%)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.inkSecondary.toComposeColor()
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when {
+                                updateState.stage in setOf("ready", "permission") -> {
+                                    UpdatePillButton("Installer la mise à jour", primary = true, onClick = onInstallUpdate)
+                                }
+                                updateState.availableUpdate != null && !updateState.isBusy -> {
+                                    UpdatePillButton("Télécharger v${updateState.availableUpdate.versionName}", primary = true, onClick = onDownloadUpdate)
+                                }
+                                updateState.canCancel -> {
+                                    UpdatePillButton("Annuler", primary = false, onClick = onCancelUpdate)
+                                }
+                                else -> {
+                                    UpdatePillButton(
+                                        label = if (updateState.checking) "Vérification…" else "Vérifier les mises à jour",
+                                        primary = false,
+                                        enabled = !updateState.checking,
+                                        onClick = onCheckUpdates
+                                    )
+                                }
+                            }
+                        }
+
+                        if (updateState.upToDate) {
+                            Text(
+                                text = "Votre application est à jour.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.accentSuccess.toComposeColor()
+                            )
+                        } else if (!updateState.reason.isNullOrBlank()) {
+                            Text(
+                                text = "Statut mise à jour : ${updateState.reason}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.inkSecondary.toComposeColor()
+                            )
+                        }
+                    }
+
                     if (logsExpanded) {
                         Column(
                             modifier = Modifier
@@ -491,10 +579,7 @@ fun SettingsScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val entries = logsEntries.ifEmpty {
-                                listOf("[seaow::core] UniFFI bridge ready", "[seaow::media3] Hardware STREAM_MUSIC active")
-                            }
-                            entries.takeLast(8).forEach { entry ->
+                            logsEntries.takeLast(12).forEach { entry ->
                                 Text(
                                     text = entry,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -506,6 +591,31 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdatePillButton(
+    label: String,
+    primary: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val palette = SeaowTheme.palette
+    Box(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (primary) palette.accentCrimson.toComposeColor() else palette.surfaceContainerHigh.toComposeColor())
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .seaowOpticalPillPadding(horizontalDp = 16f, verticalDp = 9f),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (primary) palette.onAccentCrimson.toComposeColor() else palette.inkPrimary.toComposeColor()
+        )
     }
 }
 
@@ -545,23 +655,13 @@ private fun SettingsToggleRow(
 ) {
     val palette = SeaowTheme.palette
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.inkPrimary.toComposeColor()
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.inkSecondary.toComposeColor()
-            )
+            Text(text = title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary.toComposeColor())
+            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = palette.inkSecondary.toComposeColor())
         }
         Switch(
             checked = checked,

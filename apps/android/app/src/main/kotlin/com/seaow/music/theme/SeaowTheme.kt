@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.seaow.music.R
 
 /**
  * Jetpack Compose Material 3 theme binding [SeaowColors] (Nocturne & Daylight) and
@@ -34,8 +36,13 @@ fun Long.toComposeColor(): Color = Color(this)
 val LocalSeaowPalette = staticCompositionLocalOf { SeaowColors.Nocturne }
 val LocalSeaowThemeMode = staticCompositionLocalOf { SeaowThemeMode.NOCTURNE }
 
-/** Canonical sans-serif Inter font family configuration. */
-val SeaowInterFontFamily: FontFamily = FontFamily.SansSerif
+/** Bundled Inter font family (`res/font/inter_{regular,medium,semibold,bold}.ttf`, never Inter Tight). */
+val SeaowInterFontFamily: FontFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold)
+)
 
 private fun SeaowTextSpec.toComposeTextStyle(): TextStyle = TextStyle(
     fontFamily = SeaowInterFontFamily,

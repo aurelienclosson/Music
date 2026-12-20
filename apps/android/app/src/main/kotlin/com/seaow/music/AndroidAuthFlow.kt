@@ -11,57 +11,69 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
 import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Orchestrates the native Android Google / YouTube Music OAuth WebView flow and cookie lifecycle.
+ * Outcome emitted by [AndroidAuthFlow] to the native Compose/ViewModel layer.
+ */
+sealed class AuthFlowResult {
+    data class Captured(
+        val cookieHeader: String,
+        val authUser: String,
+        val pageId: String?,
+        val cookieScopeVersion: Int
+    ) : AuthFlowResult()
+
+    data class Failed(val reason: String) : AuthFlowResult()
+    data object Cancelled : AuthFlowResult()
+}
+
+/**
+ * Orchestrates the ephemeral, isolated Google / YouTube Music OAuth dialog and cookie lifecycle
+ * for Pure Native Android (zero persistent WebView, zero Tauri/JS bridge).
  *
  * Invariants:
  * - Chains async `clearCookies()` cleanly before opening a queued sign-in attempt (1500 ms failsafe).
- * - Flushes `CookieManager` before closing the auth WebView and before reporting cookies to JS.
- * - Uses `app=desktop` Google/YouTube URLs from `AndroidAuthPolicy` and reveals `/channel_switcher`
+ * - Uses `app=desktop` Google/YouTube URLs from [AndroidAuthPolicy] and reveals `/channel_switcher`
  *   and consent pages by hiding the transition veil whenever user interaction is required.
- * - Verifies identity via `window.ytcfg` + off-UI-thread `account_menu` probe before emitting
- *   `__SEAOW_ON_ANDROID_COOKIES__`, or emits `__SEAOW_ON_ANDROID_AUTH_FAILED__` / `_CANCELLED__`.
+ * - Verifies identity via `window.ytcfg` + off-UI-thread `account_menu` probe before delivering
+ *   [AuthFlowResult.Captured] to Kotlin (`FfiSeaowRuntime.verifyAndCommitCookies`), then wipes
+ *   Chromium `CookieManager` and destroys the dialog `WebView` so zero WebView stays in RAM.
  */
-internal class AndroidAuthFlow(private val activity: MainActivity) {
+internal class AndroidAuthFlow(
+    private val activity: ComponentActivity,
+    private val onResult: (AuthFlowResult) -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var authGeneration: Long = 0L
     private var cookieClearInFlight = false
-    private var pendingAuthStartUrl: String? = null
+    private var pendingAuthSwitchFlow: Boolean? = null
     private var pendingAuthGeneration: Long = 0L
     private var activeAuthDialogCleanup: (() -> Unit)? = null
 
-    fun refreshYoutubeCookies(requestId: String) {
-        val target = MainActivity.trustedMainWebView() ?: return
-        val cookies = AndroidAuthProbe.collectYoutubeCookies(CookieManager.getInstance())
-        val safeCookies = if (AndroidAuthPolicy.hasAuthToken(cookies)) cookies else ""
-        target.evaluateJavascript(
-            "window.__SEAOW_ON_ANDROID_COOKIE_REFRESH__ && window.__SEAOW_ON_ANDROID_COOKIE_REFRESH__(${JSONObject.quote(requestId)}, ${JSONObject.quote(safeCookies)}, ${AndroidSecurityPolicy.MUSIC_COOKIE_SCOPE_VERSION});",
-            null
-        )
-    }
-
-    fun openAuth(url: String) {
+    fun openSignIn(switchAccount: Boolean = false) {
         val gen = ++authGeneration
         activeAuthDialogCleanup?.invoke()
         if (cookieClearInFlight) {
-            pendingAuthStartUrl = url
+            pendingAuthSwitchFlow = switchAccount
             pendingAuthGeneration = gen
         } else {
-            pendingAuthStartUrl = null
-            showGoogleSignInDialog(url, gen)
+            pendingAuthSwitchFlow = null
+            showGoogleSignInDialog(switchAccount, gen)
         }
     }
 
-    fun clearCookies() {
+    fun clearCookies(onCleared: (() -> Unit)? = null) {
         val gen = ++authGeneration
-        pendingAuthStartUrl = null
+        pendingAuthSwitchFlow = null
         activeAuthDialogCleanup?.invoke()
         cookieClearInFlight = true
-        activity.mainHandler.postDelayed({
+        mainHandler.postDelayed({
             if (cookieClearInFlight && authGeneration >= gen) {
                 cookieClearInFlight = false
+                onCleared?.invoke()
                 launchPendingAuthIfCurrent()
             }
         }, 1500L)
@@ -72,46 +84,63 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                     cm.flush()
                 } catch (_: Throwable) {
                 }
-                activity.mainHandler.post {
-                    cookieClearInFlight = false
-                    launchPendingAuthIfCurrent()
+                mainHandler.post {
+                    if (cookieClearInFlight) {
+                        cookieClearInFlight = false
+                        onCleared?.invoke()
+                        launchPendingAuthIfCurrent()
+                    }
                 }
             }
         } catch (_: Throwable) {
             cookieClearInFlight = false
+            onCleared?.invoke()
         }
     }
 
     fun dispose() {
+        authGeneration++
+        pendingAuthSwitchFlow = null
         activeAuthDialogCleanup?.invoke()
         activeAuthDialogCleanup = null
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private fun launchPendingAuthIfCurrent() {
-        val queuedUrl = pendingAuthStartUrl
+        val queuedSwitch = pendingAuthSwitchFlow
         val queuedGen = pendingAuthGeneration
-        if (queuedUrl != null && queuedGen == authGeneration) {
-            pendingAuthStartUrl = null
-            showGoogleSignInDialog(queuedUrl, queuedGen)
+        if (queuedSwitch != null && queuedGen == authGeneration) {
+            pendingAuthSwitchFlow = null
+            showGoogleSignInDialog(queuedSwitch, queuedGen)
         }
     }
 
-    private fun showGoogleSignInDialog(rawStartUrl: String, expectedGeneration: Long) {
+    private fun wipeWebViewCookiesAsync() {
+        try {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun showGoogleSignInDialog(isSwitchFlow: Boolean, expectedGeneration: Long) {
         activity.runOnUiThread {
-            if (expectedGeneration != authGeneration || MainActivity.trustedMainWebView() == null) {
+            if (expectedGeneration != authGeneration || activity.isFinishing || activity.isDestroyed) {
                 return@runOnUiThread
             }
             activeAuthDialogCleanup?.invoke()
 
             val handler = Handler(Looper.getMainLooper())
             val cookieManager = CookieManager.getInstance()
-            val isSwitchFlow = rawStartUrl.contains("AccountChooser", ignoreCase = true)
             val effectiveStartUrl =
                 if (isSwitchFlow) AndroidAuthPolicy.GOOGLE_SWITCH_URL else AndroidAuthPolicy.GOOGLE_LOGIN_URL
+            val localeTag = Locale.getDefault().language.ifBlank { AndroidAuthProbe.getCachedAppLocale(activity) }
             val ui = AndroidAuthDialogView(
                 activity = activity,
                 isSwitchFlow = isSwitchFlow,
-                initialCopy = AndroidAuthPolicy.authDialogCopy(AndroidAuthProbe.getCachedAppLocale(activity)),
+                initialCopy = AndroidAuthPolicy.authDialogCopy(localeTag),
                 handler = handler
             )
 
@@ -127,18 +156,8 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
             var detectedPageId: String? = null
             var completed = false
 
-            fun isStaleAttempt(): Boolean = completed || expectedGeneration != authGeneration
-
-            MainActivity.trustedMainWebView()?.evaluateJavascript(
-                "(function(){try{return (document.documentElement&&document.documentElement.lang)||'';}catch(_){return '';}})()"
-            ) { rawLang ->
-                if (isStaleAttempt()) return@evaluateJavascript
-                val lang = (rawLang ?: "").trim().removeSurrounding("\"")
-                if (lang.isNotEmpty()) {
-                    AndroidAuthProbe.cacheAppLocale(activity, lang)
-                    ui.applyLocalizedCopy(lang)
-                }
-            }
+            fun isStaleAttempt(): Boolean =
+                completed || expectedGeneration != authGeneration || activity.isFinishing || activity.isDestroyed
 
             cookieManager.setAcceptCookie(true)
             cookieManager.setAcceptThirdPartyCookies(ui.authWebView, true)
@@ -158,7 +177,7 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
             silentCleanupRef = silentCleanup
             activeAuthDialogCleanup = silentCleanup
 
-            fun finishLifecycle(jsCall: String?) {
+            fun finishWithResult(result: AuthFlowResult, wipeCookies: Boolean) {
                 completed = true
                 probeInFlight = false
                 handler.removeCallbacksAndMessages(null)
@@ -166,50 +185,35 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                     activeAuthDialogCleanup = null
                 }
                 handler.post {
-                    if (jsCall != null) {
-                        MainActivity.trustedMainWebView()?.evaluateJavascript(jsCall, null)
+                    if (wipeCookies) {
+                        wipeWebViewCookiesAsync()
                     }
                     ui.safeDestroy()
+                    onResult(result)
                 }
             }
 
             fun cancelAuthDialog() {
                 if (isStaleAttempt()) return
-                finishLifecycle(
-                    "window.__SEAOW_ON_ANDROID_AUTH_CANCELLED__ && window.__SEAOW_ON_ANDROID_AUTH_CANCELLED__();"
-                )
+                finishWithResult(AuthFlowResult.Cancelled, wipeCookies = false)
             }
 
             fun failAuthDialog(reason: String) {
                 if (isStaleAttempt()) return
-                val quotedReason = JSONObject.quote(reason)
-                finishLifecycle(
-                    "if (window.__SEAOW_ON_ANDROID_AUTH_FAILED__) { window.__SEAOW_ON_ANDROID_AUTH_FAILED__($quotedReason); } else if (window.__SEAOW_ON_ANDROID_AUTH_CANCELLED__) { window.__SEAOW_ON_ANDROID_AUTH_CANCELLED__(); }"
-                )
+                finishWithResult(AuthFlowResult.Failed(reason), wipeCookies = false)
             }
 
             fun finishWithCookies(cookiesToUse: String) {
                 if (isStaleAttempt()) return
-                completed = true
-                probeInFlight = false
-                handler.removeCallbacksAndMessages(null)
-                if (activeAuthDialogCleanup === silentCleanup) {
-                    activeAuthDialogCleanup = null
-                }
                 cookieManager.flush()
-
-                val finalUser = JSONObject.quote(detectedAuthUser ?: "0")
-                val finalPage = JSONObject.quote(detectedPageId ?: "")
-                val escapedCookies = JSONObject.quote(cookiesToUse)
-
-                handler.post {
-                    cookieManager.flush()
-                    MainActivity.trustedMainWebView()?.evaluateJavascript(
-                        "window.__SEAOW_ON_ANDROID_COOKIES__ && window.__SEAOW_ON_ANDROID_COOKIES__($escapedCookies, $finalUser, $finalPage, ${AndroidSecurityPolicy.MUSIC_COOKIE_SCOPE_VERSION});",
-                        null
-                    )
-                    ui.safeDestroy()
-                }
+                val captured = AuthFlowResult.Captured(
+                    cookieHeader = cookiesToUse,
+                    authUser = detectedAuthUser?.takeIf { it.isNotBlank() } ?: "0",
+                    pageId = detectedPageId?.takeIf { it.isNotBlank() },
+                    cookieScopeVersion = AndroidSecurityPolicy.MUSIC_COOKIE_SCOPE_VERSION
+                )
+                // Immediately wipe Chromium cookie store and destroy the ephemeral WebView.
+                finishWithResult(captured, wipeCookies = true)
             }
 
             fun inspectUrlForIdentity(rawUrl: String) {
@@ -311,7 +315,7 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                             return@evaluateJavascript
                         }
                         AndroidAuthProbe.probeAccountMenuNativeAsync(
-                            activity.mainHandler,
+                            mainHandler,
                             freshCookies,
                             detectedAuthUser,
                             detectedPageId,
@@ -480,7 +484,6 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                         (AndroidAuthProbe.hasGoogleAuthCookies(cookieManager, target) ||
                             AndroidAuthPolicy.hasAuthToken(AndroidAuthProbe.collectYoutubeCookies(cookieManager)))
                     ) {
-                        // Show clean transition veil during YouTube SSO/Music handoff once user leaves Google's form.
                         ui.showFinalizingVeil(::isStaleAttempt)
                     }
                 }
@@ -494,7 +497,6 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                     if (AndroidAuthPolicy.shouldHideFinalizingVeil(host) || AndroidAuthPolicy.isChannelSwitcherUrl(target)) {
                         ui.hideFinalizingVeil()
                     }
-                    // Small settle delay so meta-refresh / JS redirects complete before any bounce decision.
                     handler.postDelayed({
                         if (!isStaleAttempt() && !isPageLoading && !probeInFlight && ui.authWebView.url == target) {
                             evaluateSettledPage(target)
@@ -512,7 +514,6 @@ internal class AndroidAuthFlow(private val activity: MainActivity) {
                     }
                     if (!AndroidSecurityPolicy.isTrustedAuthUrl(targetUrl)) return true
                     inspectUrlForIdentity(targetUrl)
-                    // Never hijack Google/YouTube redirects mid-flight; let cookies settle naturally.
                     return false
                 }
             }

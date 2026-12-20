@@ -53,7 +53,7 @@ $classes = Join-Path $OutputDirectory 'policy-classes'
     (Join-Path $sourceRoot 'AndroidDistributionPolicy.kt') (Join-Path $PSScriptRoot 'AndroidDistributionPolicyTest.kt') `
     (Join-Path $sourceRoot 'AndroidMediaPolicy.kt') (Join-Path $PSScriptRoot 'AndroidMediaPolicyTest.kt') `
     (Join-Path $sourceRoot 'theme/SeaowColors.kt') (Join-Path $sourceRoot 'theme/SeaowTypography.kt') (Join-Path $PSScriptRoot 'SeaowThemeTokensTest.kt') `
-    (Join-Path $sourceRoot 'bridge/SeaowCoreBridge.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreUniffiMapper.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJvmFallback.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreSeaoJvmCrypto.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreConnectJvmJson.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJsonSupport.kt') (Join-Path $PSScriptRoot 'SeaowCoreBridgeTest.kt') `
+    (Join-Path $sourceRoot 'bridge/SeaowCoreBridge.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreUniffiMapper.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJvmFallback.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreSeaoJvmCrypto.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreConnectJvmJson.kt') (Join-Path $sourceRoot 'bridge/SeaowCoreJsonSupport.kt') (Join-Path $sourceRoot 'bridge/SeaowRuntimeModels.kt') (Join-Path $sourceRoot 'bridge/SeaowRuntimeJson.kt') (Join-Path $sourceRoot 'bridge/SeaowRuntimeGateway.kt') (Join-Path $PSScriptRoot 'SeaowCoreBridgeTest.kt') (Join-Path $PSScriptRoot 'SeaowRuntimeJsonTest.kt') `
     (Join-Path $sourceRoot 'media/SeaowNativePlayerState.kt') (Join-Path $PSScriptRoot 'SeaowNativePlayerStateTest.kt')
 if ($LASTEXITCODE -ne 0) { throw 'Kotlin policy and Tier B domain compilation failed.' }
 & $java -cp "$classes;$stdlib;$junit;$hamcrest" org.junit.runner.JUnitCore `
@@ -66,6 +66,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Kotlin policy and Tier B domain compilation fa
     com.seaow.music.AndroidMediaPolicyTest `
     com.seaow.music.theme.SeaowThemeTokensTest `
     com.seaow.music.bridge.SeaowCoreBridgeTest `
+    com.seaow.music.bridge.SeaowRuntimeJsonTest `
     com.seaow.music.media.SeaowNativePlayerStateTest
 if ($LASTEXITCODE -ne 0) { throw 'Native Android policy and Tier B domain tests failed.' }
 

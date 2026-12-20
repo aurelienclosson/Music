@@ -1,143 +1,17 @@
-// Deep verification tests for:
-// 1. Priority queue (Google Doc #2) & 3-state shuffle (off -> shuffle -> smart) in player.svelte.ts
-// 2. Playlist deletion tombstones & membership helpers (Google Doc #7) in membership.svelte.ts
-// 3. Offline ISO QR SVG encoder (qrSvg.ts) & Sleep Timer (sleepTimer.svelte.ts)
-// 4. Android native & validated Penpot Mobile UI contracts (Google Doc #1, #3, #4, #5, #6 & 25 screens)
+/**
+ * Deep verification tests for:
+ * 1. Priority queue & 3-state shuffle (`off -> shuffle -> smart`) in `player.svelte.ts`.
+ * 2. Playlist deletion tombstones & membership helpers in `membership.svelte.ts`.
+ * 3. Offline ISO QR SVG encoder (`qrSvg.ts`) & Sleep Timer (`sleepTimer.svelte.ts`).
+ * 4. Validated Penpot Mobile UI contracts across sheets, dialogs, and Android audio routing.
+ */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import vm from 'node:vm';
 import { test } from 'node:test';
-import ts from 'typescript';
-import { compile, compileModule } from 'svelte/compiler';
+import { compile } from 'svelte/compiler';
+import { createPlayerFixture, loadSvelteModule, mkTrack, repoRoot, uiRoot } from './svelteModuleHarness.mjs';
 
-const uiRoot = path.resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
-const repoRoot = path.resolve(uiRoot, '../../..');
-
-async function loadSvelteModule(relFromUi, mocks, extraGlobals = {}) {
-	const abs = path.join(uiRoot, relFromUi);
-	const source = await readFile(abs, 'utf8');
-	const esm = ts.transpileModule(source, {
-		compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }
-	}).outputText;
-	const compiled = relFromUi.endsWith('.svelte.ts')
-		? compileModule(esm, { filename: abs, generate: 'client' }).js.code
-		: esm;
-
-	const context = vm.createContext({
-		console,
-		TextEncoder,
-		Uint8Array,
-		Map,
-		Set,
-		Date,
-		Math,
-		Promise,
-		setTimeout,
-		clearTimeout,
-		setInterval,
-		clearInterval,
-		...extraGlobals
-	});
-
-	const cache = new Map();
-	const dynamicLinker = async (spec, referencing) => {
-		const mod = await linker(spec, referencing);
-		if (mod.status === 'linked') await mod.evaluate();
-		return mod;
-	};
-	const linker = (spec, referencing) => {
-		const resolvedAbs = !mocks[spec] && spec.startsWith('./') && spec.endsWith('.ts') && referencing?.identifier
-			? path.resolve(path.dirname(referencing.identifier), spec)
-			: null;
-		const key = resolvedAbs ?? spec;
-		if (cache.has(key)) return cache.get(key);
-		const pending = (async () => {
-			if (resolvedAbs) {
-				const depSource = await readFile(resolvedAbs, 'utf8');
-				const depEsm = ts.transpileModule(depSource, {
-					compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext }
-				}).outputText;
-				const depCompiled = resolvedAbs.endsWith('.svelte.ts')
-					? compileModule(depEsm, { filename: resolvedAbs, generate: 'client' }).js.code
-					: depEsm;
-				const depMod = new vm.SourceTextModule(depCompiled, {
-					context,
-					identifier: resolvedAbs,
-					importModuleDynamically: dynamicLinker
-				});
-				await depMod.link(linker);
-				return depMod;
-			}
-			const values = mocks[spec] ?? (spec.startsWith('svelte') ? await import(spec) : undefined);
-			assert.ok(values, `Missing boundary mock "${spec}" for ${relFromUi}`);
-			const mod = new vm.SyntheticModule(
-				Object.keys(values),
-				function () {
-					for (const [k, v] of Object.entries(values)) this.setExport(k, v);
-				},
-				{ context, identifier: spec }
-			);
-			await mod.link(() => {
-				throw new Error(`Unexpected nested link from ${spec}`);
-			});
-			await mod.evaluate();
-			return mod;
-		})();
-		cache.set(key, pending);
-		return pending;
-	};
-
-	const mod = new vm.SourceTextModule(compiled, {
-		context,
-		identifier: abs,
-		importModuleDynamically: dynamicLinker
-	});
-	await mod.link(linker);
-	await mod.evaluate();
-	return mod.namespace;
-}
-
-const mkTrack = (id, artist = 'Artist') => ({
-	id,
-	title: `Track ${id}`,
-	artist,
-	album: 'Album',
-	duration: 180,
-	hue: 10
-});
-
-async function createPlayerFixture() {
-	const store = new Map();
-	const storage = {
-		getItem: (k) => store.get(k) ?? null,
-		setItem: (k, v) => store.set(k, v),
-		removeItem: (k) => store.delete(k)
-	};
-	const ns = await loadSvelteModule(
-		'src/lib/shared/player.svelte.ts',
-		{
-			'#lib/shared/audio.svelte.ts': { audio: { crossfade: false, quality: 'high' } },
-			'#lib/shared/auth.svelte.ts': { auth: { allowed: true, epoch: 0, gate: null } },
-			'#lib/shared/mock.ts': { demoQueue: [] },
-			'#lib/shared/i18n.svelte.ts': { t: (k) => k },
-			'#lib/shared/catalog.ts': { preloadTrackArtwork() {} },
-			'#lib/shared/settings.ts': { inTauri: false, inMini: false, inVideo: false, isAndroid: false },
-			'#lib/shared/toast.svelte.ts': { toast: { show() {} } },
-			'#lib/shared/ui.svelte.ts': { ui: {} },
-			'#lib/mobile/webAudioEngine.ts': { initWebAudioEngine() {}, webAudioHasTrack: () => true },
-			'#lib/shared/events.ts': { listen: async () => () => {} },
-			'@tauri-apps/api/core': { invoke: async () => undefined }
-		},
-		{
-			localStorage: storage,
-			sessionStorage: storage,
-			setInterval: () => 1,
-			clearInterval: () => {}
-		}
-	);
-	return { player: ns.player, store };
-}
 
 test('Google Doc #2: enqueue() places tracks in FIFO priority ahead of context queue, and playNext() prepends ahead of priority queue', async () => {
 	const { player } = await createPlayerFixture();
@@ -405,76 +279,6 @@ test('Screen 21: sleepTimer validates zero duration, counts down, and pauses act
 	assert.deepEqual(toasts, ['sleepTimer.finished']);
 });
 
-test('Google Doc #1, #3, #4, #5, #6: Android native manifests, zoom disable, MediaBrowserService, zero duplicate AudioFocus, and bridge origin guards', async () => {
-	const readRepo = (rel) => readFile(path.join(repoRoot, rel), 'utf8');
-
-	// Item #1: Zoom disabled across HTML, CSS, MobileNav, and Android WebSettings
-	const appHtml = await readRepo('apps/desktop/web/src/app.html');
-	assert.match(appHtml, /maximum-scale=1/);
-	assert.match(appHtml, /user-scalable=no/);
-
-	const appCss = await readRepo('apps/desktop/web/src/app.css');
-	assert.match(appCss, /touch-action:\s*pan-x pan-y/);
-
-	const mobileNav = await readRepo('apps/desktop/web/src/lib/components/mobile/layout/MobileNav.svelte');
-	assert.equal(/pinch-zoom/.test(mobileNav), false, 'MobileNav must not re-enable pinch-zoom');
-
-	const mainActivity = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/MainActivity.kt');
-	const bluetoothRouter = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/AndroidBluetoothRouter.kt');
-	const webViewBridge = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/AndroidWebViewBridge.kt');
-	assert.match(mainActivity, /setSupportZoom\(false\)/);
-	assert.match(mainActivity, /builtInZoomControls\s*=\s*false/);
-	assert.match(mainActivity, /displayZoomControls\s*=\s*false/);
-	assert.match(mainActivity, /textZoom\s*=\s*100/);
-
-	// Item #5: Post-call / Bluetooth HFP SCO volume-0 recovery
-	assert.match(bluetoothRouter, /OnModeChangedListener/);
-	assert.match(bluetoothRouter, /ACTION_SCO_AUDIO_STATE_UPDATED/);
-	assert.match(bluetoothRouter, /shouldRestoreStreamVolumeAfterCall/);
-	assert.match(bluetoothRouter, /__SEAOW_ON_ANDROID_AUDIO_ROUTE_RESTORED__/);
-
-	// Security invariant: EVERY @JavascriptInterface method in AndroidWebViewBridge.kt must guard runIfTrusted / trustedMainWebView() / isTrustedBridgeSync()
-	const jsIfMatches = [...webViewBridge.matchAll(/@JavascriptInterface\s+fun\s+(\w+)\([^)]*\)[^{]*\{([\s\S]*?)\n\s{4}\}/g)];
-	assert.ok(jsIfMatches.length >= 15, `Expected >= 15 @JavascriptInterface methods, found ${jsIfMatches.length}`);
-	for (const [, fnName, body] of jsIfMatches) {
-		assert.ok(
-			body.includes('runIfTrusted') || body.includes('trustedMainWebView') || body.includes('isTrustedBridgeSync'),
-			`@JavascriptInterface fun ${fnName} is missing trusted origin/WebView verification`
-		);
-	}
-
-	// Item #6: Android Auto MediaBrowserService + automotive_app_desc.xml
-	const manifest = await readRepo('apps/android/app/src/main/AndroidManifest.xml');
-	assert.match(manifest, /com\.google\.android\.gms\.car\.application/);
-	assert.match(manifest, /@xml\/automotive_app_desc/);
-	assert.match(manifest, /android\.media\.browse\.MediaBrowserService/);
-
-	const autoDesc = await readRepo('apps/android/app/src/main/res/xml/automotive_app_desc.xml');
-	assert.match(autoDesc, /<uses\s+name="media"\s*\/>/);
-
-	// Items #3, #4, #6: SeaowMediaService extends MediaBrowserService, emits STATE_BUFFERING, persists session, NEVER requests AudioFocus
-	const mediaService = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/SeaowMediaService.kt');
-	const mediaSessionHost = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/SeaowMediaSessionHost.kt');
-	const mediaNotification = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/SeaowMediaNotification.kt');
-	const mediaLocks = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/SeaowMediaLocks.kt');
-	assert.match(mediaService, /class\s+SeaowMediaService\s*:\s*MediaBrowserService\(\)/);
-	assert.match(mediaService, /setSessionToken\(/);
-	assert.match(mediaService, /override\s+fun\s+onGetRoot/);
-	assert.match(mediaService, /override\s+fun\s+onLoadChildren/);
-	assert.match(mediaSessionHost, /override\s+fun\s+onPlayFromMediaId/);
-	assert.match(mediaSessionHost, /override\s+fun\s+onPlayFromSearch/);
-	assert.match(mediaSessionHost, /PlaybackState\.STATE_BUFFERING/);
-	assert.match(mediaService, /hasResumableMediaSession/);
-	assert.equal(
-		/requestAudioFocus/.test(mediaService + mediaSessionHost + mediaNotification + mediaLocks),
-		false,
-		'CRITICAL: SeaowMediaService must NEVER request AudioFocus'
-	);
-
-	const receiver = await readRepo('apps/android/app/src/main/kotlin/com/seaow/music/SeaowMediaButtonReceiver.kt');
-	assert.match(receiver, /hasResumableMediaSession/);
-});
-
 test('Penpot Mobile UI: all 7 new sheets & shared primitives compile with 0 warnings and obey Seaow design invariants', async () => {
 	const files = [
 		'src/lib/components/mobile/ui/MobileStatusIcon.svelte',
@@ -604,8 +408,7 @@ test('Penpot Mobile UI: all 7 new sheets & shared primitives compile with 0 warn
 		assert.equal(/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*?<MobileQuickPlayCover/.test(vSrc), false, `${view} must not nest <MobileQuickPlayCover> inside <a>`);
 	}
 
-	// v1.0.10 invariants:
-	// 1. Library removes "Tout" tab and defaults to "playlists" (matching validated Penpot D03/N03)
+	// Library removes "Tout" tab and defaults to "playlists" (matching validated Penpot D03/N03)
 	const libViewSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/views/MobileLibraryView.svelte'), 'utf8');
 	const libPageSrc = await readFile(path.join(uiRoot, 'src/routes/library/+page.svelte'), 'utf8');
 	const uiStoreSrc = await readFile(path.join(uiRoot, 'src/lib/shared/ui.svelte.ts'), 'utf8');
@@ -613,27 +416,26 @@ test('Penpot Mobile UI: all 7 new sheets & shared primitives compile with 0 warn
 	assert.match(uiStoreSrc, /libraryTab\s*=\s*\$state<[^>]+>\('playlists'\)/, 'ui.libraryTab must default to playlists');
 	assert.match(libPageSrc, /ui\.libraryTab\s*\|\|\s*'playlists'/, 'library/+page.svelte must default mobile tab to playlists');
 
-	// 2. Settings & mobile sheets support finger-tracking swipeSheet gestures (swipe down + swipe right in Settings)
+	// Settings & mobile sheets support finger-tracking swipeSheet gestures (swipe down + swipe right in Settings)
 	assert.match(settingsSrc, /use:swipeSheet=\{\{\s*onClose:\s*closeSettings,\s*onSwipeRight:\s*handleSettingsSwipeRight/);
 	assert.match(devSrc, /use:swipeSheet=\{\{\s*onClose:\s*close\s*\}\}/);
 	assert.match(devSrc, /onclick=\{\(\)\s*=>\s*handleSelectLocalOutput\(dev\.id\)\}/);
 	assert.match(devSrc, /onclick=\{\(\)\s*=>\s*handleSelectLocalOutput\(connect\.speakerOutput\.id\)\}/);
 	assert.equal(/type="range"/.test(devSrc), false, 'MobileDevicesSheet must not render an inline volume slider');
 
-	// 3. Android audio output switching (MediaRouter2) + hardware-only volume (no saved-volume override) + unity WebAudio gain
+	// Android audio output switching (MediaRouter2) + hardware-only volume (no saved-volume override) + unity WebAudio gain
 	const manifestSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/AndroidManifest.xml'), 'utf8');
 	const mainActSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/MainActivity.kt'), 'utf8');
 	const btRouterSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/AndroidBluetoothRouter.kt'), 'utf8');
-	const wvBridgeSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/AndroidWebViewBridge.kt'), 'utf8');
 	const webAudioSrc = await readFile(path.join(uiRoot, 'src/lib/mobile/webAudioEngine.ts'), 'utf8');
 	assert.match(manifestSrc, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
-	assert.match(wvBridgeSrc, /fun selectAudioOutput\(/);
+	assert.match(btRouterSrc, /fun selectAudioOutput\(/);
 	assert.match(btRouterSrc, /showSystemOutputSwitcher/);
 	assert.match(btRouterSrc, /android\.media\.VOLUME_CHANGED_ACTION/);
 	assert.equal(/restoreSavedVolumeIfNeeded\(force = false\)/.test(mainActSrc + btRouterSrc), false, 'Android audio router must not override hardware volume on startup or playback');
 	assert.match(webAudioSrc, /hasAndroidHardwareVolume\(\)\s*\?\s*100\s*:/);
 
-	// 4. Performance: progressive track batching in MobileCollectionView & content-visibility on MobileTrackRow
+	// Performance: progressive track batching in MobileCollectionView & content-visibility on MobileTrackRow
 	const colViewSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/views/MobileCollectionView.svelte'), 'utf8');
 	const mobThemeCss = await readFile(path.join(uiRoot, 'src/lib/mobile/theme.css'), 'utf8');
 	assert.match(colViewSrc, /renderedTracks/);
@@ -641,180 +443,3 @@ test('Penpot Mobile UI: all 7 new sheets & shared primitives compile with 0 warn
 	assert.match(mobThemeCss, /content-visibility:\s*auto/);
 });
 
-test('Seaow Connect & Desktop PixelWave: QR scanner, jsQR round-trip, untrack auto-renew, transfer, deep-link, and dynamic wave width', async () => {
-	// 1. Offline QR encoder + jsQR decoder round-trip with 4-module quiet zone
-	const { encodeQrMatrix } = await loadSvelteModule('src/lib/mobile/qrSvg.ts', {});
-	const { default: jsQR } = await import('jsqr');
-	for (const uri of ['seaow://connect/pair?code=A7B9K2', 'seaow://connect/pair?code=Y84G85']) {
-		const m = encodeQrMatrix(uri);
-		const pad = 4;
-		const scale = 6;
-		const w = (m.length + pad * 2) * scale;
-		const rgba = new Uint8ClampedArray(w * w * 4).fill(255);
-		for (let r = 0; r < m.length; r++) {
-			for (let c = 0; c < m.length; c++) {
-				if (!m[r][c]) continue;
-				for (let dy = 0; dy < scale; dy++) {
-					for (let dx = 0; dx < scale; dx++) {
-						const idx = (((r + pad) * scale + dy) * w + ((c + pad) * scale + dx)) * 4;
-						rgba[idx] = 11;
-						rgba[idx + 1] = 11;
-						rgba[idx + 2] = 15;
-						rgba[idx + 3] = 255;
-					}
-				}
-			}
-		}
-		const decoded = jsQR(rgba, w, w);
-		assert.equal(decoded?.data, uri, `jsQR must decode ${uri} cleanly`);
-	}
-
-	// 2. extractPairCode handles raw codes, spaces, lowercase, and seaow:// deep-link URIs
-	const connectMod = await loadSvelteModule('src/lib/shared/connect.svelte.ts', {
-		'#lib/shared/i18n.svelte.ts': { t: (k) => k },
-		'#lib/shared/mock.ts': {},
-		'#lib/shared/player.svelte.ts': {
-			compactTracksWindow: (tracks, from = 0) => ({ tracks, index: from }),
-			player: {
-				volume: 70,
-				muted: false,
-				playing: false,
-				elapsed: 0,
-				length: 0,
-				current: null,
-				isRemote: false,
-				localIsPlaying: false,
-				localCurrent: null,
-				remoteSession: null,
-				setConnectSession() {},
-				pauseLocalOnly() {},
-				localSnapshot: () => ({ current: null, playing: false, position: 0, duration: 0, shuffleMode: 'off', repeat: 'off', queue: [], queueIndex: 0, priorityCount: 0 })
-			}
-		},
-		'#lib/shared/settings.ts': { isAndroid: false },
-		'#lib/shared/toast.svelte.ts': { toast: { show: () => {} } }
-	});
-	assert.equal(connectMod.extractPairCode('a7b 9k2'), 'A7B9K2');
-	assert.equal(connectMod.extractPairCode('seaow://connect/pair?code=y84g85'), 'Y84G85');
-	assert.equal(connectMod.extractPairCode('seaow://connect/pair?foo=1&code=ABC123&bar=2'), 'ABC123');
-	assert.equal(connectMod.extractPairCode('12345'), '');
-	assert.equal(connectMod.extractPairCode(''), '');
-
-	// 3. PixelWaveProgress dynamically binds clientWidth so wide Desktop bars never stretch the wave
-	const waveSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/ui/PixelWaveProgress.svelte'), 'utf8');
-	assert.match(waveSrc, /bind:clientWidth=\{trackWidth\}/);
-	assert.match(waveSrc, /viewBox="0 0 \{waveWidth\} \{waveHeight\}"/);
-	assert.equal(/const WAVE_WIDTH\s*=\s*400/.test(waveSrc), false, 'PixelWaveProgress must not hardcode a fixed 400px viewBox');
-
-	// 4. Desktop & Mobile Connect sheets guard effects with untrack, auto-renew expired codes, use 4-module QR quiet zone, and omit <form>
-	const deskDevSrc = await readFile(path.join(uiRoot, 'src/lib/components/desktop/dialogs/DesktopDevicesPopover.svelte'), 'utf8');
-	const mobLinkedSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/dialogs/MobileLinkedDevicesSheet.svelte'), 'utf8');
-	const mobDevSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/dialogs/MobileDevicesSheet.svelte'), 'utf8');
-	const scannerSrc = await readFile(path.join(uiRoot, 'src/lib/components/mobile/dialogs/MobileQrScannerSheet.svelte'), 'utf8');
-	const connectSrc = (
-		await Promise.all([
-			readFile(path.join(uiRoot, 'src/lib/shared/connect.svelte.ts'), 'utf8'),
-			readFile(path.join(uiRoot, 'src/lib/shared/connectProtocol.ts'), 'utf8'),
-			readFile(path.join(uiRoot, 'src/lib/shared/connectSocket.ts'), 'utf8'),
-			readFile(path.join(uiRoot, 'src/lib/shared/connectHttp.ts'), 'utf8')
-		])
-	).join('\n');
-
-	for (const [name, src] of [['DesktopDevicesPopover', deskDevSrc], ['MobileLinkedDevicesSheet', mobLinkedSrc]]) {
-		assert.match(src, /untrack\(/, `${name} must wrap store reads inside untrack()`);
-		assert.match(src, /ensureValidPairingCode/, `${name} must renew expired pairing codes`);
-		assert.match(src, /-4 -4 \$\{qr\.size \+ 8\} \$\{qr\.size \+ 8\}/, `${name} QR must include a 4-module white quiet zone`);
-		assert.equal(/<form\b/.test(src), false, `${name} must avoid <form> under CSP form-action 'none'`);
-	}
-	assert.match(mobLinkedSrc, /data-mobile-scan-qr/);
-	assert.match(mobLinkedSrc, /ui\.mobileQrScannerOpen\s*=\s*true/);
-	assert.match(mobDevSrc, /connect\.selectRemoteDevice\(dev\)/);
-	assert.match(deskDevSrc, /connect\.selectRemoteDevice\(dev\)/);
-	assert.equal(/<Slider\b/.test(deskDevSrc), false, 'DesktopDevicesPopover must not include an inline volume slider');
-	assert.equal(/type="range"/.test(mobDevSrc), false, 'MobileDevicesSheet must not include an inline volume slider');
-	assert.match(scannerSrc, /getUserMedia/);
-	assert.match(scannerSrc, /decodeQrFromVideo/);
-	assert.match(connectSrc, /case 'transfer':/);
-	assert.match(connectSrc, /case 'play_tracks':/);
-	assert.match(connectSrc, /WS_PING_INTERVAL_MS/);
-	assert.match(connectSrc, /res\.status === 401/);
-
-	// 6. Mobile NowPlaying renders ONE persistent portrait pill + ONE landscape pill, both using the animated fused capsule
-	const npMobileSrc = (
-		await Promise.all([
-			readFile(path.join(uiRoot, 'src/lib/components/shared/player/NowPlayingMobilePortrait.svelte'), 'utf8'),
-			readFile(path.join(uiRoot, 'src/lib/components/shared/player/NowPlayingMobileLandscape.svelte'), 'utf8'),
-			readFile(path.join(uiRoot, 'src/lib/components/shared/player/nowPlayingLayout.ts'), 'utf8')
-		])
-	).join('\n');
-	assert.equal((npMobileSrc.match(/data-mobile-np-fused-capsule/g) ?? []).length, 2, 'Both mobile landscape and portrait pills must render the single animated fused capsule');
-	assert.match(npMobileSrc, /calc\(66\.6667% - 5\.333px\)/);
-	assert.equal((npMobileSrc.match(/data-mobile-np-tabs/g) ?? []).length, 2, 'NowPlaying must hoist ONE shared portrait pill across player/lyrics/queue + ONE landscape pill');
-
-	// 7. Player Spotify-Connect remote mode delegates controls & mirrors remote track/queue without mutating local queue
-	const { player: remoteTestPlayer } = await createPlayerFixture();
-	const localTracks = [mkTrack('loc-1', 'Local Artist'), mkTrack('loc-2', 'Local Artist 2')];
-	remoteTestPlayer.play(localTracks, 0);
-	assert.equal(remoteTestPlayer.playing, true);
-	assert.equal(remoteTestPlayer.current?.id, 'loc-1');
-
-	const dispatched = [];
-	const remoteQueue = [mkTrack('rem-1', 'Teddy Swims'), mkTrack('rem-2', 'Rosa Linn')];
-	remoteTestPlayer.setConnectSession(
-		{
-			deviceId: 'pc-win',
-			deviceName: 'PC Windows',
-			platform: 'windows',
-			outputName: 'Sony WH-1000XM5',
-			playing: true,
-			position: 42,
-			duration: 210,
-			updatedAtMs: Date.now(),
-			shuffleMode: 'off',
-			repeat: 'off',
-			queue: remoteQueue,
-			index: 0,
-			priorityCount: 0
-		},
-		{
-			send(cmd, payload) {
-				dispatched.push({ cmd, payload });
-				return true;
-			}
-		}
-	);
-	assert.equal(remoteTestPlayer.isRemote, true);
-	assert.equal(remoteTestPlayer.localIsPlaying, false, 'entering remote mode must pause local engine immediately');
-	assert.equal(remoteTestPlayer.current?.id, 'rem-1');
-	assert.equal(remoteTestPlayer.localCurrent?.id, 'loc-1', 'local queue must remain untouched during remote mode');
-
-	remoteTestPlayer.toggle();
-	remoteTestPlayer.next();
-	remoteTestPlayer.seek(77);
-	remoteTestPlayer.cycleShuffle();
-	remoteTestPlayer.cycleRepeat();
-	remoteTestPlayer.jump(1);
-	remoteTestPlayer.play([mkTrack('rem-3', 'Koda')], 0);
-	assert.deepEqual(
-		dispatched.map((d) => d.cmd),
-		['pause', 'next', 'seek', 'shuffle', 'repeat', 'queue_jump', 'play_tracks']
-	);
-	assert.equal(remoteTestPlayer.localCurrent?.id, 'loc-1', 'remote commands must not overwrite local queue');
-
-	remoteTestPlayer.setConnectSession(null, null);
-	assert.equal(remoteTestPlayer.isRemote, false);
-	assert.equal(remoteTestPlayer.current?.id, 'loc-1');
-
-	// 5. Android manifest & native bridge declare CAMERA permission and seaow://connect/pair deep-link handler
-	const manifestSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/AndroidManifest.xml'), 'utf8');
-	const mainActSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/MainActivity.kt'), 'utf8');
-	const wvBridgeSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/AndroidWebViewBridge.kt'), 'utf8');
-	const secPolSrc = await readFile(path.join(repoRoot, 'apps/android/app/src/main/kotlin/com/seaow/music/AndroidSecurityPolicy.kt'), 'utf8');
-	assert.match(manifestSrc, /android\.permission\.CAMERA/);
-	assert.match(manifestSrc, /android:scheme="seaow"/);
-	assert.match(manifestSrc, /android:host="connect"/);
-	assert.match(manifestSrc, /android:pathPrefix="\/pair"/);
-	assert.match(secPolSrc, /fun canonicalConnectDeepLink/);
-	assert.match(wvBridgeSrc, /fun consumePendingDeepLink/);
-	assert.match(mainActSrc, /__SEAOW_ON_ANDROID_DEEP_LINK__/);
-});

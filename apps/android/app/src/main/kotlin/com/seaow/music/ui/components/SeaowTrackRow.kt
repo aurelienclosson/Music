@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -33,10 +32,10 @@ import com.seaow.music.theme.SeaowTypography
 import com.seaow.music.theme.toComposeColor
 
 /**
- * Canonical track row for Seaow Music Native Android (Jetpack Compose).
+ * Canonical track row for Seaow Music Pure Native Android (Jetpack Compose).
  *
  * Enforces the validated `Seaow Music · Mobile UI` Penpot track-row invariants:
- * - Rounded `48dp` artwork tile with active crimson equalizer indicator when playing.
+ * - Rounded `48dp` Coil 3 GPU artwork tile with active crimson equalizer indicator when playing.
  * - Inline green **`download-done`** (`↓✓` `$accent-success`) badge immediately before artist metadata
  *   when the track is encrypted offline in `.seao` v2 storage.
  * - Uniform right action cluster **`[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`** on every single track row, with
@@ -47,6 +46,10 @@ data class SeaowTrackRowItem(
     val title: String,
     val artist: String,
     val album: String = "",
+    val coverUrl: String? = null,
+    val artistId: String? = null,
+    val albumId: String? = null,
+    val setVideoId: String? = null,
     val durationSeconds: Int = 0,
     val coverHue: Float = 345f,
     val isLiked: Boolean = false,
@@ -109,6 +112,7 @@ fun SeaowTrackRow(
         }
 
         TrackCoverTile(
+            coverUrl = track.coverUrl,
             hue = track.coverHue,
             isCurrentTrack = isCurrentTrack,
             isPlaying = isPlaying
@@ -207,6 +211,7 @@ private fun TrackActionIconButton(
 
 @Composable
 fun TrackCoverTile(
+    coverUrl: String?,
     hue: Float,
     isCurrentTrack: Boolean,
     isPlaying: Boolean,
@@ -214,27 +219,25 @@ fun TrackCoverTile(
     tileSizeDp: Int = 48,
     cornerRadiusDp: Int = 11
 ) {
-    val palette = SeaowTheme.palette
-    val normalizedHue = ((hue % 360f) + 360f) % 360f
-    val c1 = Color.hsv(normalizedHue, 0.58f, if (palette.isDark) 0.42f else 0.78f)
-    val c2 = Color.hsv((normalizedHue + 38f) % 360f, 0.66f, if (palette.isDark) 0.22f else 0.56f)
-
-    Box(
-        modifier = modifier
-            .size(tileSizeDp.dp)
-            .clip(RoundedCornerShape(cornerRadiusDp.dp))
-            .background(Brush.linearGradient(listOf(c1, c2))),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isCurrentTrack) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Color.Black.copy(alpha = 0.42f)),
-                contentAlignment = Alignment.Center
-            ) {
-                SeaowIcons.EqualizerBars(playing = isPlaying)
+    SeaowArtworkImage(
+        coverUrl = coverUrl,
+        hue = hue,
+        contentDescription = null,
+        cornerRadiusDp = cornerRadiusDp,
+        modifier = modifier.size(tileSizeDp.dp),
+        overlay = if (isCurrentTrack) {
+            {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SeaowIcons.EqualizerBars(playing = isPlaying)
+                }
             }
+        } else {
+            null
         }
-    }
+    )
 }

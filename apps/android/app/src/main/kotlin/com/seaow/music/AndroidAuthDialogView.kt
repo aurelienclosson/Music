@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -32,7 +33,7 @@ import androidx.core.view.WindowInsetsCompat
  */
 @SuppressLint("SetJavaScriptEnabled")
 internal class AndroidAuthDialogView(
-    private val activity: MainActivity,
+    private val activity: ComponentActivity,
     private val isSwitchFlow: Boolean,
     initialCopy: AndroidAuthPolicy.AuthDialogCopy,
     private val handler: Handler

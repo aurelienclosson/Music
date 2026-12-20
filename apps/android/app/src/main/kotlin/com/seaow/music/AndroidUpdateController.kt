@@ -1,21 +1,20 @@
 package com.seaow.music
 
-import android.Manifest
 import android.app.Activity
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
@@ -28,9 +27,12 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * One updater per process, independent of Activity/WebView recreation.
- * Respects Samsung Galaxy Store / Google Play / Auto Blocker policies:
- * on store-managed builds, direct APK sideloading is refused cleanly (`store_managed_update`).
+ * Process-scoped Android APK updater exposing a reactive [StateFlow] of [UpdateUiState].
+ *
+ * Respects Samsung Galaxy Store / Google Play / Auto Blocker policies via [AndroidDistributionPolicy]:
+ * store-managed builds cleanly refuse APK sideloading (`store_managed_update`) while `direct` builds
+ * check `https://cdn.seaow.com/updates/android/latest.json`, verify SHA-256 + signing certificates,
+ * and install via Android `PackageInstaller`.
  */
 internal class AndroidUpdateController private constructor(context: Context) {
     private val app = context.applicationContext
@@ -51,17 +53,22 @@ internal class AndroidUpdateController private constructor(context: Context) {
     private var missingSince = prefs.getLong("missing_since", 0L)
     private val recoveryGate = AndroidUpdateRecoveryGate()
     private var revision = 0L
+    private var checkingManifest = false
+    private var upToDateFlag = false
+    private var latestManifest: UpdateManifestInfo? = null
     @Volatile private var foreground: WeakReference<Activity>? = null
     @Volatile private var connection: HttpURLConnection? = null
+
+    private val _uiState = MutableStateFlow(buildUiStateLocked())
+    val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
     companion object {
         const val ACTION_STATUS = "com.seaow.music.UPDATE_STATUS"
         private const val CHANNEL = "seaow_app_updates"
         private const val NOTIFICATION_ID = 41007
         private const val MAX_APK_BYTES = 1024L * 1024 * 1024
-        // Present in platform callbacks, but hidden from the public Android SDK constants.
         private const val EXTRA_LEGACY_STATUS = "android.content.pm.extra.LEGACY_STATUS"
-        private const val EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
+        private const val EXTRA_DEV_VERIFY_REASON = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON"
         @Volatile private var instance: AndroidUpdateController? = null
 
         fun get(context: Context): AndroidUpdateController = instance ?: synchronized(this) {
@@ -71,9 +78,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
 
     init {
         val initialRevision = revision
-        worker.execute {
-            recover(initialRevision)
-        }
+        worker.execute { recover(initialRevision) }
         installer.registerSessionCallback(object : PackageInstaller.SessionCallback() {
             override fun onCreated(id: Int) {}
             override fun onBadgingChanged(id: Int) {}
@@ -85,8 +90,8 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 worker.execute {
                     synchronized(lock) {
                         if (id == sessionId && committed && stage() == "installing") {
-                            val percent = (90 + progress.coerceIn(0f, 1f) * 9).toInt().coerceAtLeast(state.optInt("percent", 95))
-                            if (percent != state.optInt("percent")) publish("installing", percent.coerceAtMost(99))
+                            val pct = (90 + progress.coerceIn(0f, 1f) * 9).toInt().coerceAtLeast(state.optInt("percent", 95))
+                            if (pct != state.optInt("percent")) publish("installing", pct.coerceAtMost(99))
                         }
                     }
                 }
@@ -94,57 +99,57 @@ internal class AndroidUpdateController private constructor(context: Context) {
         }, main)
     }
 
-    fun distributionDecision(): AndroidDistributionPolicy.DistributionDecision {
-        val flavor = runCatching {
-            val ai = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.packageManager.getApplicationInfo(
-                    app.packageName,
-                    PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                app.packageManager.getApplicationInfo(app.packageName, PackageManager.GET_META_DATA)
-            }
-            ai.metaData?.getString(AndroidDistributionPolicy.METADATA_DISTRIBUTION)
-        }.getOrNull()
+    fun distributionDecision(): AndroidDistributionPolicy.DistributionDecision =
+        AndroidUpdateApkValidator.resolveDistribution(app)
 
-        val hasInstallPerm = runCatching {
-            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.packageManager.getPackageInfo(
-                    app.packageName,
-                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+    fun checkForUpdates(currentVersionName: String, currentVersionCode: Long) {
+        val decision = distributionDecision()
+        synchronized(lock) {
+            if (!decision.allowsDirectApkSideload) {
+                checkingManifest = false
+                upToDateFlag = false
+                latestManifest = null
+                state = JSONObject().put("stage", "error").put("reason", "store_managed_update")
+                emitUiStateLocked(decision)
+                return
             }
-            pkgInfo.requestedPermissions?.contains(Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
-        }.getOrDefault(false)
-
-        var installing: String? = null
-        var initiating: String? = null
-        var updateOwner: String? = null
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val info = app.packageManager.getInstallSourceInfo(app.packageName)
-                installing = info.installingPackageName
-                initiating = info.initiatingPackageName
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    updateOwner = info.updateOwnerPackageName
+            if (checkingManifest) return
+            checkingManifest = true
+            upToDateFlag = false
+            emitUiStateLocked(decision)
+        }
+        worker.execute {
+            val res = AndroidUpdateManifest.fetchLatestManifest()
+            synchronized(lock) {
+                checkingManifest = false
+                val manifest = res.getOrNull()
+                if (manifest == null) {
+                    latestManifest = null
+                    upToDateFlag = false
+                    state = JSONObject()
+                        .put("stage", "error")
+                        .put("reason", res.exceptionOrNull()?.message ?: "check_failed")
+                } else if (AndroidUpdateManifest.isNewerRelease(currentVersionName, currentVersionCode, manifest)) {
+                    latestManifest = manifest
+                    upToDateFlag = false
+                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                        state = JSONObject().put("stage", "available")
+                    }
+                } else {
+                    latestManifest = null
+                    upToDateFlag = true
+                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                        state = JSONObject().put("stage", "idle")
+                    }
                 }
-            } else {
-                @Suppress("DEPRECATION")
-                installing = app.packageManager.getInstallerPackageName(app.packageName)
+                emitUiStateLocked(decision)
             }
         }
-        return AndroidDistributionPolicy.evaluate(
-            distributionFlavor = flavor,
-            hasRequestInstallPermission = hasInstallPerm,
-            installingPackage = installing,
-            initiatingPackage = initiating,
-            updateOwnerPackage = updateOwner,
-            manufacturer = Build.MANUFACTURER ?: ""
-        )
+    }
+
+    fun downloadAvailableUpdate() {
+        val manifest = synchronized(lock) { latestManifest } ?: return
+        prepare(manifest.apkUrl, manifest.sha256)
     }
 
     fun onResume(activity: Activity) {
@@ -172,10 +177,6 @@ internal class AndroidUpdateController private constructor(context: Context) {
         }
     }
 
-    fun snapshot(): String = synchronized(lock) { state.toString() }
-
-    fun diagnosticSnapshot(): String = synchronized(lock) { diagnostics.snapshot(state.toString()) }
-
     fun prepare(url: String, sha256: String) {
         val cleanUrl = url.trim()
         val sha = sha256.trim().lowercase()
@@ -202,7 +203,6 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 finish("error", "invalid_url")
                 return
             }
-            // Every release manifest supplies a hash. Do not permit unchecked APKs.
             if (!sha.matches(Regex("[0-9a-f]{64}"))) {
                 finish("error", "invalid_checksum")
                 return
@@ -219,9 +219,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 }
             } finally {
                 apk(token, true).delete()
-                synchronized(lock) {
-                    if (operation != token) apk(token).delete()
-                }
+                synchronized(lock) { if (operation != token) apk(token).delete() }
             }
         }
     }
@@ -266,9 +264,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
     fun retryConfirmation() {
         synchronized(lock) {
             when (stage()) {
-                "permission" -> {
-                    if (canInstall()) publish("ready", 100) else openPermission(operation)
-                }
+                "permission" -> if (canInstall()) publish("ready", 100) else openPermission(operation)
                 "confirmation" -> showConfirmation(operation)
             }
         }
@@ -295,18 +291,15 @@ internal class AndroidUpdateController private constructor(context: Context) {
             operation = ""
             expectedSha = ""
             persist()
-            MainActivity.dispatchAndroidUpdate(state.toString())
+            emitUiStateLocked()
         }
     }
 
     fun receive(intent: Intent, finished: () -> Unit) {
         worker.execute {
             try {
-                if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-                    recover()
-                } else if (intent.action == ACTION_STATUS) {
-                    handleStatus(intent)
-                }
+                if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) recover()
+                else if (intent.action == ACTION_STATUS) handleStatus(intent)
             } finally {
                 finished()
             }
@@ -315,7 +308,29 @@ internal class AndroidUpdateController private constructor(context: Context) {
 
     private fun stage() = state.optString("stage", "")
 
-    /** Called under lock; publish the durable snapshot before notifying the WebView. */
+    private fun buildUiStateLocked(
+        decision: AndroidDistributionPolicy.DistributionDecision = distributionDecision()
+    ): UpdateUiState = UpdateUiState(
+        stage = state.optString("stage", "idle").ifBlank { "idle" },
+        percent = state.optInt("percent", 0).coerceIn(0, 100),
+        gotBytes = state.optLong("got", 0L),
+        totalBytes = state.optLong("total", 0L),
+        reason = state.optString("reason", "").takeIf { it.isNotBlank() },
+        canCancel = state.optBoolean("canCancel", false),
+        checking = checkingManifest,
+        upToDate = upToDateFlag,
+        availableUpdate = latestManifest,
+        distributionFlavor = decision.flavor,
+        isStoreManaged = decision.isStoreManaged,
+        storeDisplayName = decision.storeName
+    )
+
+    private fun emitUiStateLocked(
+        decision: AndroidDistributionPolicy.DistributionDecision = distributionDecision()
+    ) {
+        _uiState.value = buildUiStateLocked(decision)
+    }
+
     private fun publish(next: String, percent: Int = state.optInt("percent", 0), reason: String? = null) {
         revision++
         state.put("type", "stage").put("stage", next)
@@ -325,7 +340,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
         if (reason == null) state.remove("reason") else state.put("reason", reason)
         diagnostics.record(next, state.toString())
         persist()
-        MainActivity.dispatchAndroidUpdate(state.toString())
+        emitUiStateLocked()
     }
 
     private fun persist(required: Boolean = false) {
@@ -348,7 +363,6 @@ internal class AndroidUpdateController private constructor(context: Context) {
     }
 
     private fun apk(token: String = operation, partial: Boolean = false): File {
-        // Only internally generated IDs become filenames inside Seaow/Seaow Music/updates.
         val safe = token.takeIf { it.matches(Regex("[a-f0-9-]{36}")) } ?: "invalid"
         return File(AndroidStoragePaths.updatesCacheDir(app.cacheDir), "$safe.apk${if (partial) ".part" else ""}")
     }
@@ -357,28 +371,23 @@ internal class AndroidUpdateController private constructor(context: Context) {
         checkCurrent(token)
         val part = apk(token, true)
         if (part.parentFile?.mkdirs() != true && part.parentFile?.isDirectory != true) throw UpdateFailure("storage_unavailable")
-        val separator = if (url.contains('?')) '&' else '?'
-        var nextUrl = "$url${separator}sha=${sha.take(16)}&t=${System.currentTimeMillis()}"
+        val sep = if (url.contains('?')) '&' else '?'
+        var nextUrl = "$url${sep}sha=${sha.take(16)}&t=${System.currentTimeMillis()}"
         var active: HttpURLConnection? = null
         try {
             for (redirect in 0..5) {
                 checkCurrent(token)
-                if (!AndroidSecurityPolicy.isPinnedAndroidUpdateUrl(nextUrl, requireApk = false)) {
-                    throw UpdateFailure("invalid_redirect")
-                }
+                if (!AndroidSecurityPolicy.isPinnedAndroidUpdateUrl(nextUrl, requireApk = false)) throw UpdateFailure("invalid_redirect")
                 val next = (URL(nextUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     useCaches = false
                     connectTimeout = 15000
                     readTimeout = 30000
-                    setRequestProperty("User-Agent", "SeaowMusic-Android-Updater/1.0")
+                    setRequestProperty("User-Agent", "SeaowMusic-Android-Updater/2.0")
                     setRequestProperty("Accept-Encoding", "identity")
                     setRequestProperty("Cache-Control", "no-cache, no-store")
                 }
-                synchronized(lock) {
-                    checkCurrent(token)
-                    connection = next
-                }
+                synchronized(lock) { checkCurrent(token); connection = next }
                 active = next
                 val status = next.responseCode
                 if (status in setOf(301, 302, 303, 307, 308)) {
@@ -394,11 +403,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
             val source = active ?: throw UpdateFailure("too_many_redirects")
             val size = source.contentLengthLong
             if (size > MAX_APK_BYTES) throw UpdateFailure("invalid_size")
-            synchronized(lock) {
-                checkCurrent(token)
-                state.put("total", size.coerceAtLeast(0))
-                publish("downloading", 0)
-            }
+            synchronized(lock) { checkCurrent(token); state.put("total", size.coerceAtLeast(0)); publish("downloading", 0) }
             val digest = MessageDigest.getInstance("SHA-256")
             var got = 0L
             var lastPercent = -1
@@ -414,15 +419,11 @@ internal class AndroidUpdateController private constructor(context: Context) {
                         if (got > MAX_APK_BYTES || (size > 0 && got > size)) throw UpdateFailure("invalid_size")
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
-                        val percent = if (size > 0) (got * 100 / size).toInt().coerceAtMost(99) else 0
+                        val pct = if (size > 0) (got * 100 / size).toInt().coerceAtMost(99) else 0
                         val now = System.currentTimeMillis()
-                        if (percent != lastPercent || now - lastProgressTime > 500) {
-                            synchronized(lock) {
-                                checkCurrent(token)
-                                state.put("got", got)
-                                publish("downloading", percent)
-                            }
-                            lastPercent = percent
+                        if (pct != lastPercent || now - lastProgressTime > 500) {
+                            synchronized(lock) { checkCurrent(token); state.put("got", got); publish("downloading", pct) }
+                            lastPercent = pct
                             lastProgressTime = now
                         }
                     }
@@ -440,9 +441,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
             }
         } finally {
             active?.disconnect()
-            synchronized(lock) {
-                if (operation == token) connection = null
-            }
+            synchronized(lock) { if (operation == token) connection = null }
         }
     }
 
@@ -452,10 +451,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
         if (sha256(file) != expectedSha) throw UpdateFailure("checksum_mismatch")
         validateApk(file)
         if (installedMatches()) {
-            synchronized(lock) {
-                checkCurrent(token)
-                finish("completed")
-            }
+            synchronized(lock) { checkCurrent(token); finish("completed") }
             return
         }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -465,12 +461,9 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
         }
-        val id: Int
-        synchronized(lock) {
+        val id = synchronized(lock) {
             checkCurrent(token)
-            id = installer.createSession(params)
-            sessionId = id
-            persist(required = true)
+            installer.createSession(params).also { sessionId = it; persist(required = true) }
         }
         installer.openSession(id).use { session ->
             session.openWrite("base.apk", 0, file.length()).use { output ->
@@ -484,12 +477,12 @@ internal class AndroidUpdateController private constructor(context: Context) {
                         if (count < 0) break
                         output.write(buffer, 0, count)
                         copied += count
-                        val percent = (copied * 90 / file.length()).toInt()
-                        if (percent != last) synchronized(lock) {
+                        val pct = (copied * 90 / file.length()).toInt()
+                        if (pct != last) synchronized(lock) {
                             checkCurrent(token)
                             session.setStagingProgress(copied.toFloat() / file.length())
-                            publish("installing", percent)
-                            last = percent
+                            publish("installing", pct)
+                            last = pct
                         }
                     }
                     session.fsync(output)
@@ -505,7 +498,6 @@ internal class AndroidUpdateController private constructor(context: Context) {
             val result = PendingIntent.getBroadcast(app, id, callback, flags)
             synchronized(lock) {
                 checkCurrent(token)
-                // Cancellation cannot race this boundary. Release lock before Binder IPC commit().
                 committed = true
                 publish("installing", 95)
                 persist(required = true)
@@ -514,34 +506,10 @@ internal class AndroidUpdateController private constructor(context: Context) {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun validateApk(file: File): PackageInfo {
-        if (!file.isFile || file.length() < 1024 * 1024) throw UpdateFailure("invalid_apk")
-        val magic = ByteArray(4)
-        if (FileInputStream(file).use { it.read(magic) } != 4 || !magic.contentEquals(byteArrayOf(80, 75, 3, 4))) {
-            throw UpdateFailure("invalid_apk")
-        }
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val candidate = app.packageManager.getPackageArchiveInfo(file.absolutePath, flags) ?: throw UpdateFailure("invalid_apk")
-        val installed = app.packageManager.getPackageInfo(app.packageName, flags)
-        if (candidate.packageName != app.packageName) throw UpdateFailure("package_mismatch")
-        val candidateVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) candidate.longVersionCode else candidate.versionCode.toLong()
-        val installedVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode else installed.versionCode.toLong()
-        if (!AndroidUpdatePolicy.acceptsVersion(installedVersion, candidateVersion)) throw UpdateFailure("version_downgrade")
-        val currentSigners: Set<String>
-        val nextSigners: Set<String>
-        val history: Set<String>
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            currentSigners = installed.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet() ?: emptySet()
-            nextSigners = candidate.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet() ?: emptySet()
-            history = candidate.signingInfo?.signingCertificateHistory?.map { it.toCharsString() }?.toSet() ?: emptySet()
-        } else {
-            currentSigners = installed.signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
-            nextSigners = candidate.signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
-            history = nextSigners
-        }
-        if (!AndroidUpdatePolicy.acceptsSigners(currentSigners, nextSigners, history)) throw UpdateFailure("signature_mismatch")
-        return candidate
+    private fun validateApk(file: File): PackageInfo = try {
+        AndroidUpdateApkValidator.validateApk(app, file)
+    } catch (err: AndroidUpdateApkValidator.Failure) {
+        throw UpdateFailure(err.reason)
     }
 
     private fun handleStatus(intent: Intent) {
@@ -549,36 +517,30 @@ internal class AndroidUpdateController private constructor(context: Context) {
             if (!AndroidUpdatePolicy.acceptsCallback(sessionId, intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1), operation, intent.data?.lastPathSegment)) return
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
             state.put("installerStatus", status).put("installerSessionId", sessionId)
-            val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-            if (message == null) state.remove("message") else state.put("message", message.take(4096))
+            val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+            if (msg == null) state.remove("message") else state.put("message", msg.take(4096))
             if (intent.hasExtra(EXTRA_LEGACY_STATUS)) state.put("installerLegacyStatus", intent.getIntExtra(EXTRA_LEGACY_STATUS, 0))
             else state.remove("installerLegacyStatus")
-            if (intent.hasExtra(EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON)) {
-                state.put("developerVerificationReason", intent.getIntExtra(EXTRA_DEVELOPER_VERIFICATION_FAILURE_REASON, 0))
-            } else state.remove("developerVerificationReason")
+            if (intent.hasExtra(EXTRA_DEV_VERIFY_REASON)) state.put("developerVerificationReason", intent.getIntExtra(EXTRA_DEV_VERIFY_REASON, 0))
+            else state.remove("developerVerificationReason")
             missingSince = 0L
             when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     @Suppress("DEPRECATION")
-                    val confirmation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val conf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                     } else {
                         intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                     }
-                    if (confirmation == null) {
-                        finish("error", "confirmation_missing")
-                        return
-                    }
-                    confirmationIntent = confirmation
+                    if (conf == null) { finish("error", "confirmation_missing"); return }
+                    confirmationIntent = conf
                     publish("confirmation", 95)
                     persist(required = true)
                     showConfirmation(operation)
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
-                    if (installedMatches()) finish("completed") else {
-                        publish("installing", 99)
-                        scheduleRecovery()
-                    }
+                    if (installedMatches()) finish("completed")
+                    else { publish("installing", 99); scheduleRecovery() }
                 }
                 else -> finish("error", AndroidUpdatePolicy.failureReason(status))
             }
@@ -591,8 +553,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
             val unknownResult = stage() == "error" && state.optString("reason") == "installation_result_unknown"
             if (stage().isEmpty() || (AndroidUpdatePolicy.isTerminal(stage()) && !unknownResult)) return
             val info = if (sessionId >= 0) runCatching { installer.getSessionInfo(sessionId) }.getOrNull() else null
-            val systemCommitted = info != null && isSystemCommitted(info)
-            if (committed && info != null && !systemCommitted) committed = false
+            if (committed && info != null && !isSystemCommitted(info)) committed = false
             val now = System.currentTimeMillis()
             if (committed && info == null) {
                 if (missingSince == 0L || missingSince > now) missingSince = now
@@ -601,18 +562,9 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 if (missingSince > 0) now - missingSince else 0, unknownResult)) {
                 "completed" -> finish("completed")
                 "error" -> finish("error", "update_interrupted")
-                "awaiting_result" -> {
-                    publish("installing", state.optInt("percent", 95), "installation_result_pending")
-                    scheduleRecovery()
-                }
-                "unknown" -> {
-                    publish("error", state.optInt("percent", 95), "installation_result_unknown")
-                    persist(required = true)
-                }
-                else -> {
-                    if (stage() == "permission" && canInstall()) publish("ready", 100)
-                    else publish(recovered)
-                }
+                "awaiting_result" -> { publish("installing", state.optInt("percent", 95), "installation_result_pending"); scheduleRecovery() }
+                "unknown" -> { publish("error", state.optInt("percent", 95), "installation_result_unknown"); persist(required = true) }
+                else -> if (stage() == "permission" && canInstall()) publish("ready", 100) else publish(recovered)
             }
         }
     }
@@ -625,16 +577,13 @@ internal class AndroidUpdateController private constructor(context: Context) {
         else -> committed && stage() == "confirmation"
     }
 
-    /** Called under lock; at most one bounded reconciliation timer per operation. */
     private fun scheduleRecovery() {
         val token = operation
         if (!recoveryGate.schedule(token)) return
         main.postDelayed({
             worker.execute {
                 synchronized(lock) {
-                    if (recoveryGate.consume(token)) {
-                        if (operation == token && committed) recover()
-                    }
+                    if (recoveryGate.consume(token) && operation == token && committed) recover()
                 }
             }
         }, 2000L)
@@ -660,10 +609,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
             synchronized(lock) {
                 if (operation != token || stage() != "confirmation" || externalUiLaunched) return@post
                 val activity = foreground?.get()
-                if (activity == null || activity.isFinishing || activity.isDestroyed) {
-                    notifyUser(false)
-                    return@post
-                }
+                if (activity == null || activity.isFinishing || activity.isDestroyed) { notifyUser(false); return@post }
                 try {
                     val intent = confirmationIntent ?: throw UpdateFailure("confirmation_missing")
                     externalUiLaunched = true
@@ -685,59 +631,20 @@ internal class AndroidUpdateController private constructor(context: Context) {
 
     private fun cleanup(token: String = operation) {
         if (sessionId >= 0 && !committed) runCatching { installer.abandonSession(sessionId) }
-        sessionId = -1
-        committed = false
-        confirmationIntent = null
-        externalUiLaunched = false
-        externalUiPaused = false
-        missingSince = 0L
+        sessionId = -1; committed = false; confirmationIntent = null
+        externalUiLaunched = false; externalUiPaused = false; missingSince = 0L
         recoveryGate.reset()
-        apk(token).delete()
-        apk(token, true).delete()
+        apk(token).delete(); apk(token, true).delete()
         (app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
     }
 
-    private fun installedMatches(): Boolean = expectedSha.matches(Regex("[0-9a-f]{64}")) &&
-        runCatching {
-            val installed = app.packageManager.getApplicationInfo(app.packageName, 0)
-            sha256(File(installed.sourceDir)) == expectedSha
-        }.getOrDefault(false)
-
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return hex(digest.digest())
-    }
-
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    private fun installedMatches(): Boolean = AndroidUpdateApkValidator.installedMatchesSha256(app, expectedSha)
+    private fun sha256(file: File): String = AndroidUpdateApkValidator.sha256(file)
+    private fun hex(bytes: ByteArray): String = AndroidUpdateApkValidator.hex(bytes)
 
     private fun notifyUser(completed: Boolean) {
         if (foreground?.get() != null && completed) return
-        try {
-            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.createNotificationChannel(NotificationChannel(CHANNEL, "Mises à jour", NotificationManager.IMPORTANCE_DEFAULT))
-            }
-            val open = Intent(app, MainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            val pending = PendingIntent.getActivity(app, NOTIFICATION_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, CHANNEL) else Notification.Builder(app)
-            manager.notify(NOTIFICATION_ID, builder.setSmallIcon(R.drawable.ic_stat_seaow)
-                .setContentTitle(if (completed) "Mise à jour installée" else "Confirmation nécessaire")
-                .setContentText(if (completed) "Ouvrez Seaow Music pour continuer." else "Ouvrez Seaow Music pour terminer la mise à jour.")
-                .setContentIntent(pending).setAutoCancel(true).build())
-        } catch (_: Exception) {
-        }
+        AndroidUpdateApkValidator.notifyUpdateUser(app, CHANNEL, NOTIFICATION_ID, completed)
     }
 
     private class Cancelled : Exception()

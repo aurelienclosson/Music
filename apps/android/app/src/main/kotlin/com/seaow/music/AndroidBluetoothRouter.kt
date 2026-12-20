@@ -15,33 +15,43 @@ import android.media.MediaRoute2Info
 import android.media.MediaRouter2
 import android.media.RouteDiscoveryPreference
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
+import androidx.activity.ComponentActivity
+import com.seaow.music.media.AudioOutputDevice
+import com.seaow.music.media.AudioOutputKind
 import java.util.Locale
 
 /**
  * Manages Android audio output discovery, Bluetooth A2DP/BLE/SCO routing, Car Mode disconnect
- * detection, hardware stream volume adjustments, and post-call HFP SCO volume-0 recovery.
+ * detection, and post-call HFP SCO volume-0 recovery for Pure Native Android.
  *
  * Invariants:
  * - Never overrides hardware `STREAM_MUSIC` volume on startup or normal playback.
  * - Guards against car hands-free kits zeroing `STREAM_MUSIC` after HFP/SCO hangup by checking
- *   at +250 ms, +900 ms, and +1800 ms and notifying `__SEAOW_ON_ANDROID_AUDIO_ROUTE_RESTORED__`.
+ *   at +250 ms, +900 ms, and +1800 ms and invoking [onPostCallRouteRestored].
+ * - Reads `Settings.Global.DEVICE_NAME` for user-friendly local device naming in Seaow Connect.
  * - Falls back to `MediaRouter2.showSystemOutputSwitcher()` / system output dialog when Android 14+
  *   restricts direct Bluetooth/Speaker route transfers.
  */
-internal class AndroidBluetoothRouter(private val activity: MainActivity) {
+internal class AndroidBluetoothRouter(
+    private val activity: ComponentActivity,
+    private val isPlaybackActive: () -> Boolean,
+    private val lastPlaybackActiveAtMs: () -> Long,
+    private val onAudioOutputsChanged: (List<AudioOutputDevice>) -> Unit,
+    private val onBluetoothCarDisconnected: () -> Unit,
+    private val onPostCallRouteRestored: (Boolean) -> Unit
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var audioModeChangedListener: Any? = null
     private var mediaRouterTransferCallback: Any? = null
     private var mediaRouterRouteCallback: Any? = null
     private var bluetoothReceiverRegistered = false
-    private var restoringSavedVolume = false
 
-    // Post-call / Bluetooth HFP SCO volume-0 protection (car hands-free kits often zero STREAM_MUSIC on hangup).
     private var inPhoneCallOrSco = false
     private var lastActiveMusicVolume = -1
     private var preCallStreamMusicVolume = -1
@@ -74,22 +84,22 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
                 BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
                     if (state == BluetoothProfile.STATE_DISCONNECTED) {
-                        activity.mainHandler.postDelayed({
+                        mainHandler.postDelayed({
                             val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                             if (am == null || !hasConnectedBluetoothAudioSink(am)) {
-                                activity.onBluetoothCarDisconnected()
+                                onBluetoothCarDisconnected()
                             }
                             notifyAudioOutputsChanged()
                         }, 300)
                     } else if (state == BluetoothProfile.STATE_CONNECTED) {
-                        activity.mainHandler.postDelayed({ notifyAudioOutputsChanged() }, 300)
+                        mainHandler.postDelayed({ notifyAudioOutputsChanged() }, 300)
                     }
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                    activity.mainHandler.postDelayed({
+                    mainHandler.postDelayed({
                         val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                         if (am == null || !hasConnectedBluetoothAudioSink(am)) {
-                            activity.onBluetoothCarDisconnected()
+                            onBluetoothCarDisconnected()
                         }
                         notifyAudioOutputsChanged()
                     }, 350)
@@ -113,20 +123,18 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         registerAudioCallbacks()
         registerBluetoothReceiver()
         registerMediaRouterCallbacks()
+        notifyAudioOutputsChanged()
     }
 
     fun unregister() {
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            val cb = audioDeviceCallback
-            if (am != null && cb != null) {
-                am.unregisterAudioDeviceCallback(cb)
-            }
+            audioDeviceCallback?.let { cb -> am?.unregisterAudioDeviceCallback(cb) }
             audioDeviceCallback = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val ml = audioModeChangedListener as? AudioManager.OnModeChangedListener
-                if (am != null && ml != null) {
-                    am.removeOnModeChangedListener(ml)
+                (audioModeChangedListener as? AudioManager.OnModeChangedListener)?.let { ml ->
+                    am?.removeOnModeChangedListener(ml)
                 }
             }
             audioModeChangedListener = null
@@ -145,10 +153,170 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         }
         if (bluetoothReceiverRegistered) {
             bluetoothReceiverRegistered = false
-            try {
-                activity.unregisterReceiver(bluetoothDisconnectReceiver)
-            } catch (_: Throwable) {
+            runCatching { activity.unregisterReceiver(bluetoothDisconnectReceiver) }
+        }
+    }
+
+    fun snapshotActiveMusicVolume() {
+        try {
+            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (inPhoneCallOrSco) return
+            val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (vol > 0) lastActiveMusicVolume = vol
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun resolveUserDeviceName(): String {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                val globalName = Settings.Global.getString(
+                    activity.contentResolver,
+                    Settings.Global.DEVICE_NAME
+                )?.trim()
+                if (!globalName.isNullOrEmpty()) return globalName
             }
+            val btName = Settings.Secure.getString(activity.contentResolver, "bluetooth_name")?.trim()
+            if (!btName.isNullOrEmpty()) return btName
+        } catch (_: Throwable) {
+        }
+        val model = Build.MODEL?.trim().orEmpty()
+        val mfg = Build.MANUFACTURER?.trim().orEmpty()
+        if (model.isNotEmpty()) {
+            return if (mfg.isNotEmpty() && !model.startsWith(mfg, ignoreCase = true)) {
+                "${mfg.replaceFirstChar { it.uppercase() }} $model"
+            } else {
+                model
+            }
+        }
+        return "Ce téléphone"
+    }
+
+    fun discoverAudioOutputs(): List<AudioOutputDevice> {
+        return try {
+            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val (activeKind, activeName) = resolveActiveRouteKindAndName(am)
+            val discovered = ArrayList<AudioOutputDevice>()
+            var markedExternalActive = false
+            val seenNames = HashSet<String>()
+            val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
+            for (dev in outputs) {
+                if (!dev.isSink) continue
+                val kind = when (dev.type) {
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, 27, 30 -> AudioOutputKind.BLUETOOTH
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_USB_DEVICE -> AudioOutputKind.WIRED
+                    else -> continue
+                }
+                val rawName = dev.productName?.toString()?.trim().orEmpty()
+                val label = if (rawName.isNotEmpty()) rawName else if (kind == AudioOutputKind.BLUETOOTH) "Bluetooth" else "Casque filaire"
+                val key = "${kind.wireKind}:${label.lowercase(Locale.ROOT)}"
+                if (!seenNames.add(key)) continue
+                val matchesActive = activeKind == kind.wireKind &&
+                    !markedExternalActive &&
+                    (activeName.isNullOrEmpty() || activeName.equals(label, ignoreCase = true))
+                if (matchesActive) markedExternalActive = true
+                discovered.add(
+                    AudioOutputDevice(
+                        id = "android-${kind.wireKind}-${dev.id}",
+                        name = label,
+                        kind = kind,
+                        active = matchesActive
+                    )
+                )
+            }
+            if (!markedExternalActive && (activeKind == "bluetooth" || activeKind == "wired")) {
+                val idx = discovered.indexOfFirst { it.kind.wireKind == activeKind }
+                if (idx >= 0) {
+                    discovered[idx] = discovered[idx].copy(active = true)
+                    markedExternalActive = true
+                }
+            }
+            discovered.add(
+                AudioOutputDevice(
+                    id = "android-speaker",
+                    name = resolveUserDeviceName(),
+                    kind = AudioOutputKind.SPEAKER,
+                    active = !markedExternalActive
+                )
+            )
+            discovered
+        } catch (_: Throwable) {
+            listOf(AudioOutputDevice("android-speaker", "Ce téléphone", AudioOutputKind.SPEAKER, active = true))
+        }
+    }
+
+    fun selectAudioOutput(outputId: String): Boolean {
+        val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val wantSpeaker = outputId == "android-speaker" || outputId == "speaker"
+        val (curKind, curName) = resolveActiveRouteKindAndName(am)
+        val alreadyActive = if (wantSpeaker) {
+            curKind == "speaker"
+        } else {
+            val targetSuffix = outputId.substringAfterLast('-', "")
+            val targetDev = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.id.toString() == targetSuffix }
+            val targetName = targetDev?.productName?.toString()?.trim().orEmpty()
+            curKind != "speaker" && (targetName.isEmpty() || curName.equals(targetName, ignoreCase = true))
+        }
+        if (alreadyActive) {
+            notifyAudioOutputsChanged()
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            var attemptedDirect = false
+            runCatching {
+                val router = MediaRouter2.getInstance(activity)
+                val candidates = buildList {
+                    addAll(router.systemController.transferableRoutes)
+                    addAll(router.routes)
+                }
+                val targetSuffix = outputId.substringAfterLast('-', "")
+                val targetDevName = if (wantSpeaker) "" else {
+                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        .firstOrNull { it.id.toString() == targetSuffix }
+                        ?.productName?.toString()?.trim().orEmpty()
+                }
+                val match = candidates.firstOrNull { route ->
+                    if (wantSpeaker) {
+                        route.type == MediaRoute2Info.TYPE_BUILTIN_SPEAKER
+                    } else {
+                        val isBtOrWired = route.type == MediaRoute2Info.TYPE_BLUETOOTH_A2DP ||
+                            route.type == MediaRoute2Info.TYPE_HEARING_AID ||
+                            route.type == MediaRoute2Info.TYPE_WIRED_HEADSET ||
+                            route.type == MediaRoute2Info.TYPE_WIRED_HEADPHONES ||
+                            route.type == MediaRoute2Info.TYPE_USB_HEADSET ||
+                            route.type == 26 || route.type == 27 || route.type == 30
+                        isBtOrWired && (targetDevName.isEmpty() || route.name.toString().trim().equals(targetDevName, ignoreCase = true))
+                    }
+                }
+                if (match != null) {
+                    router.transferTo(match)
+                    attemptedDirect = true
+                }
+            }
+            mainHandler.postDelayed({
+                val (afterKind, _) = resolveActiveRouteKindAndName(am)
+                val switched = if (wantSpeaker) afterKind == "speaker" else afterKind != "speaker"
+                if (!switched) openNativeOutputSwitcher()
+                notifyAudioOutputsChanged()
+            }, if (attemptedDirect) 140L else 0L)
+            return true
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = wantSpeaker
+        }
+        openNativeOutputSwitcher()
+        notifyAudioOutputsChanged()
+        return true
+    }
+
+    fun notifyAudioOutputsChanged() {
+        activity.runOnUiThread {
+            onAudioOutputsChanged(discoverAudioOutputs())
         }
     }
 
@@ -167,24 +335,18 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
                     for (dev in removedDevices) {
                         if (!dev.isSink) continue
                         when (dev.type) {
-                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                            26, // AudioDeviceInfo.TYPE_BLE_HEADSET
-                            27, // AudioDeviceInfo.TYPE_BLE_SPEAKER
-                            30  // AudioDeviceInfo.TYPE_BLE_BROADCAST
-                            -> a2dpOrBleRemoved = true
+                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, 27, 30 -> a2dpOrBleRemoved = true
                             AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> scoRemoved = true
                         }
                     }
-                    if (a2dpOrBleRemoved) {
-                        activity.onBluetoothCarDisconnected()
-                    } else if (scoRemoved && !hasConnectedBluetoothAudioSink(audioManager)) {
-                        activity.onBluetoothCarDisconnected()
+                    if (a2dpOrBleRemoved || (scoRemoved && !hasConnectedBluetoothAudioSink(audioManager))) {
+                        activity.runOnUiThread { onBluetoothCarDisconnected() }
                     }
                     notifyAudioOutputsChanged()
                 }
             }
             audioDeviceCallback = cb
-            audioManager.registerAudioDeviceCallback(cb, activity.mainHandler)
+            audioManager.registerAudioDeviceCallback(cb, mainHandler)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val modeListener = AudioManager.OnModeChangedListener { mode ->
@@ -227,10 +389,7 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         runCatching {
             val router = MediaRouter2.getInstance(activity)
             val transferCb = object : MediaRouter2.TransferCallback() {
-                override fun onTransfer(
-                    oldController: MediaRouter2.RoutingController,
-                    newController: MediaRouter2.RoutingController
-                ) {
+                override fun onTransfer(old: MediaRouter2.RoutingController, next: MediaRouter2.RoutingController) {
                     notifyAudioOutputsChanged()
                 }
 
@@ -255,22 +414,10 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         }
     }
 
-    fun snapshotActiveMusicVolume() {
-        try {
-            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (inPhoneCallOrSco) return
-            val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (vol > 0) {
-                lastActiveMusicVolume = vol
-            }
-        } catch (_: Throwable) {
-        }
-    }
-
     private fun onCallOrScoStarted() {
         activity.runOnUiThread {
             if (!inPhoneCallOrSco) {
-                try {
+                runCatching {
                     val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                     val currentVol = am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
                     preCallStreamMusicVolume = when {
@@ -278,11 +425,10 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
                         lastActiveMusicVolume > 0 -> lastActiveMusicVolume
                         else -> -1
                     }
-                } catch (_: Throwable) {
                 }
                 wasPlayingBeforeCall = AndroidMediaPolicy.wasRecentlyPlayingForCall(
-                    playbackActive = activity.playbackActive,
-                    lastActiveAtMs = activity.lastPlaybackActiveAtMs,
+                    playbackActive = isPlaybackActive(),
+                    lastActiveAtMs = lastPlaybackActiveAtMs(),
                     nowMs = SystemClock.elapsedRealtime()
                 )
                 inPhoneCallOrSco = true
@@ -314,13 +460,7 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
             Log.w("SeaowAudio", "Failed to restore post-call volume: ${err.message}", err)
         }
         val effectiveResume = shouldNotifyResume || (restored && resumeIfRestored)
-        val webView = MainActivity.trustedMainWebView() ?: return
-        webView.onResume()
-        webView.resumeTimers()
-        webView.evaluateJavascript(
-            "window.__SEAOW_ON_ANDROID_AUDIO_ROUTE_RESTORED__ && window.__SEAOW_ON_ANDROID_AUDIO_ROUTE_RESTORED__(${if (effectiveResume) "true" else "false"});",
-            null
-        )
+        onPostCallRouteRestored(effectiveResume)
     }
 
     private fun onCallOrScoEnded() {
@@ -331,54 +471,17 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
             inPhoneCallOrSco = false
             preCallStreamMusicVolume = -1
             wasPlayingBeforeCall = false
-            // Check at +250ms, +900ms, and +1800ms because car head units frequently send delayed AVRCP volume=0 after HFP hangup.
-            activity.mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, shouldResume, shouldResume) }, 250L)
-            activity.mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, false, shouldResume) }, 900L)
-            activity.mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, false, shouldResume) }, 1800L)
+            mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, shouldResume, shouldResume) }, 250L)
+            mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, false, shouldResume) }, 900L)
+            mainHandler.postDelayed({ restoreStreamVolumeIfZeroed(savedVol, false, shouldResume) }, 1800L)
         }
-    }
-
-    fun notifyAudioOutputsChanged() {
-        activity.runOnUiThread {
-            val webView = MainActivity.trustedMainWebView() ?: return@runOnUiThread
-            webView.evaluateJavascript(
-                "window.__SEAOW_ON_ANDROID_AUDIO_DEVICES__ && window.__SEAOW_ON_ANDROID_AUDIO_DEVICES__();",
-                null
-            )
-        }
-    }
-
-    fun resolveUserDeviceName(): String {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-                val globalName = Settings.Global.getString(
-                    activity.contentResolver,
-                    Settings.Global.DEVICE_NAME
-                )?.trim()
-                if (!globalName.isNullOrEmpty()) return globalName
-            }
-            val btName = Settings.Secure.getString(activity.contentResolver, "bluetooth_name")?.trim()
-            if (!btName.isNullOrEmpty()) return btName
-        } catch (_: Throwable) {
-        }
-        val model = Build.MODEL?.trim().orEmpty()
-        val mfg = Build.MANUFACTURER?.trim().orEmpty()
-        if (model.isNotEmpty()) {
-            return if (mfg.isNotEmpty() && !model.startsWith(mfg, ignoreCase = true)) {
-                "${mfg.replaceFirstChar { it.uppercase() }} $model"
-            } else {
-                model
-            }
-        }
-        return "Ce téléphone"
     }
 
     private fun resolveActiveRouteKindAndName(am: AudioManager?): Pair<String?, String?> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching {
                 val router = MediaRouter2.getInstance(activity)
-                val selected = router.systemController.selectedRoutes
-                for (route in selected) {
+                for (route in router.systemController.selectedRoutes) {
                     val rName = route.name.toString().trim()
                     when (route.type) {
                         MediaRoute2Info.TYPE_BUILTIN_SPEAKER -> return "speaker" to rName
@@ -395,44 +498,22 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         }
         val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
         for (dev in outputs) {
-            if (!dev.isSink) continue
-            when (dev.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, 27, 30 ->
-                    return "bluetooth" to (dev.productName?.toString()?.trim() ?: "")
+            if (dev.isSink && dev.type in setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, 27, 30)) {
+                return "bluetooth" to (dev.productName?.toString()?.trim() ?: "")
             }
         }
         for (dev in outputs) {
-            if (!dev.isSink) continue
-            when (dev.type) {
-                AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET,
-                AudioDeviceInfo.TYPE_USB_DEVICE ->
-                    return "wired" to (dev.productName?.toString()?.trim() ?: "")
+            if (dev.isSink && dev.type in setOf(
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_USB_DEVICE
+                )
+            ) {
+                return "wired" to (dev.productName?.toString()?.trim() ?: "")
             }
         }
         return "speaker" to ""
-    }
-
-    private fun activeOutputBucket(): String {
-        val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val (kind, _) = resolveActiveRouteKindAndName(am)
-        return when (kind) {
-            "bluetooth" -> "bluetooth"
-            "wired" -> "wired"
-            else -> "speaker"
-        }
-    }
-
-    private fun persistChosenVolumePercent(percent: Int, bucket: String = activeOutputBucket()) {
-        val clamped = percent.coerceIn(0, 100)
-        runCatching {
-            activity.getSharedPreferences("seaow_audio_prefs", Context.MODE_PRIVATE)
-                .edit()
-                .putInt("vol_$bucket", clamped)
-                .putInt("vol_last", clamped)
-                .apply()
-        }
     }
 
     private fun openNativeOutputSwitcher() {
@@ -459,182 +540,11 @@ internal class AndroidBluetoothRouter(private val activity: MainActivity) {
         }
     }
 
-    fun selectAudioOutput(outputId: String): Boolean {
-        val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        val wantSpeaker = outputId == "android-speaker"
-        val (curKind, curName) = resolveActiveRouteKindAndName(am)
-        val alreadyActive = if (wantSpeaker) {
-            curKind == "speaker"
-        } else {
-            val targetSuffix = outputId.substringAfterLast('-', "")
-            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            val targetDev = outputs.firstOrNull { it.id.toString() == targetSuffix }
-            val targetName = targetDev?.productName?.toString()?.trim().orEmpty()
-            curKind != "speaker" && (targetName.isEmpty() || curName.equals(targetName, ignoreCase = true))
-        }
-        if (alreadyActive) {
-            notifyAudioOutputsChanged()
-            return true
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            var attemptedDirect = false
-            runCatching {
-                val router = MediaRouter2.getInstance(activity)
-                val candidates = buildList {
-                    addAll(router.systemController.transferableRoutes)
-                    addAll(router.routes)
-                }
-                val targetSuffix = outputId.substringAfterLast('-', "")
-                val targetDevName = if (wantSpeaker) {
-                    ""
-                } else {
-                    am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                        .firstOrNull { it.id.toString() == targetSuffix }
-                        ?.productName?.toString()?.trim().orEmpty()
-                }
-                val match = candidates.firstOrNull { route ->
-                    if (wantSpeaker) {
-                        route.type == MediaRoute2Info.TYPE_BUILTIN_SPEAKER
-                    } else {
-                        val isBtOrWired = route.type == MediaRoute2Info.TYPE_BLUETOOTH_A2DP ||
-                            route.type == MediaRoute2Info.TYPE_HEARING_AID ||
-                            route.type == MediaRoute2Info.TYPE_WIRED_HEADSET ||
-                            route.type == MediaRoute2Info.TYPE_WIRED_HEADPHONES ||
-                            route.type == MediaRoute2Info.TYPE_USB_HEADSET ||
-                            route.type == 26 || route.type == 27 || route.type == 30
-                        isBtOrWired && (targetDevName.isEmpty() || route.name.toString().trim().equals(targetDevName, ignoreCase = true))
-                    }
-                }
-                if (match != null) {
-                    router.transferTo(match)
-                    attemptedDirect = true
-                }
-            }
-            // Android 14/15/16 restricts direct third-party switching between Bluetooth A2DP and Speaker
-            // without MODIFY_AUDIO_ROUTING. Verify after 140ms; if OS didn't switch, open the native
-            // system Media Output Switcher so the user can switch seamlessly in one tap.
-            activity.mainHandler.postDelayed({
-                val (afterKind, _) = resolveActiveRouteKindAndName(am)
-                val switched = if (wantSpeaker) afterKind == "speaker" else afterKind != "speaker"
-                if (!switched) {
-                    openNativeOutputSwitcher()
-                }
-                notifyAudioOutputsChanged()
-            }, if (attemptedDirect) 140L else 0L)
-            return true
-        }
-
-        // Legacy Android < 11 fallback
-        runCatching {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = wantSpeaker
-        }
-        openNativeOutputSwitcher()
-        notifyAudioOutputsChanged()
-        return true
-    }
-
-    fun setStreamVolume(percent: Int) {
-        try {
-            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            val clampedPct = percent.coerceIn(0, 100)
-            persistChosenVolumePercent(clampedPct)
-            val target = Math.round((clampedPct / 100.0) * maxVol).toInt().coerceIn(0, maxVol)
-            restoringSavedVolume = true
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-            val actual = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            // If Android/Samsung EU safe-volume limit silently clamped target (typically at 60%),
-            // re-issue with FLAG_SHOW_UI so the system grants user confirmation instead of clamping.
-            if (target > actual) {
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
-            }
-            if (target > 0) {
-                lastActiveMusicVolume = target
-            }
-            activity.mainHandler.postDelayed({ restoringSavedVolume = false }, 120L)
-        } catch (_: Throwable) {
-            restoringSavedVolume = false
-        }
-    }
-
-    fun buildAudioOutputsJson(): String {
-        return try {
-            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            val maxVol = (am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
-            val curVol = am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: maxVol
-            val volumePercent = Math.round((curVol * 100.0) / maxVol).toInt().coerceIn(0, 100)
-            val (activeKind, activeName) = resolveActiveRouteKindAndName(am)
-            val arr = JSONArray()
-            var markedExternalActive = false
-            val seenNames = HashSet<String>()
-            val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
-            for (dev in outputs) {
-                if (!dev.isSink) continue
-                val kind = when (dev.type) {
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                    26, // TYPE_BLE_HEADSET
-                    27, // TYPE_BLE_SPEAKER
-                    30  // TYPE_BLE_BROADCAST
-                    -> "bluetooth"
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_USB_HEADSET,
-                    AudioDeviceInfo.TYPE_USB_DEVICE
-                    -> "wired"
-                    else -> continue
-                }
-                val rawName = dev.productName?.toString()?.trim().orEmpty()
-                val label = if (rawName.isNotEmpty()) rawName else if (kind == "bluetooth") "Bluetooth" else "Casque filaire"
-                val key = "$kind:${label.lowercase(Locale.ROOT)}"
-                if (!seenNames.add(key)) continue
-                val matchesActiveRoute = activeKind == kind &&
-                    !markedExternalActive &&
-                    (activeName.isNullOrEmpty() || activeName.equals(label, ignoreCase = true))
-                if (matchesActiveRoute) markedExternalActive = true
-                arr.put(JSONObject().apply {
-                    put("id", "android-$kind-${dev.id}")
-                    put("name", label)
-                    put("kind", kind)
-                    put("active", matchesActiveRoute)
-                })
-            }
-            // If an external kind is active according to MediaRouter2 but name didn't match verbatim, mark first of that kind active
-            if (!markedExternalActive && (activeKind == "bluetooth" || activeKind == "wired")) {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    if (obj.optString("kind") == activeKind) {
-                        obj.put("active", true)
-                        markedExternalActive = true
-                        break
-                    }
-                }
-            }
-            val phoneModel = resolveUserDeviceName()
-            arr.put(JSONObject().apply {
-                put("id", "android-speaker")
-                put("name", phoneModel)
-                put("kind", "speaker")
-                put("active", !markedExternalActive)
-            })
-            JSONObject().apply {
-                put("volumePercent", volumePercent)
-                put("outputs", arr)
-            }.toString()
-        } catch (_: Throwable) {
-            "{\"volumePercent\":70,\"outputs\":[{\"id\":\"android-speaker\",\"name\":\"Ce téléphone\",\"kind\":\"speaker\",\"active\":true}]}"
-        }
-    }
-
     private fun hasConnectedBluetoothAudioSink(audioManager: AudioManager): Boolean {
         return try {
-            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            outputs.any { dev ->
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
                 dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    dev.type == 26 || // AudioDeviceInfo.TYPE_BLE_HEADSET
-                    dev.type == 27 || // AudioDeviceInfo.TYPE_BLE_SPEAKER
-                    dev.type == 30    // AudioDeviceInfo.TYPE_BLE_BROADCAST
+                    dev.type == 26 || dev.type == 27 || dev.type == 30
             }
         } catch (_: Throwable) {
             false

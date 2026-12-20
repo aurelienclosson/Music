@@ -1,13 +1,14 @@
 /*
- * Module Gradle build script for Seaow Music Native Android Tier B (:app, com.seaow.music).
+ * Module Gradle build script for Seaow Music Pure Native Android (:app, com.seaow.music).
  *
  * Enforces Seaow platform and security invariants:
- * - compileSdk = 36, minSdk = 26, targetSdk = 35, Kotlin + Jetpack Compose (Material 3) + Media3 + JNA.
+ * - compileSdk = 36, minSdk = 26, targetSdk = 35, Kotlin + Jetpack Compose (Material 3) + Media3 + Coil 3 + JNA.
+ * - Zero Tauri and zero androidx.webkit dependencies (ephemeral auth uses framework android.webkit.WebView only).
  * - Preserves `direct` (self-hosted default) and `store` (Samsung Galaxy Store / Google Play) product
  *   flavors aligned with `src/direct/AndroidManifest.xml` and `src/store/AndroidManifest.xml`.
  * - Sources signing credentials strictly from environment variables outside the repository.
  * - Generates `uniffi.seaowcore` Kotlin bindings (`generateSeaowCoreUniffiKotlin`) via `seaowcore_bindgen`
- *   and stages `libseaowcore.so` (`arm64-v8a`, `x86_64`) with 16 KB page alignment for Android 15+.
+ *   and stages `libseaowcore.so` (`arm64-v8a` default; optional `x86_64`) with 16 KB ELF page alignment.
  */
 import java.io.File
 
@@ -17,20 +18,64 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-data class TauriAndroidVersion(val versionName: String, val versionCode: Int)
+data class SeaowAndroidVersion(val versionName: String, val versionCode: Int)
 
-fun resolveSeaowAndroidVersion(projectDir: File): TauriAndroidVersion {
-    val confFile = File(projectDir, "../../desktop/shell/tauri.android.conf.json")
-    if (!confFile.isFile) return TauriAndroidVersion("1.0.12", 1_000_012)
+fun resolveSeaowAndroidVersion(projectDir: File): SeaowAndroidVersion {
+    val candidates = listOf(
+        File(projectDir, "../version.json"),
+        File(projectDir, "../../desktop/shell/tauri.android.conf.json")
+    )
+    val confFile = candidates.firstOrNull { it.isFile }
+        ?: return SeaowAndroidVersion("2.0.0", 2_000_000)
     val raw = confFile.readText(Charsets.UTF_8)
     val versionMatch = Regex(""""version"\s*:\s*"([^"]+)"""").find(raw)
     val codeMatch = Regex(""""versionCode"\s*:\s*(\d+)""").find(raw)
-    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "1.0.12"
-    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1_000_012
-    return TauriAndroidVersion(vName, vCode)
+    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "2.0.0"
+    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2_000_000
+    return SeaowAndroidVersion(vName, vCode)
+}
+
+fun resolveCargoTargetDir(projectDir: File): File {
+    val envTarget = System.getenv("CARGO_TARGET_DIR")?.trim()?.takeIf { it.isNotEmpty() }
+    return if (envTarget != null) File(envTarget) else File(projectDir, "../../../target")
+}
+
+fun resolveAndroidNdkDir(): File? {
+    val explicit = listOf(
+        System.getenv("NDK_HOME"),
+        System.getenv("ANDROID_NDK_HOME"),
+        System.getenv("ANDROID_NDK_ROOT")
+    ).firstOrNull { !it.isNullOrBlank() && File(it).isDirectory }
+    if (explicit != null) return File(explicit)
+    val sdkRoot = listOf(
+        System.getenv("ANDROID_HOME"),
+        System.getenv("ANDROID_SDK_ROOT"),
+        "/opt/android-sdk"
+    ).firstOrNull { !it.isNullOrBlank() && File(it, "ndk").isDirectory } ?: return null
+    return File(sdkRoot, "ndk").listFiles()
+        ?.filter { it.isDirectory }
+        ?.maxByOrNull { it.name }
+}
+
+fun resolveLibclangPath(): String? {
+    val explicit = System.getenv("LIBCLANG_PATH")?.trim()?.takeIf { it.isNotEmpty() && File(it).exists() }
+    if (explicit != null) return explicit
+    val candidates = listOf(
+        "/usr/lib/llvm-18/lib",
+        "/usr/lib/llvm-17/lib",
+        "/usr/lib/llvm-16/lib",
+        "/usr/lib/x86_64-linux-gnu"
+    )
+    return candidates.firstOrNull { File(it).isDirectory }
 }
 
 val seaowVersion = resolveSeaowAndroidVersion(projectDir)
+val configuredAbis: List<String> = (
+    (findProperty("seaowAbis") as? String)
+        ?: System.getenv("SEAOW_ANDROID_ABIS")
+        ?: "arm64-v8a"
+).split(",").map { it.trim() }.filter { it in setOf("arm64-v8a", "x86_64") }.ifEmpty { listOf("arm64-v8a") }
+
 val generatedJniLibsDir = layout.buildDirectory.dir("generated/jniLibs")
 val generatedUniffiKotlinDir = layout.buildDirectory.dir("generated/source/uniffi/kotlin")
 
@@ -46,7 +91,7 @@ android {
         versionName = seaowVersion.versionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += configuredAbis
         }
 
         vectorDrawables {
@@ -102,8 +147,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            java.srcDirs("src/main/kotlin", "src/tierb/kotlin", generatedUniffiKotlinDir)
-            res.srcDirs("src/main/res", "src/tierb/res")
+            java.srcDirs("src/main/kotlin", generatedUniffiKotlinDir)
+            res.srcDirs("src/main/res")
             jniLibs.srcDirs(generatedJniLibsDir, "src/main/jniLibs")
         }
         getByName("direct") {
@@ -133,11 +178,14 @@ android {
 
     testOptions {
         unitTests.all {
-            val workspaceTarget = File(projectDir, "../../../target")
+            val cargoTarget = resolveCargoTargetDir(projectDir)
+            val fallbackTarget = File(projectDir, "../../../target")
             val libDirs = listOf(
-                File(workspaceTarget, "debug"),
-                File(workspaceTarget, "release")
-            ).filter { it.isDirectory }.map { it.absolutePath }
+                File(cargoTarget, "debug"),
+                File(cargoTarget, "release"),
+                File(fallbackTarget, "debug"),
+                File(fallbackTarget, "release")
+            ).filter { it.isDirectory }.map { it.absolutePath }.distinct()
             if (libDirs.isNotEmpty()) {
                 it.systemProperty("jna.library.path", libDirs.joinToString(File.pathSeparator))
             }
@@ -154,11 +202,80 @@ android {
     }
 }
 
+val buildSeaowCoreJniLibs by tasks.registering {
+    group = "seaow"
+    description = "Cross-compiles Rust seaowcore cdylib for configured ABIs with 16 KB ELF page alignment."
+    val coreManifest = File(projectDir, "../../../core/Cargo.toml")
+    outputs.dir(generatedJniLibsDir)
+
+    doLast {
+        if (!coreManifest.isFile) return@doLast
+        val cargoTarget = resolveCargoTargetDir(projectDir)
+        val ndkDir = resolveAndroidNdkDir()
+            ?: error("Android NDK not found. Set NDK_HOME or ANDROID_NDK_HOME.")
+        val hostTag = when {
+            System.getProperty("os.name").lowercase().contains("mac") -> "darwin-x86_64"
+            System.getProperty("os.name").lowercase().contains("win") -> "windows-x86_64"
+            else -> "linux-x86_64"
+        }
+        val toolchain = File(ndkDir, "toolchains/llvm/prebuilt/$hostTag")
+        val binDir = File(toolchain, "bin")
+        val sysroot = File(toolchain, "sysroot")
+        val libclang = resolveLibclangPath()
+
+        val abiToTriple = mapOf(
+            "arm64-v8a" to "aarch64-linux-android",
+            "x86_64" to "x86_64-linux-android"
+        )
+        for (abi in configuredAbis) {
+            val rustTarget = abiToTriple[abi] ?: continue
+            val envTargetKey = rustTarget.replace('-', '_')
+            val envTargetUpper = envTargetKey.uppercase()
+            val clang = File(binDir, "${rustTarget}26-clang").absolutePath
+            val clangxx = File(binDir, "${rustTarget}26-clang++").absolutePath
+            val llvmAr = File(binDir, "llvm-ar").absolutePath
+
+            val proc = ProcessBuilder(
+                "cargo",
+                "build",
+                "--manifest-path",
+                coreManifest.absolutePath,
+                "--lib",
+                "--release",
+                "--target",
+                rustTarget
+            ).apply {
+                directory(coreManifest.parentFile)
+                val env = environment()
+                env["CARGO_TARGET_DIR"] = cargoTarget.absolutePath
+                env["NDK_HOME"] = ndkDir.absolutePath
+                env["CC_$envTargetKey"] = clang
+                env["CXX_$envTargetKey"] = clangxx
+                env["AR_$envTargetKey"] = llvmAr
+                env["CARGO_TARGET_${envTargetUpper}_LINKER"] = clang
+                if (libclang != null) {
+                    env["LIBCLANG_PATH"] = libclang
+                }
+                env["BINDGEN_EXTRA_CLANG_ARGS"] = "--target=${rustTarget}26 --sysroot=${sysroot.absolutePath}"
+                env["RUSTFLAGS"] = "-C link-arg=-Wl,-z,max-page-size=16384"
+                inheritIO()
+            }.start()
+            val exitCode = proc.waitFor()
+            check(exitCode == 0) { "cargo build for $rustTarget failed with exit code $exitCode" }
+
+            val builtSo = File(cargoTarget, "$rustTarget/release/libseaowcore.so")
+            check(builtSo.isFile) { "Missing built libseaowcore.so at ${builtSo.absolutePath}" }
+            val destDir = generatedJniLibsDir.get().asFile.resolve(abi)
+            destDir.mkdirs()
+            builtSo.copyTo(destDir.resolve("libseaowcore.so"), overwrite = true)
+        }
+    }
+}
+
 val generateSeaowCoreUniffiKotlin by tasks.registering {
     group = "seaow"
     description = "Generates uniffi.seaowcore Kotlin bindings from compiled seaowcore cdylib via seaowcore_bindgen."
     val coreManifest = File(projectDir, "../../../core/Cargo.toml")
-    val workspaceTarget = File(projectDir, "../../../target")
     outputs.dir(generatedUniffiKotlinDir)
 
     doLast {
@@ -166,12 +283,15 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
         outDir.mkdirs()
         if (!coreManifest.isFile) return@doLast
 
+        val cargoTarget = resolveCargoTargetDir(projectDir)
+        val workspaceTarget = File(projectDir, "../../../target")
         val candidateLibs = listOf(
-            File(workspaceTarget, "aarch64-linux-android/release/libseaowcore.so"),
+            File(cargoTarget, "debug/libseaowcore.so"),
+            File(cargoTarget, "release/libseaowcore.so"),
+            File(workspaceTarget, "debug/libseaowcore.so"),
             File(workspaceTarget, "release/libseaowcore.so"),
             File(workspaceTarget, "release/seaowcore.dll"),
             File(workspaceTarget, "release/libseaowcore.dylib"),
-            File(workspaceTarget, "debug/libseaowcore.so"),
             File(workspaceTarget, "debug/seaowcore.dll"),
             File(workspaceTarget, "debug/libseaowcore.dylib")
         )
@@ -185,12 +305,13 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
                 "--lib"
             ).apply {
                 directory(coreManifest.parentFile)
+                environment()["CARGO_TARGET_DIR"] = cargoTarget.absolutePath
                 inheritIO()
             }.start()
             val buildExit = buildProc.waitFor()
             check(buildExit == 0) { "cargo build -p seaowcore --lib failed with exit code $buildExit" }
             builtLib = candidateLibs.firstOrNull { it.isFile }
-                ?: error("Unable to locate compiled seaowcore cdylib under ${workspaceTarget.absolutePath}")
+                ?: error("Unable to locate compiled seaowcore cdylib under ${cargoTarget.absolutePath}")
         }
 
         val bindgenProc = ProcessBuilder(
@@ -213,6 +334,10 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
             outDir.absolutePath
         ).apply {
             directory(coreManifest.parentFile)
+            val env = environment()
+            env["CARGO_TARGET_DIR"] = cargoTarget.absolutePath
+            env.remove("RUSTFLAGS")
+            env.remove("BINDGEN_EXTRA_CLANG_ARGS")
             inheritIO()
         }.start()
         val bindgenExit = bindgenProc.waitFor()
@@ -220,46 +345,14 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
     }
 }
 
-val buildSeaowCoreJniLibs by tasks.registering {
-    group = "seaow"
-    description = "Cross-compiles Rust seaowcore cdylib for arm64-v8a and x86_64 with 16 KB page alignment."
-    val coreManifest = File(projectDir, "../../../core/Cargo.toml")
-    outputs.dir(generatedJniLibsDir)
-
-    doLast {
-        if (!coreManifest.isFile) return@doLast
-        val targets = listOf(
-            "aarch64-linux-android" to "arm64-v8a",
-            "x86_64-linux-android" to "x86_64"
-        )
-        for ((rustTarget, abi) in targets) {
-            val proc = ProcessBuilder(
-                "cargo",
-                "build",
-                "--manifest-path",
-                coreManifest.absolutePath,
-                "--release",
-                "--target",
-                rustTarget
-            ).apply {
-                directory(coreManifest.parentFile)
-                environment()["RUSTFLAGS"] = "-C link-arg=-Wl,-z,max-page-size=16384"
-                inheritIO()
-            }.start()
-            val exitCode = proc.waitFor()
-            check(exitCode == 0) { "cargo build for $rustTarget failed with exit code $exitCode" }
-            val builtSo = File(projectDir, "../../../target/$rustTarget/release/libseaowcore.so")
-            if (builtSo.isFile) {
-                val destDir = generatedJniLibsDir.get().asFile.resolve(abi)
-                destDir.mkdirs()
-                builtSo.copyTo(destDir.resolve("libseaowcore.so"), overwrite = true)
-            }
-        }
-    }
-}
-
 tasks.matching { it.name.startsWith("compile") && it.name.endsWith("Kotlin") }.configureEach {
     dependsOn(generateSeaowCoreUniffiKotlin)
+}
+
+if (!project.hasProperty("skipJniBuild")) {
+    tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+        dependsOn(buildSeaowCoreJniLibs)
+    }
 }
 
 dependencies {
@@ -273,7 +366,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.palette:palette-ktx:1.0.0")
+
+    // Coil 3 GPU artwork loader (HTTPS + RAM-only .seao v2 encrypted cover fetcher)
+    implementation("io.coil-kt.coil3:coil-compose:3.1.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
 
     // Jetpack Compose + Material 3 (Seaow Nocturne & Daylight tokens)
     implementation("androidx.compose.ui:ui")
@@ -283,7 +380,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    // AndroidX Media3 (ExoPlayer, MediaSession, .seao v2 DataSource, UI)
+    // AndroidX Media3 (ExoPlayer, MediaLibraryService, MediaSession, .seao v2 DataSource, Video PlayerView)
     val media3Version = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
@@ -291,7 +388,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
 
-    // JNA runtime for UniFFI libseaowcore.so bindings
+    // JNA runtime for UniFFI libseaowcore.so bindings + Kotlin coroutines
     implementation("net.java.dev.jna:jna:5.14.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

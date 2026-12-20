@@ -122,7 +122,7 @@ internal object SeaowCoreJsonSupport {
         return FfiHomeShelf(title = title, items = items)
     }
 
-    private fun parseTrackMap(map: Map<*, *>?): FfiTrack? {
+    internal fun parseTrackMap(map: Map<*, *>?): FfiTrack? {
         if (map == null) return null
         val id = asString(map["id"]).ifBlank { asString(map["videoId"]) }
         val title = asString(map["title"]).ifBlank { extractRunsText(map["title"]) }
@@ -366,6 +366,40 @@ internal object SeaowCoreJsonSupport {
         }
         @Suppress("UNCHECKED_CAST")
         return parsed as Map<String, Any?>
+    }
+
+    internal fun requireJsonArray(rawJson: String): List<Any?> {
+        val parser = BoundedParser(rawJson)
+        val parsed = parser.parseValue(0)
+            ?: throw FfiException.InvalidJson("malformed_json")
+        parser.skipWs()
+        if (!parser.atEnd() || parsed !is List<*>) {
+            throw FfiException.InvalidJson("expected_json_array")
+        }
+        return parsed
+    }
+
+    internal fun quoteJson(value: String): String {
+        val sb = StringBuilder(value.length + 2)
+        sb.append('"')
+        for (ch in value) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) {
+                    sb.append(String.format(Locale.ROOT, "\\u%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
     }
 
     private class BoundedParser(private val src: String) {

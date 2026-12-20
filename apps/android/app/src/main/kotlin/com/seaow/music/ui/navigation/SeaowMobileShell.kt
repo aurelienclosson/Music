@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,34 +46,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.util.UnstableApi
 import com.seaow.music.bridge.FfiEqPresetId
-import com.seaow.music.bridge.FfiLyricsLine
 import com.seaow.music.bridge.FfiStreamQuality
-import com.seaow.music.media.SeaowNativePlayerController
 import com.seaow.music.media.SeaowPlayerSnapshot
 import com.seaow.music.theme.SeaowInterFontFamily
 import com.seaow.music.theme.SeaowTheme
-import com.seaow.music.theme.SeaowThemeMode
 import com.seaow.music.theme.toComposeColor
+import com.seaow.music.ui.SeaowAppViewModel
 import com.seaow.music.ui.components.PixelWaveScrubber
 import com.seaow.music.ui.components.SeaowIcons
-import com.seaow.music.ui.components.SeaowTrackRowItem
 import com.seaow.music.ui.components.TrackCoverTile
+import com.seaow.music.ui.screens.ArtistDetailScreen
+import com.seaow.music.ui.screens.CollectionDetailScreen
 import com.seaow.music.ui.screens.DevicesSheet
 import com.seaow.music.ui.screens.ExploreScreen
 import com.seaow.music.ui.screens.HomeScreen
 import com.seaow.music.ui.screens.LibraryScreen
 import com.seaow.music.ui.screens.NowPlayingScreen
-import com.seaow.music.ui.screens.SeaowPlaylistSummary
-import com.seaow.music.ui.screens.SeaowRecentCardItem
+import com.seaow.music.ui.screens.PlaylistPickerSheet
 import com.seaow.music.ui.screens.SettingsScreen
+import com.seaow.music.ui.screens.SignInScreen
+import com.seaow.music.ui.screens.TrackOverflowSheet
+import com.seaow.music.ui.toTrackRowItem
 
 /**
- * Root Jetpack Compose mobile shell for Seaow Music Tier B (`MobileNav.svelte` + `MobilePlayerBar.svelte`).
+ * Root Jetpack Compose mobile shell for Seaow Music Pure Native Android.
  *
- * Hosts the three primary mobile tabs (`Accueil`, `Explorer`, `Bibliothèque`), the floating
- * mini-player capsule with live `PixelWave` progress, the floating bottom navigation capsule with
- * safe-area clearance, and modal overlays ([NowPlayingScreen], [DevicesSheet], [SettingsScreen]).
+ * Hosts authentication gating ([SignInScreen]), the three primary tabs (`Accueil`, `Explorer`,
+ * `Bibliothèque`), detail views ([CollectionDetailScreen], [ArtistDetailScreen]), the floating
+ * mini-player + navigation capsules, and modal overlays ([NowPlayingScreen], [DevicesSheet],
+ * [SettingsScreen], [TrackOverflowSheet], [PlaylistPickerSheet]).
  */
 enum class SeaowMobileTab(val label: String) {
     HOME("Accueil"),
@@ -79,96 +84,186 @@ enum class SeaowMobileTab(val label: String) {
     LIBRARY("Bibliothèque")
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun SeaowMobileShell(
-    snapshot: SeaowPlayerSnapshot,
-    controller: SeaowNativePlayerController,
-    themeMode: SeaowThemeMode,
-    accountName: String,
-    accountEmail: String,
-    offlineDirectoryPath: String,
+    viewModel: SeaowAppViewModel,
     appVersionName: String,
-    distributionFlavor: String,
-    isStoreManaged: Boolean,
-    storeDisplayName: String,
-    recentCards: List<SeaowRecentCardItem>,
-    playlists: List<SeaowPlaylistSummary>,
-    lyricsLines: List<FfiLyricsLine>,
-    logsEntries: List<String>,
-    onSelectThemeMode: (SeaowThemeMode) -> Unit,
+    appVersionCode: Long,
+    onRequestSignIn: (switchAccount: Boolean) -> Unit,
     onSelectLocalAudioOutput: (String) -> Unit,
-    onClearOfflineStorage: () -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val authState by viewModel.authState.collectAsState()
+    val themeMode by viewModel.themeMode.collectAsState()
+    val snapshot by viewModel.playerSnapshot.collectAsState()
+    val playbackError by viewModel.playbackError.collectAsState()
+    val homeState by viewModel.homeState.collectAsState()
+    val exploreState by viewModel.exploreState.collectAsState()
+    val libraryState by viewModel.libraryState.collectAsState()
+    val collectionDetail by viewModel.collectionDetail.collectAsState()
+    val artistDetail by viewModel.artistDetail.collectAsState()
+    val overflowTrack by viewModel.overflowTrack.collectAsState()
+    val playlistPicker by viewModel.playlistPicker.collectAsState()
+    val lyricsState by viewModel.lyricsState.collectAsState()
+    val videoClipState by viewModel.videoClipState.collectAsState()
+    val sleepTimer by viewModel.sleepTimer.collectAsState()
+    val carMode by viewModel.carMode.collectAsState()
+    val carModeAutoOffBt by viewModel.carModeAutoOffBt.collectAsState()
+    val connectState by viewModel.connectCoordinator.state.collectAsState()
+    val updateState by viewModel.updateUiState.collectAsState()
+    val logsEntries by viewModel.logs.collectAsState()
+    val likedIds by viewModel.likedIds.collectAsState()
+    val playlistTrackIds by viewModel.playlistTrackIds.collectAsState()
+
+    val palette = SeaowTheme.palette
+
+    if (!authState.initialized) {
+        Box(
+            modifier = modifier.fillMaxSize().background(palette.background.toComposeColor()),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = palette.accentCrimson.toComposeColor())
+        }
+        return
+    }
+
+    if (!authState.signedIn) {
+        SignInScreen(
+            authState = authState,
+            onStartSignIn = { onRequestSignIn(false) },
+            modifier = modifier
+        )
+        return
+    }
+
     var activeTab by rememberSaveable { mutableStateOf(SeaowMobileTab.HOME) }
     var nowPlayingExpanded by rememberSaveable { mutableStateOf(false) }
     var devicesSheetOpen by rememberSaveable { mutableStateOf(false) }
     var settingsSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    val hasOverlay = devicesSheetOpen || settingsSheetOpen || nowPlayingExpanded || activeTab != SeaowMobileTab.HOME
-    BackHandler(enabled = hasOverlay) {
+    val controller = viewModel.playerController
+    val offlineSnap = libraryState.offlineSnapshot
+    val offlineIds = offlineSnap.downloadedTrackIds
+
+    val hasBackTarget = playlistPicker != null ||
+        overflowTrack != null ||
+        devicesSheetOpen ||
+        settingsSheetOpen ||
+        nowPlayingExpanded ||
+        carMode ||
+        collectionDetail != null ||
+        artistDetail != null ||
+        activeTab != SeaowMobileTab.HOME
+
+    BackHandler(enabled = hasBackTarget) {
         when {
+            playlistPicker != null -> viewModel.closePlaylistPicker()
+            overflowTrack != null -> viewModel.closeTrackOverflow()
             devicesSheetOpen -> devicesSheetOpen = false
             settingsSheetOpen -> settingsSheetOpen = false
+            carMode -> viewModel.setCarMode(false)
             nowPlayingExpanded -> nowPlayingExpanded = false
+            collectionDetail != null -> viewModel.closeCollectionDetail()
+            artistDetail != null -> viewModel.closeArtistDetail()
             activeTab != SeaowMobileTab.HOME -> activeTab = SeaowMobileTab.HOME
         }
     }
 
-    val trackRows = snapshot.queue.map { tr ->
-        SeaowTrackRowItem(
-            id = tr.id,
-            title = tr.title,
-            artist = tr.artist,
-            album = tr.album,
-            durationSeconds = tr.durationSeconds,
-            coverHue = tr.hue,
-            isLiked = tr.isLiked,
-            isInPlaylist = tr.isInPlaylist,
-            isDownloaded = tr.isDownloadedOffline
-        )
-    }
-
-    val onPlayTrackRow: (SeaowTrackRowItem) -> Unit = { clicked ->
-        val idx = snapshot.queue.indexOfFirst { it.id == clicked.id }
-        if (idx >= 0) controller.playTrackAt(idx)
-    }
+    val accountName = authState.snapshot.fullName.ifBlank { "Mon compte" }
+    val accountSubtitle = authState.snapshot.handle?.takeIf { it.isNotBlank() }
+        ?: if (authState.snapshot.plan.name == "PREMIUM") "YouTube Music Premium" else "Compte connecté"
 
     Box(modifier = modifier.fillMaxSize()) {
-        when (activeTab) {
-            SeaowMobileTab.HOME -> HomeScreen(
-                accountInitial = accountName.take(1).ifBlank { "S" },
-                quickPicks = trackRows,
-                recentCards = recentCards,
+        val activeCollection = collectionDetail
+        val activeArtist = artistDetail
+        when {
+            activeCollection != null -> CollectionDetailScreen(
+                state = activeCollection,
+                likedIds = likedIds,
+                playlistTrackIds = playlistTrackIds,
+                offlineTrackIds = offlineIds,
+                isCollectionDownloaded = activeCollection.destination.id in offlineSnap.downloadedCollectionIds,
                 currentTrackId = snapshot.currentTrack?.id,
                 isPlaying = snapshot.playing,
+                onBack = { viewModel.closeCollectionDetail() },
+                onPlayAll = { tracks, startIdx, smart -> viewModel.playTracks(tracks, startIdx, false, smart) },
+                onToggleSaveLibrary = { viewModel.toggleCollectionSavedToLibrary() },
+                onToggleDownloadCollection = { viewModel.toggleDownloadCurrentCollection() },
+                onLoadMore = { viewModel.loadMoreCollectionTracks() },
+                onRenamePlaylist = { viewModel.renameCurrentPlaylist(it) },
+                onDeletePlaylist = { viewModel.deleteCurrentPlaylist() },
+                onOpenArtist = { id, name -> viewModel.openArtist(id, name) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onOpenTrackOverflow = { viewModel.openTrackOverflow(it) }
+            )
+            activeArtist != null -> ArtistDetailScreen(
+                state = activeArtist,
+                likedIds = likedIds,
+                playlistTrackIds = playlistTrackIds,
+                offlineTrackIds = offlineIds,
+                currentTrackId = snapshot.currentTrack?.id,
+                isPlaying = snapshot.playing,
+                onBack = { viewModel.closeArtistDetail() },
+                onToggleSubscribe = { viewModel.toggleArtistSubscribe() },
+                onPlayTracks = { tracks, idx, smart -> viewModel.playTracks(tracks, idx, false, smart) },
+                onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
+                onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onOpenTrackOverflow = { viewModel.openTrackOverflow(it) }
+            )
+            activeTab == SeaowMobileTab.HOME -> HomeScreen(
+                accountInitial = accountName.take(1).ifBlank { "M" },
+                accountAvatarUrl = authState.snapshot.avatarUrl,
+                homeState = homeState,
+                likedIds = likedIds,
+                playlistTrackIds = playlistTrackIds,
+                offlineTrackIds = offlineIds,
+                downloadedCollectionIds = offlineSnap.downloadedCollectionIds,
+                currentTrackId = snapshot.currentTrack?.id,
+                isPlaying = snapshot.playing,
+                onSelectMood = { viewModel.selectHomeMood(it) },
+                onRefresh = { viewModel.refreshHome() },
                 onOpenSearch = { activeTab = SeaowMobileTab.EXPLORE },
                 onOpenSettings = { settingsSheetOpen = true },
-                onPlayHeroSpotlight = { controller.playTrackAt(0) },
-                onPlayTrack = onPlayTrackRow,
-                onToggleLike = { controller.toggleLikeTrack(it.id) },
-                onAddToPlaylist = { controller.toggleTrackInPlaylist(it.id) },
-                onOpenTrackOverflow = { devicesSheetOpen = true }
+                onPlayTracks = { tracks, idx, smart -> viewModel.playTracks(tracks, idx, false, smart) },
+                onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
+                onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onOpenTrackOverflow = { viewModel.openTrackOverflow(it) }
             )
-            SeaowMobileTab.EXPLORE -> ExploreScreen(
-                trendingTracks = trackRows,
+            activeTab == SeaowMobileTab.EXPLORE -> ExploreScreen(
+                exploreState = exploreState,
+                likedIds = likedIds,
+                playlistTrackIds = playlistTrackIds,
+                offlineTrackIds = offlineIds,
                 currentTrackId = snapshot.currentTrack?.id,
                 isPlaying = snapshot.playing,
-                onPlayTrack = onPlayTrackRow,
-                onToggleLike = { controller.toggleLikeTrack(it.id) },
-                onAddToPlaylist = { controller.toggleTrackInPlaylist(it.id) },
-                onOpenTrackOverflow = { devicesSheetOpen = true }
+                onSelectSection = { viewModel.refreshExplore(it) },
+                onQueryChange = { viewModel.updateSearchQuery(it) },
+                onPlayTracks = { tracks, idx, fromSearch -> viewModel.playTracks(tracks, idx, fromSearch, false) },
+                onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
+                onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onOpenTrackOverflow = { viewModel.openTrackOverflow(it) }
             )
-            SeaowMobileTab.LIBRARY -> LibraryScreen(
-                playlists = playlists,
-                libraryTracks = trackRows,
+            else -> LibraryScreen(
+                libraryState = libraryState,
+                likedIds = likedIds,
+                playlistTrackIds = playlistTrackIds,
                 currentTrackId = snapshot.currentTrack?.id,
                 isPlaying = snapshot.playing,
-                onPlayTrack = onPlayTrackRow,
-                onToggleLike = { controller.toggleLikeTrack(it.id) },
-                onAddToPlaylist = { controller.toggleTrackInPlaylist(it.id) },
-                onOpenTrackOverflow = { devicesSheetOpen = true },
+                onCreatePlaylist = { title -> viewModel.createPlaylist(title) },
+                onPlayTracks = { tracks, idx, smart -> viewModel.playTracks(tracks, idx, false, smart) },
+                onOpenCollection = { k, id, t, sub, cov -> viewModel.openCollection(k, id, t, sub, cov) },
+                onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onOpenTrackOverflow = { viewModel.openTrackOverflow(it) },
                 onOpenSettings = { settingsSheetOpen = true }
             )
         }
@@ -188,7 +283,7 @@ fun SeaowMobileShell(
                 FloatingMiniPlayerCapsule(
                     snapshot = snapshot,
                     onExpand = { nowPlayingExpanded = true },
-                    onToggleLike = { controller.toggleLikeTrack(activeTrack.id) },
+                    onToggleLike = { viewModel.toggleLikeTrack(activeTrack.toTrackRowItem()) },
                     onTogglePlayPause = { controller.togglePlayPause() },
                     onSkipNext = { controller.next(autoTriggered = false) }
                 )
@@ -196,51 +291,84 @@ fun SeaowMobileShell(
 
             FloatingBottomNavigationCapsule(
                 activeTab = activeTab,
-                onSelectTab = { activeTab = it }
+                onSelectTab = { nextTab ->
+                    viewModel.closeCollectionDetail()
+                    viewModel.closeArtistDetail()
+                    activeTab = nextTab
+                }
             )
         }
 
-        if (nowPlayingExpanded && snapshot.currentTrack != null) {
+        if ((nowPlayingExpanded || carMode) && snapshot.currentTrack != null) {
             NowPlayingScreen(
                 snapshot = snapshot,
-                lyricsLines = lyricsLines,
+                lyricsState = lyricsState,
+                clipState = videoClipState,
+                sleepTimer = sleepTimer,
+                carMode = carMode,
+                playbackError = playbackError,
                 onCollapse = { nowPlayingExpanded = false },
                 onTogglePlayPause = { controller.togglePlayPause() },
                 onSkipPrevious = { controller.previous() },
                 onSkipNext = { controller.next(autoTriggered = false) },
                 onSeekSeconds = { controller.seekToSeconds(it) },
                 onCycleRepeat = { controller.cycleRepeatMode() },
-                onCycleShuffle = { controller.cycleShuffleMode() },
+                onCycleShuffle = { viewModel.cycleShuffleMode() },
                 onToggleFocus = { controller.toggleFocusMode() },
-                onToggleLikeCurrent = { snapshot.currentTrack?.let { controller.toggleLikeTrack(it.id) } },
-                onTogglePlaylistCurrent = { snapshot.currentTrack?.let { controller.toggleTrackInPlaylist(it.id) } },
-                onOpenDevicesSheet = { devicesSheetOpen = true },
+                onToggleLikeTrack = { viewModel.toggleLikeTrack(it) },
+                onOpenPlaylistPicker = { viewModel.openPlaylistPicker(it) },
+                onToggleDownloadCurrent = { viewModel.toggleDownloadTrack(it) },
+                onOpenOverflowTrack = { viewModel.openTrackOverflow(it) },
+                onOpenDevicesSheet = {
+                    viewModel.connectCoordinator.refreshDevices()
+                    devicesSheetOpen = true
+                },
                 onSelectQueueIndex = { controller.playTrackAt(it) },
-                onClearUpcomingQueue = { controller.clearUpcomingQueue() }
+                onClearUpcomingQueue = { controller.clearUpcomingQueue() },
+                onRequestVideoClip = { viewModel.resolveVideoClipForTrack(it) },
+                onClearVideoClip = { viewModel.clearVideoClip() },
+                onSetSleepTimerMinutes = { viewModel.setSleepTimerMinutes(it) },
+                onSetSleepTimerEndOfTrack = { viewModel.setSleepTimerEndOfTrack() },
+                onCancelSleepTimer = { viewModel.cancelSleepTimer() },
+                onSetCarMode = { viewModel.setCarMode(it) }
             )
         }
 
         if (settingsSheetOpen) {
             SettingsScreen(
                 accountName = accountName,
-                accountEmail = accountEmail,
+                accountSubtitle = accountSubtitle,
+                accountAvatarUrl = authState.snapshot.avatarUrl,
                 themeMode = themeMode,
                 snapshot = snapshot,
-                offlineDirectoryPath = offlineDirectoryPath,
-                offlineTrackCount = snapshot.queue.count { it.isDownloadedOffline },
+                carModeAutoOffBt = carModeAutoOffBt,
+                offlineDirectoryPath = viewModel.offlineDirectoryPath,
+                offlineTrackCount = offlineSnap.tracks.size,
+                offlineTotalBytes = offlineSnap.totalBytes,
                 appVersionName = appVersionName,
-                distributionFlavor = distributionFlavor,
-                isStoreManaged = isStoreManaged,
-                storeDisplayName = storeDisplayName,
+                updateState = updateState,
                 logsEntries = logsEntries,
-                onSelectThemeMode = onSelectThemeMode,
+                onSelectThemeMode = { viewModel.selectThemeMode(it) },
                 onSelectEqPreset = { preset: FfiEqPresetId -> controller.applyEqPreset(preset) },
                 onChangeEqBandGain = { idx, db -> controller.setEqBandGain(idx, db) },
                 onToggleNormalization = { controller.setLoudnessNormalization(it) },
                 onToggleCrossfade = { controller.setCrossfade(it) },
                 onSelectStreamQuality = { q: FfiStreamQuality -> controller.setStreamQuality(q) },
-                onClearOfflineStorage = onClearOfflineStorage,
-                onSignOut = onSignOut,
+                onToggleCarModeAutoOffBt = { viewModel.setCarModeAutoOffBluetooth(it) },
+                onResetTasteProfile = { viewModel.resetTasteProfile() },
+                onClearOfflineStorage = { viewModel.purgeOfflineVault() },
+                onCheckUpdates = { viewModel.checkForAppUpdates(appVersionName, appVersionCode) },
+                onDownloadUpdate = { viewModel.downloadAvailableUpdate() },
+                onInstallUpdate = { viewModel.installPreparedUpdate() },
+                onCancelUpdate = { viewModel.cancelUpdate() },
+                onSwitchAccount = {
+                    settingsSheetOpen = false
+                    onRequestSignIn(true)
+                },
+                onSignOut = {
+                    settingsSheetOpen = false
+                    viewModel.signOut()
+                },
                 onDismiss = { settingsSheetOpen = false }
             )
         }
@@ -248,14 +376,57 @@ fun SeaowMobileShell(
         if (devicesSheetOpen) {
             DevicesSheet(
                 snapshot = snapshot,
-                onSelectLocalOutput = { id ->
-                    onSelectLocalAudioOutput(id)
-                },
+                connectState = connectState,
+                onSelectLocalOutput = { id -> onSelectLocalAudioOutput(id) },
                 onSelectRemoteDevice = { deviceId ->
                     controller.transferToRemoteDevice(deviceId)
                     devicesSheetOpen = false
                 },
+                onCreatePairingCode = { viewModel.connectCoordinator.createPairingCode() },
+                onClaimPairingCode = { code -> viewModel.connectCoordinator.claimPairingCode(code) },
+                onStartTogetherRoom = { code, asLeader ->
+                    viewModel.connectCoordinator.startTogetherRoom(code, asLeader, accountName)
+                },
+                onLeaveTogetherRoom = { viewModel.connectCoordinator.leaveTogetherRoom() },
                 onDismiss = { devicesSheetOpen = false }
+            )
+        }
+
+        overflowTrack?.let { tr ->
+            TrackOverflowSheet(
+                track = tr,
+                onPlayNext = { viewModel.playNextTrack(it) },
+                onAddToQueue = { viewModel.enqueueTrack(it) },
+                onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
+                onToggleLike = { viewModel.toggleLikeTrack(it) },
+                onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                onGoToAlbum = tr.albumId?.let {
+                    { aid, title ->
+                        nowPlayingExpanded = false
+                        viewModel.openCollection("album", aid, title, tr.artist, tr.coverUrl)
+                    }
+                },
+                onGoToArtist = tr.artistId?.let {
+                    { artistId, name ->
+                        nowPlayingExpanded = false
+                        viewModel.openArtist(artistId, name, tr.coverUrl)
+                    }
+                },
+                onDismiss = { viewModel.closeTrackOverflow() }
+            )
+        }
+
+        playlistPicker?.let { picker ->
+            PlaylistPickerSheet(
+                state = picker,
+                onToggleChoice = { pid, contains -> viewModel.toggleTrackInPlaylistChoice(pid, contains) },
+                onCreatePlaylistAndAdd = { title ->
+                    viewModel.createPlaylist(title) { newId ->
+                        viewModel.toggleTrackInPlaylistChoice(newId, currentlyContains = false)
+                        viewModel.closePlaylistPicker()
+                    }
+                },
+                onDismiss = { viewModel.closePlaylistPicker() }
             )
         }
     }
@@ -288,6 +459,7 @@ private fun FloatingMiniPlayerCapsule(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TrackCoverTile(
+                coverUrl = track.cover,
                 hue = track.hue,
                 isCurrentTrack = true,
                 isPlaying = snapshot.playing,
@@ -320,43 +492,30 @@ private fun FloatingMiniPlayerCapsule(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (snapshot.isRemoteConnectActive) {
-                            palette.accentCrimson.toComposeColor()
-                        } else {
-                            palette.inkSecondary.toComposeColor()
-                        },
+                        color = if (snapshot.isRemoteConnectActive) palette.accentCrimson.toComposeColor()
+                        else palette.inkSecondary.toComposeColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // >= 48dp touch targets matching MobilePlayerBar.svelte
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onToggleLike),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onToggleLike),
                 contentAlignment = Alignment.Center
             ) {
                 SeaowIcons.Heart(liked = track.isLiked, size = 20.dp)
             }
 
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onTogglePlayPause),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onTogglePlayPause),
                 contentAlignment = Alignment.Center
             ) {
                 SeaowIcons.PlayPause(playing = snapshot.playing, size = 22.dp)
             }
 
             Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onSkipNext),
+                modifier = Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkipNext),
                 contentAlignment = Alignment.Center
             ) {
                 SeaowIcons.Skip(forward = true, size = 20.dp)
@@ -402,10 +561,7 @@ private fun FloatingBottomNavigationCapsule(
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(capsuleShape)
-                    .background(
-                        if (selected) palette.navActivePill.toComposeColor()
-                        else Color.Transparent
-                    )
+                    .background(if (selected) palette.navActivePill.toComposeColor() else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelectTab(tab) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)

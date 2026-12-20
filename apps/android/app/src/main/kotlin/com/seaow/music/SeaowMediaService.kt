@@ -1,622 +1,373 @@
 package com.seaow.music
 
-import android.app.Notification
-import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.media.MediaDescription
-import android.media.browse.MediaBrowser
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.service.media.MediaBrowserService
 import android.util.Log
 import android.view.KeyEvent
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.seaow.music.bridge.FfiTrack
+import com.seaow.music.bridge.SeaowRuntimeHost
+import com.seaow.music.bridge.SeaowRuntimeJson
+import com.seaow.music.media.NativePlayerTrack
+import com.seaow.music.media.SeaowExoPlayerEngine
+import com.seaow.music.media.SeaowNativePlayerController
+import com.seaow.music.ui.components.stableHueForId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
- * Foreground `MediaBrowserService` keeping Seaow Music's WebAudio DSP engine, Rust stream proxy,
- * Listen Together WebSocket, Android Auto browse tree, Bluetooth AVRCP controls, and voice media
- * commands alive when the screen is off or the app is in the background.
+ * Foreground Media3 [MediaLibraryService] owning Seaow Music's [SeaowExoPlayerEngine],
+ * [MediaLibrarySession], notification (`R.drawable.ic_stat_seaow`), lockscreen controls,
+ * Bluetooth AVRCP, and Android Auto browse tree across Activity lifecycles.
  *
- * Delegates native `MediaSession` callbacks and `STATE_PAUSED` re-assertion to [SeaowMediaSessionHost],
- * notification/artwork rendering to [SeaowMediaNotification], and WakeLock/WifiLock/noisy-receiver
- * continuity to [SeaowMediaLocks].
- *
- * Critical invariants:
- * - Android AudioFocus is owned exclusively by Chromium WebView's `AudioFocusDelegateAndroid`.
- *   Never acquire a second `AUDIOFOCUS_GAIN` here.
- * - Uses `START_NOT_STICKY`, monochrome `R.drawable.ic_stat_seaow`, `stopSelf()` fallback when
- *   foreground promotion fails, and `AndroidMediaPolicy.IDLE_LOCK_GRACE_MS` (3500 ms) lock grace.
+ * Critical AudioFocus invariant:
+ * - `SeaowExoPlayerEngine`'s `ExoPlayer` (`handleAudioFocus = true`, `handleAudioBecomingNoisy = true`)
+ *   is the single clean AudioFocus owner in the entire process. Never request a second AudioFocus!
  */
-class SeaowMediaService : MediaBrowserService() {
+@UnstableApi
+class SeaowMediaService : MediaLibraryService() {
 
     companion object {
-        const val CHANNEL_ID = "seaow_playback_channel"
-        const val NOTIFICATION_ID = 1001
-
-        const val ACTION_UPDATE = "com.seaow.music.action.UPDATE"
-        const val ACTION_ACTIVE = "com.seaow.music.action.ACTIVE"
-        const val ACTION_PLAY = "com.seaow.music.action.PLAY"
-        const val ACTION_PAUSE = "com.seaow.music.action.PAUSE"
-        const val ACTION_PREVIOUS = "com.seaow.music.action.PREVIOUS"
-        const val ACTION_NEXT = "com.seaow.music.action.NEXT"
-        const val ACTION_STOP = "com.seaow.music.action.STOP"
         const val ACTION_MEDIA_BUTTON = "com.seaow.music.action.MEDIA_BUTTON"
-        const val ACTION_UPDATE_CATALOG = "com.seaow.music.action.UPDATE_CATALOG"
-
-        const val EXTRA_PAYLOAD = "payload"
-        const val EXTRA_CATALOG = "catalog"
-        const val EXTRA_ACTIVE = "active"
         const val EXTRA_STARTED_FOREGROUND = "started_foreground"
-
         private const val TAG = "SeaowMediaService"
-        private const val PREFS_SESSION = "seaow_media_session_prefs"
-        private const val KEY_LAST_PAYLOAD = "last_payload_json"
-        private const val KEY_LAST_PAYLOAD_AT = "last_payload_at"
-        internal const val PREFS_CATALOG = "seaow_media_catalog_prefs"
-        internal const val KEY_CATALOG_JSON = "catalog_json"
 
         @Volatile
-        private var activeMediaSessionKnown = false
+        private var sharedController: SeaowNativePlayerController? = null
 
-        fun hasActiveMediaSession(): Boolean = activeMediaSessionKnown
+        @Volatile
+        private var sharedEngine: SeaowExoPlayerEngine? = null
+
+        @Volatile
+        private var activeService: SeaowMediaService? = null
+
+        fun controller(): SeaowNativePlayerController =
+            sharedController ?: synchronized(this) {
+                sharedController ?: SeaowNativePlayerController().also { sharedController = it }
+            }
+
+        fun ensureEngine(context: Context): SeaowExoPlayerEngine =
+            sharedEngine ?: synchronized(this) {
+                sharedEngine ?: SeaowExoPlayerEngine(
+                    context = context.applicationContext,
+                    runtimeProvider = { runCatching { SeaowRuntimeHost.getOrOpen(context.applicationContext) }.getOrNull() },
+                    controller = controller()
+                ).also { engine ->
+                    engine.initialize()
+                    sharedEngine = engine
+                }
+            }
 
         fun hasResumableMediaSession(context: Context): Boolean {
-            if (activeMediaSessionKnown) return true
-            return try {
-                val prefs = context.getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
-                val raw = prefs.getString(KEY_LAST_PAYLOAD, null)
-                val savedAt = prefs.getLong(KEY_LAST_PAYLOAD_AT, 0L)
-                if (raw.isNullOrBlank()) return false
-                if (!AndroidMediaPolicy.isPersistedSessionFresh(savedAt, System.currentTimeMillis())) return false
-                val parsed = AndroidMediaPolicy.parseMediaPayload(raw)
-                parsed != null && parsed.title.isNotBlank()
-            } catch (_: Throwable) {
-                false
+            val snap = sharedController?.snapshot ?: return false
+            return snap.currentTrack != null || activeService != null
+        }
+
+        fun startServiceIfNeeded(context: Context) {
+            if (activeService != null) return
+            runCatching {
+                context.applicationContext.startService(Intent(context.applicationContext, SeaowMediaService::class.java))
             }
         }
     }
 
-    private lateinit var sessionHost: SeaowMediaSessionHost
-    private lateinit var notificationHelper: SeaowMediaNotification
-    private lateinit var locks: SeaowMediaLocks
-
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var inForeground = false
-    private var destroyed = false
-
-    private var currentTitle: String = ""
-    private var currentArtist: String = ""
-    private var currentAlbum: String = ""
-    private var currentCoverUrl: String? = null
-    private var currentArtwork: Bitmap? = null
-    private var currentDurationMs: Long = 0L
-    private var currentPositionMs: Long = 0L
-    private var isPlaying: Boolean = false
-    private var isBuffering: Boolean = false
-    private var currentPayload: AndroidMediaPolicy.MediaPayload? = null
-    private var mediaCatalog: AndroidMediaPolicy.MediaCatalog = AndroidMediaPolicy.MediaCatalog()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var mediaLibrarySession: MediaLibrarySession? = null
+    private lateinit var engine: SeaowExoPlayerEngine
+    private lateinit var locks: SeaowMediaLocks
+    @Volatile private var destroyed = false
 
     override fun onCreate() {
         super.onCreate()
-        notificationHelper = SeaowMediaNotification(this, mainHandler)
-        notificationHelper.createNotificationChannel()
+        activeService = this
+        engine = ensureEngine(applicationContext)
+        val player = engine.initialize()
+
         locks = SeaowMediaLocks(
             context = this,
             mainHandler = mainHandler,
             isServiceDestroyed = { destroyed },
-            isPlaybackBusy = { isPlaying || isBuffering },
-            isPlayingNow = { isPlaying },
-            onBecomingNoisy = { MainActivity.dispatchMediaAction("pause") }
+            isPlaybackBusy = { engine.controller.snapshot.playing || engine.controller.snapshot.buffering },
+            isPlayingNow = { engine.controller.snapshot.playing },
+            onBecomingNoisy = { engine.controller.pause() }
         )
-        loadPersistedCatalog()
-        sessionHost = SeaowMediaSessionHost(
-            context = this,
-            mainHandler = mainHandler,
-            callbacks = object : SeaowMediaSessionHost.Callbacks {
-                override fun isDestroyed(): Boolean = destroyed
-                override fun isPlaying(): Boolean = isPlaying
-                override fun isBuffering(): Boolean = isBuffering
-                override fun hasActiveTrack(): Boolean = currentPayload != null && currentTitle.isNotBlank()
-                override fun currentPositionMs(): Long = currentPositionMs
-                override fun restorePersistedSessionIfNeeded() = restorePersistedSessionIfAvailable()
-                override fun onTransportAction(action: String, extraPayload: String?) =
-                    handleSessionTransportAction(action, extraPayload)
-
-                override fun onSeekTo(posMs: Long) {
-                    MainActivity.dispatchMediaAction(
-                        action = "seek",
-                        seekSeconds = posMs.toDouble() / 1000.0,
-                        hasActiveSession = currentPayload != null && currentTitle.isNotBlank()
-                    )
-                }
-
-                override fun onStop() {
-                    MainActivity.dispatchMediaAction("stop", hasActiveSession = false)
-                }
-            }
-        )
-        sessionHost.sessionToken?.let { token ->
-            setSessionToken(token)
-        }
-        sessionHost.publishQueue(mediaCatalog.queue)
-        restorePersistedSessionIfAvailable()
-    }
-
-    override fun onGetRoot(
-        clientPackageName: String,
-        clientUid: Int,
-        rootHints: Bundle?
-    ): BrowserRoot? {
-        if (!AndroidMediaPolicy.isAllowedMediaBrowserClient(clientPackageName, clientUid, applicationInfo.uid)) {
-            Log.w(TAG, "Rejected MediaBrowserService root request from untrusted client=$clientPackageName uid=$clientUid")
-            return null
-        }
-        val extras = Bundle().apply {
-            putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true)
-            putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1)
-            putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1)
-            putBoolean("android.media.browse.SEARCH_SUPPORTED", true)
-        }
-        return BrowserRoot(AndroidMediaPolicy.BROWSE_ROOT_ID, extras)
-    }
-
-    override fun onLoadChildren(
-        parentId: String,
-        result: Result<MutableList<MediaBrowser.MediaItem>>
-    ) {
-        val items = mutableListOf<MediaBrowser.MediaItem>()
-        when (parentId) {
-            AndroidMediaPolicy.BROWSE_ROOT_ID -> {
-                items.add(browsableFolderItem(AndroidMediaPolicy.BROWSE_LIKED_ID, "Titres aimés", "Vos coups de cœur"))
-                items.add(browsableFolderItem(AndroidMediaPolicy.BROWSE_PLAYLISTS_ID, "Playlists", "Votre bibliothèque"))
-                items.add(browsableFolderItem(AndroidMediaPolicy.BROWSE_DOWNLOADS_ID, "Hors-ligne", "Titres téléchargés"))
-                items.add(browsableFolderItem(AndroidMediaPolicy.BROWSE_RECENT_ID, "Écoutés récemment", "Historique"))
-                items.add(browsableFolderItem(AndroidMediaPolicy.BROWSE_QUEUE_ID, "File d'attente", "À suivre"))
-            }
-            AndroidMediaPolicy.BROWSE_LIKED_ID -> mediaCatalog.liked.forEach { items.add(catalogItemToMediaItem(it)) }
-            AndroidMediaPolicy.BROWSE_PLAYLISTS_ID -> mediaCatalog.playlists.forEach { items.add(catalogItemToMediaItem(it)) }
-            AndroidMediaPolicy.BROWSE_DOWNLOADS_ID -> mediaCatalog.downloads.forEach { items.add(catalogItemToMediaItem(it)) }
-            AndroidMediaPolicy.BROWSE_RECENT_ID -> mediaCatalog.recent.forEach { items.add(catalogItemToMediaItem(it)) }
-            AndroidMediaPolicy.BROWSE_QUEUE_ID -> mediaCatalog.queue.forEach { items.add(catalogItemToMediaItem(it)) }
-        }
-        result.sendResult(items)
-    }
-
-    private fun browsableFolderItem(mediaId: String, title: String, subtitle: String): MediaBrowser.MediaItem {
-        val desc = MediaDescription.Builder()
-            .setMediaId(mediaId)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .build()
-        return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE)
-    }
-
-    private fun catalogItemToMediaItem(item: AndroidMediaPolicy.CatalogItem): MediaBrowser.MediaItem {
-        val builder = MediaDescription.Builder()
-            .setMediaId(item.mediaId)
-            .setTitle(item.title)
-            .setSubtitle(item.subtitle)
-        if (!item.cover.isNullOrBlank() && AndroidArtworkPolicy.isAllowedUrl(item.cover)) {
-            runCatching { builder.setIconUri(Uri.parse(item.cover)) }
-        }
-        val flags = if (item.browsable) MediaBrowser.MediaItem.FLAG_BROWSABLE else MediaBrowser.MediaItem.FLAG_PLAYABLE
-        return MediaBrowser.MediaItem(builder.build(), flags)
-    }
-
-    private fun persistSessionPayload(rawJson: String) {
-        runCatching {
-            getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_LAST_PAYLOAD, rawJson)
-                .putLong(KEY_LAST_PAYLOAD_AT, System.currentTimeMillis())
-                .apply()
-        }
-    }
-
-    private fun clearPersistedSessionPayload() {
-        runCatching {
-            getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
-                .edit()
-                .remove(KEY_LAST_PAYLOAD)
-                .remove(KEY_LAST_PAYLOAD_AT)
-                .apply()
-        }
-    }
-
-    private fun restorePersistedSessionIfAvailable() {
-        if (currentPayload != null && currentTitle.isNotBlank()) return
-        try {
-            val prefs = getSharedPreferences(PREFS_SESSION, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_LAST_PAYLOAD, null) ?: return
-            val savedAt = prefs.getLong(KEY_LAST_PAYLOAD_AT, 0L)
-            if (!AndroidMediaPolicy.isPersistedSessionFresh(savedAt, System.currentTimeMillis())) return
-            val parsed = AndroidMediaPolicy.parseMediaPayload(raw) ?: return
-            if (parsed.title.isBlank()) return
-            val pausedCopy = parsed.copy(playing = false, buffering = false)
-            currentPayload = pausedCopy
-            currentTitle = pausedCopy.title
-            currentArtist = pausedCopy.artist
-            currentAlbum = pausedCopy.album
-            currentDurationMs = (pausedCopy.durationSec * 1000.0).toLong().coerceAtLeast(0L)
-            currentPositionMs = (pausedCopy.positionSec * 1000.0).toLong().coerceAtLeast(0L)
-            isPlaying = false
-            isBuffering = false
-            activeMediaSessionKnown = true
-            sessionHost.publishRestoredPausedSession(currentTitle, currentArtist, currentAlbum, currentDurationMs)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun loadPersistedCatalog() {
-        try {
-            val raw = getSharedPreferences(PREFS_CATALOG, Context.MODE_PRIVATE)
-                .getString(KEY_CATALOG_JSON, null)
-            if (!raw.isNullOrBlank()) {
-                mediaCatalog = AndroidMediaPolicy.parseMediaCatalog(raw)
-            }
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun updateCatalog(rawJson: String?) {
-        if (rawJson.isNullOrBlank()) return
-        mediaCatalog = AndroidMediaPolicy.parseMediaCatalog(rawJson)
-        runCatching {
-            getSharedPreferences(PREFS_CATALOG, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_CATALOG_JSON, rawJson)
-                .apply()
-        }
-        sessionHost.publishQueue(mediaCatalog.queue)
-        runCatching {
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_ROOT_ID)
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_LIKED_ID)
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_PLAYLISTS_ID)
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_DOWNLOADS_ID)
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_RECENT_ID)
-            notifyChildrenChanged(AndroidMediaPolicy.BROWSE_QUEUE_ID)
-        }
-    }
-
-    private fun ensureActivityAwakeForMediaWake(action: String, extraPayload: String? = null) {
-        if (MainActivity.isActivityAlive()) return
-        runCatching {
-            val launch = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra(MainActivity.EXTRA_WAKE_MEDIA_ACTION, action)
-                if (!extraPayload.isNullOrBlank()) {
-                    putExtra(MainActivity.EXTRA_WAKE_MEDIA_PAYLOAD, extraPayload)
-                }
-            }
-            startActivity(launch)
-        }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val startedForeground = intent.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false)
-        when (intent.action) {
-            ACTION_UPDATE -> handleActionUpdate(intent, startedForeground)
-            ACTION_UPDATE_CATALOG -> {
-                updateCatalog(intent.getStringExtra(EXTRA_CATALOG))
-                if (!inForeground && !isPlaying && !isBuffering && !activeMediaSessionKnown) {
-                    stopSelf(startId)
-                }
-            }
-            ACTION_ACTIVE -> handleActionActive(intent, startedForeground)
-            ACTION_PLAY, ACTION_PAUSE, ACTION_PREVIOUS, ACTION_NEXT, ACTION_MEDIA_BUTTON -> {
-                handleActionTransportCommand(intent, startedForeground)
-            }
-            ACTION_STOP -> {
-                sessionHost.cancelPauseReassert()
-                currentPayload = null
-                isPlaying = false
-                isBuffering = false
-                activeMediaSessionKnown = false
-                clearPersistedSessionPayload()
-                MainActivity.dispatchMediaAction("stop", hasActiveSession = false)
-                stopPlaybackForeground()
-                stopSelf()
-            }
-        }
-        return START_NOT_STICKY
-    }
-
-    private fun handleActionUpdate(intent: Intent, startedForeground: Boolean) {
-        val json = intent.getStringExtra(EXTRA_PAYLOAD)
-        val payload = AndroidMediaPolicy.parseMediaPayload(json)
-        // Guarantee foreground promotion before any further processing on Android 12+
-        if (AndroidMediaPolicy.shouldPromoteForeground(payload, inForeground, startedForeground)) {
-            startForegroundSafe(notificationHelper.buildFallbackNotification())
-            if (AndroidMediaPolicy.shouldStopAfterFailedForegroundPromotion(startedForeground, inForeground)) {
-                stopSelf()
-                return
-            }
-        }
-        if (payload != null) {
-            if (!json.isNullOrBlank() && payload.title.isNotBlank()) {
-                persistSessionPayload(json)
-            } else if (payload.title.isBlank()) {
-                clearPersistedSessionPayload()
-            }
-            applyMediaUpdate(payload)
-        } else if (!inForeground) {
-            stopSelf()
-        } else if (startedForeground) {
-            stopPlaybackForeground()
-            stopSelf()
-        }
-    }
-
-    private fun handleActionActive(intent: Intent, startedForeground: Boolean) {
-        val active = intent.getBooleanExtra(EXTRA_ACTIVE, false)
-        if (active) {
-            if (!inForeground && startedForeground) {
-                startForegroundSafe(notificationHelper.buildFallbackNotification())
-                if (AndroidMediaPolicy.shouldStopAfterFailedForegroundPromotion(startedForeground, inForeground)) {
-                    stopSelf()
-                    return
-                }
-            }
-            locks.cancelGraceLockRelease()
-            locks.acquireLocks()
-        } else {
-            locks.cancelGraceLockRelease()
-            locks.releaseLocks()
-            if (!inForeground) {
-                stopSelf()
-            }
-        }
-    }
-
-    private fun handleActionTransportCommand(intent: Intent, startedForeground: Boolean) {
-        if (currentPayload == null || currentTitle.isBlank()) {
-            restorePersistedSessionIfAvailable()
-        }
-        if (currentPayload == null || currentTitle.isBlank()) {
-            activeMediaSessionKnown = false
-            if (AndroidMediaPolicy.shouldPromoteFallbackBeforeIdleStop(startedForeground, inForeground)) {
-                startForegroundSafe(notificationHelper.buildFallbackNotification())
-                if (AndroidMediaPolicy.shouldStopAfterFailedForegroundPromotion(startedForeground, inForeground)) {
-                    stopSelf()
-                    return
-                }
-            }
-            if (inForeground) {
-                stopPlaybackForeground()
-            }
-            stopSelf()
-            return
-        }
-        val wasInForeground = inForeground
-        if (!wasInForeground) {
-            startForegroundSafe(notificationHelper.buildFallbackNotification())
-            if (AndroidMediaPolicy.shouldStopAfterFailedForegroundPromotion(startedForeground, inForeground)) {
-                stopSelf()
-                return
-            }
-        }
-        val actionToDispatch = when (intent.action) {
-            ACTION_PLAY -> "play"
-            ACTION_PAUSE -> "pause"
-            ACTION_PREVIOUS -> "previous"
-            ACTION_NEXT -> "next"
-            ACTION_MEDIA_BUTTON -> {
-                val keyEvent = SeaowMediaSessionHost.extractKeyEvent(intent)
-                val resolved = if (keyEvent != null &&
-                    keyEvent.action == KeyEvent.ACTION_DOWN &&
-                    keyEvent.repeatCount == 0
-                ) {
-                    AndroidMediaPolicy.resolveMediaButtonAction(keyEvent.keyCode, isPlaying)
-                } else {
-                    null
-                }
-                if (resolved == null) {
-                    when (
-                        AndroidMediaPolicy.decideInvalidMediaButtonCleanup(
-                            wasInForeground = wasInForeground,
-                            hasActivePayload = currentPayload != null && currentTitle.isNotBlank()
-                        )
-                    ) {
-                        AndroidMediaPolicy.InvalidMediaButtonAction.STOP_AND_REMOVE_FOREGROUND -> {
-                            stopPlaybackForeground()
-                            stopSelf()
-                        }
-                        AndroidMediaPolicy.InvalidMediaButtonAction.REPUBLISH_SESSION_NOTIFICATION -> {
-                            publishSessionAndNotification()
-                        }
-                        AndroidMediaPolicy.InvalidMediaButtonAction.KEEP_AS_IS -> {}
-                    }
-                    return
-                }
-                resolved
-            }
-            else -> return
-        }
-        locks.acquireLocks()
-        if (AndroidMediaPolicy.isWakeMediaAction(actionToDispatch)) {
-            locks.registerNoisyReceiver()
-            ensureActivityAwakeForMediaWake(actionToDispatch)
-        }
-        MainActivity.dispatchMediaAction(
-            action = actionToDispatch,
-            hasActiveSession = true
-        )
-    }
-
-    private fun stopPlaybackForeground() {
-        if (::locks.isInitialized) {
-            locks.unregisterNoisyReceiver()
-            locks.releaseLocks()
-        }
-        if (inForeground) {
-            inForeground = false
-            try {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun startForegroundSafe(notification: Notification) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-            inForeground = true
-        } catch (err: Throwable) {
-            inForeground = false
-            Log.w(TAG, "startForeground(${err.javaClass.simpleName}) failed: ${err.message}", err)
-        }
-    }
-
-    private fun handleSessionTransportAction(action: String, extraPayload: String? = null) {
-        val isCatalogOrVoiceAction = action == "play_media_id" || action == "play_search" || action == "queue_index"
-        if (!isCatalogOrVoiceAction && (currentPayload == null || currentTitle.isBlank()) && action != "stop") {
-            restorePersistedSessionIfAvailable()
-        }
-        if (!isCatalogOrVoiceAction && (currentPayload == null || currentTitle.isBlank()) && action != "stop") {
-            return
-        }
-        if (AndroidMediaPolicy.isWakeMediaAction(action)) {
-            if (!inForeground) {
-                startForegroundSafe(notificationHelper.buildFallbackNotification())
-            }
-            locks.acquireLocks()
-            locks.registerNoisyReceiver()
-            ensureActivityAwakeForMediaWake(action, extraPayload)
-        } else if (action == "pause") {
-            locks.acquireLocks()
-        }
-        MainActivity.dispatchMediaAction(
-            action = action,
-            extraPayload = extraPayload,
-            hasActiveSession = isCatalogOrVoiceAction || (currentPayload != null && currentTitle.isNotBlank())
-        )
-    }
-
-    private fun applyMediaUpdate(payload: AndroidMediaPolicy.MediaPayload) {
-        try {
-            currentTitle = payload.title
-            currentArtist = payload.artist
-            currentAlbum = payload.album
-            currentDurationMs = (payload.durationSec * 1000.0).toLong().coerceAtLeast(0L)
-            currentPositionMs = (payload.positionSec * 1000.0).toLong().coerceAtLeast(0L)
-            isPlaying = payload.playing
-            isBuffering = payload.buffering
-
-            when (AndroidMediaPolicy.decideLockTransition(payload.playing, payload.title.isNotBlank(), payload.buffering)) {
-                AndroidMediaPolicy.LockTransition.RELEASE_NOW -> {
-                    currentPayload = null
-                    activeMediaSessionKnown = false
-                    isPlaying = false
-                    isBuffering = false
-                    currentCoverUrl = null
-                    currentArtwork = null
-                    notificationHelper.cancelPendingArtwork()
-                    sessionHost.clearSession()
-                    stopPlaybackForeground()
-                    return
-                }
+        engine.onPlaybackBusyChanged = { playing, buffering ->
+            when (AndroidMediaPolicy.decideLockTransition(
+                playing = playing,
+                hasTitle = engine.controller.snapshot.currentTrack != null,
+                buffering = buffering
+            )) {
                 AndroidMediaPolicy.LockTransition.ACQUIRE -> {
-                    currentPayload = payload
-                    activeMediaSessionKnown = true
                     locks.acquireLocks()
                     locks.registerNoisyReceiver()
                 }
-                AndroidMediaPolicy.LockTransition.HOLD_IN_GRACE -> {
-                    currentPayload = payload
-                    activeMediaSessionKnown = true
-                    // Keep WakeLock/WifiLock alive through transient track swaps, pauses, or stalls
-                    // until IDLE_LOCK_GRACE_MS elapses (aligned with webAudioEngine's PLAYBACK_IDLE_GRACE_MS).
-                    locks.scheduleGraceLockRelease()
+                AndroidMediaPolicy.LockTransition.HOLD_IN_GRACE -> locks.scheduleGraceLockRelease()
+                AndroidMediaPolicy.LockTransition.RELEASE_NOW -> {
+                    locks.unregisterNoisyReceiver()
+                    locks.releaseLocks()
                 }
             }
+        }
 
-            if (payload.cover != currentCoverUrl) {
-                notificationHelper.cancelPendingArtwork()
-                currentCoverUrl = payload.cover
-                currentArtwork = null
-                val coverUrl = payload.cover
-                if (!coverUrl.isNullOrBlank() && AndroidArtworkPolicy.isAllowedUrl(coverUrl)) {
-                    notificationHelper.fetchArtworkAsync(coverUrl) { fetchedUrl, bmp ->
-                        if (!destroyed && fetchedUrl == currentCoverUrl && currentTitle.isNotBlank()) {
-                            currentArtwork = bmp
-                            publishSessionAndNotification()
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                }
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId("seaow_playback_channel")
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_stat_seaow)
             }
+        setMediaNotificationProvider(notificationProvider)
 
-            publishSessionAndNotification()
-        } catch (err: Throwable) {
-            Log.w(TAG, "applyMediaUpdate failed: ${err.message}", err)
-            if (currentTitle.isBlank()) {
-                stopPlaybackForeground()
-            }
+        val sessionIntent = PendingIntent.getActivity(
+            this,
+            1001,
+            Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        mediaLibrarySession = MediaLibrarySession.Builder(this, player, SeaowLibraryCallback())
+            .setId("seaow_native_media_session")
+            .setSessionActivity(sessionIntent)
+            .build()
+
+        AndroidMediaDispatch.setMediaActionListener { ev ->
+            mainHandler.post { handleNativeMediaAction(ev) }
         }
     }
 
-    private fun publishSessionAndNotification() {
-        val session = sessionHost.publishMetadataAndState(
-            title = currentTitle,
-            artist = currentArtist,
-            album = currentAlbum,
-            durationMs = currentDurationMs,
-            coverUrl = currentCoverUrl,
-            artwork = currentArtwork,
-            playing = isPlaying,
-            buffering = isBuffering
-        ) ?: return
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        if (!AndroidMediaPolicy.isAllowedMediaBrowserClient(
+                controllerInfo.packageName,
+                controllerInfo.uid,
+                applicationInfo.uid
+            )
+        ) {
+            Log.w(TAG, "Rejected untrusted MediaLibraryService client=${controllerInfo.packageName}")
+            return null
+        }
+        return mediaLibrarySession
+    }
 
-        val notification = notificationHelper.buildPlaybackNotification(
-            session = session,
-            title = currentTitle,
-            artist = currentArtist,
-            album = currentAlbum,
-            isPlaying = isPlaying,
-            artwork = currentArtwork
-        )
-        if (isPlaying || isBuffering || inForeground) {
-            startForegroundSafe(notification)
-        } else {
-            try {
-                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
-            } catch (err: Throwable) {
-                Log.w(TAG, "Notification update failed: ${err.message}", err)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_MEDIA_BUTTON) {
+            val keyEvent = extractKeyEvent(intent)
+            if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                engine.controller.handleHardwareMediaButton(keyEvent.keyCode)
             }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val snap = engine.controller.snapshot
+        if (!snap.playing && !snap.buffering) {
+            stopSelf()
         }
     }
 
     override fun onDestroy() {
         destroyed = true
-        currentPayload = null
-        activeMediaSessionKnown = false
+        if (activeService === this) activeService = null
+        AndroidMediaDispatch.setMediaActionListener(null)
+        engine.onPlaybackBusyChanged = null
+        if (::locks.isInitialized) {
+            locks.unregisterNoisyReceiver()
+            locks.releaseLocks()
+        }
+        mediaLibrarySession?.release()
+        mediaLibrarySession = null
+        serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        stopPlaybackForeground()
-        if (::sessionHost.isInitialized) {
-            sessionHost.release()
-        }
-        if (::notificationHelper.isInitialized) {
-            notificationHelper.shutdown()
-        }
         super.onDestroy()
     }
+
+    private fun handleNativeMediaAction(ev: AndroidMediaDispatch.NativeMediaAction) {
+        when (ev.action) {
+            "play" -> engine.controller.play()
+            "pause" -> engine.controller.pause()
+            "next" -> engine.controller.next(autoTriggered = false)
+            "previous" -> engine.controller.previous()
+            "seek" -> ev.seekSeconds?.let { engine.controller.seekToSeconds(it) }
+            "stop" -> engine.controller.pause()
+            "queue_index" -> ev.extraPayload?.toIntOrNull()?.let { engine.controller.playTrackAt(it) }
+            "play_media_id" -> ev.extraPayload?.let { playFromMediaIdAsync(it) }
+            "play_search" -> ev.extraPayload?.let { playFromSearchAsync(it) }
+        }
+    }
+
+    private fun playFromMediaIdAsync(mediaId: String) {
+        val trimmed = mediaId.trim()
+        if (trimmed.isEmpty()) return
+        val existingIdx = engine.controller.snapshot.queue.indexOfFirst { it.id == trimmed }
+        if (existingIdx >= 0) {
+            engine.controller.playTrackAt(existingIdx)
+            return
+        }
+        serviceScope.launch {
+            val rt = runCatching { SeaowRuntimeHost.getOrOpen(applicationContext) }.getOrNull() ?: return@launch
+            val offlineSnap = runCatching { SeaowRuntimeJson.parseOfflineSnapshotJson(rt.offlineSnapshotJson()) }.getOrNull()
+            val offlineMatch = offlineSnap?.tracks?.firstOrNull { it.entry.id == trimmed }
+            if (offlineMatch != null) {
+                val track = offlineMatch.entry.toNativeTrack(
+                    offlinePath = "${AndroidStoragePaths.offlineDir(filesDir).absolutePath}/tracks/${offlineMatch.entry.id}.seao"
+                )
+                mainHandler.post { engine.controller.setQueue(listOf(track), 0, autoPlay = true) }
+                return@launch
+            }
+            val playlistTracks = runCatching {
+                SeaowRuntimeJson.parseEntriesJson(rt.playlistTracksJson(trimmed, "fr"))
+            }.getOrNull().orEmpty()
+            if (playlistTracks.isNotEmpty()) {
+                val tracks = playlistTracks.map { it.toNativeTrack() }
+                mainHandler.post { engine.controller.setQueue(tracks, 0, autoPlay = true) }
+            }
+        }
+    }
+
+    private fun playFromSearchAsync(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        serviceScope.launch {
+            val rt = runCatching { SeaowRuntimeHost.getOrOpen(applicationContext) }.getOrNull() ?: return@launch
+            val res = runCatching { SeaowRuntimeJson.parseSearchResultsJson(rt.searchJson(q, "fr")) }.getOrNull() ?: return@launch
+            val tracks = buildList {
+                res.top?.takeIf { it.kind == com.seaow.music.bridge.FfiItemKind.TRACK }?.let { add(it.toNativeTrack()) }
+                res.items.filter { it.kind == com.seaow.music.bridge.FfiItemKind.TRACK }.forEach { add(it.toNativeTrack()) }
+            }.distinctBy { it.id }
+            if (tracks.isNotEmpty()) {
+                mainHandler.post { engine.controller.setQueue(tracks, 0, autoPlay = true) }
+            }
+        }
+    }
+
+    private inner class SeaowLibraryCallback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val rootItem = MediaItem.Builder()
+                .setMediaId(AndroidMediaPolicy.BROWSE_ROOT_ID)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setIsBrowsable(true)
+                        .setIsPlayable(false)
+                        .setTitle("Bibliothèque")
+                        .build()
+                )
+                .build()
+            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val items = when (parentId) {
+                AndroidMediaPolicy.BROWSE_ROOT_ID -> listOf(
+                    folderMediaItem(AndroidMediaPolicy.BROWSE_LIKED_ID, "Titres aimés"),
+                    folderMediaItem(AndroidMediaPolicy.BROWSE_DOWNLOADS_ID, "Hors-ligne"),
+                    folderMediaItem(AndroidMediaPolicy.BROWSE_QUEUE_ID, "File d'attente")
+                )
+                AndroidMediaPolicy.BROWSE_QUEUE_ID -> engine.controller.snapshot.queue.map { tr ->
+                    playableMediaItem(tr.id, tr.title, tr.artist, tr.cover)
+                }
+                AndroidMediaPolicy.BROWSE_DOWNLOADS_ID -> {
+                    val rt = SeaowRuntimeHost.getOrNull()
+                    val offline = rt?.let {
+                        runCatching { SeaowRuntimeJson.parseOfflineSnapshotJson(it.offlineSnapshotJson()) }.getOrNull()
+                    }
+                    offline?.tracks?.map { tr ->
+                        playableMediaItem(tr.entry.id, tr.entry.title, tr.entry.artist, tr.entry.cover)
+                    }.orEmpty()
+                }
+                else -> emptyList()
+            }
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val firstId = mediaItems.firstOrNull()?.mediaId
+            if (!firstId.isNullOrBlank()) {
+                playFromMediaIdAsync(firstId)
+            }
+            return Futures.immediateFuture(mediaItems)
+        }
+    }
+
+    private fun folderMediaItem(id: String, title: String): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .setTitle(title)
+                .build()
+        )
+        .build()
+
+    private fun playableMediaItem(id: String, title: String, artist: String, cover: String?): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setTitle(title)
+                .setArtist(artist)
+                .setArtworkUri(cover?.takeIf { AndroidArtworkPolicy.isAllowedUrl(it) }?.let(Uri::parse))
+                .build()
+        )
+        .build()
+
+    private fun extractKeyEvent(intent: Intent): KeyEvent? = runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+    }.getOrNull()
+
+    private fun FfiTrack.toNativeTrack(offlinePath: String? = null): NativePlayerTrack = NativePlayerTrack(
+        id = id,
+        title = title,
+        artist = artist.ifBlank { subtitle },
+        album = album,
+        cover = cover,
+        durationSeconds = durationSeconds.toInt(),
+        hue = stableHueForId(id),
+        offlineSeaoPath = offlinePath,
+        artistId = artistId,
+        albumId = albumId,
+        setVideoId = setVideoId
+    )
 }

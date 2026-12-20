@@ -63,13 +63,14 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground MediaBrowserService for screen-off audio, lockscreen controls, Android Auto, Bluetooth AVRCP & voice commands -->
+        <!-- Foreground Media3 MediaLibraryService owning ExoPlayer, AudioFocus, lockscreen controls, Android Auto, Bluetooth AVRCP & voice commands -->
         <service
             android:name=".SeaowMediaService"
             android:enabled="true"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>

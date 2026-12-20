@@ -16,7 +16,7 @@ import com.seaow.music.bridge.SeaowCoreBridge
 /**
  * Pure-Kotlin native player state machine, 10-band EQ synchronization, output routing model
  * (**`SORTIE AUDIO`** vs **`AUTRES APPAREILS`**), hardware media-button integration, and 64 KiB
- * `.seao` v2 RAM-only chunked reader for Seaow Music Native Android (Tier B).
+ * `.seao` v2 RAM-only chunked reader for Seaow Music Pure Native Android.
  *
  * Invariants:
  * - **100% Hardware Volume**: [SeaowPlayerSnapshot.UNITY_PLAYER_VOLUME] (`1.0f`) is constant;
@@ -86,7 +86,10 @@ data class NativePlayerTrack(
     val streamUrl: String? = null,
     val offlineSeaoPath: String? = null,
     val isLiked: Boolean = false,
-    val isInPlaylist: Boolean = false
+    val isInPlaylist: Boolean = false,
+    val artistId: String? = null,
+    val albumId: String? = null,
+    val setVideoId: String? = null
 ) {
     val isDownloadedOffline: Boolean get() = !offlineSeaoPath.isNullOrBlank()
 }
@@ -165,6 +168,15 @@ class SeaowNativePlayerController(
 ) {
     private val listeners = ArrayList<(SeaowPlayerSnapshot) -> Unit>()
 
+    /** Invoked synchronously whenever the user or transport explicitly seeks (including restart/repeat-one). */
+    var onSeekRequested: ((Double) -> Unit)? = null
+
+    /** Invoked on track transitions so TasteEngine can classify Completed / LateSkip / FastSkip / Replayed. */
+    var onTrackTransition: ((previous: NativePlayerTrack, listenedSec: Double, completedNaturally: Boolean, isReplay: Boolean) -> Unit)? = null
+
+    /** Invoked whenever Connect emits a wire command envelope to be sent over the live WebSocket. */
+    var onConnectCommandReady: ((String) -> Unit)? = null
+
     var snapshot: SeaowPlayerSnapshot = buildInitialSnapshot()
         private set
 
@@ -189,7 +201,7 @@ class SeaowNativePlayerController(
 
     private fun publish(next: SeaowPlayerSnapshot) {
         snapshot = next
-        listeners.forEach { it(next) }
+        listeners.toList().forEach { it(next) }
     }
 
     // --- Queue & Transport Controls ---
@@ -215,23 +227,61 @@ class SeaowNativePlayerController(
                 queue = tracks,
                 currentIndex = safeIdx,
                 playing = autoPlay && !snapshot.isRemoteConnectActive,
+                buffering = autoPlay && !snapshot.isRemoteConnectActive,
                 positionSeconds = 0.0,
                 durationSeconds = active.durationSeconds.coerceAtLeast(0).toDouble()
             )
         )
     }
 
-    fun playTrackAt(index: Int) {
+    fun playTrackAt(index: Int, completedNaturally: Boolean = false) {
         if (index !in snapshot.queue.indices) return
+        val prevTrack = snapshot.currentTrack
+        val prevPos = snapshot.positionSeconds
+        val isSameTrack = prevTrack != null && index == snapshot.currentIndex
+        if (prevTrack != null && (prevPos > 0.5 || completedNaturally)) {
+            onTrackTransition?.invoke(prevTrack, prevPos, completedNaturally, isSameTrack)
+        }
         val active = snapshot.queue[index]
         publish(
             snapshot.copy(
                 currentIndex = index,
                 playing = !snapshot.isRemoteConnectActive,
+                buffering = !snapshot.isRemoteConnectActive && !isSameTrack,
                 positionSeconds = 0.0,
                 durationSeconds = active.durationSeconds.coerceAtLeast(0).toDouble()
             )
         )
+        if (isSameTrack) {
+            onSeekRequested?.invoke(0.0)
+        }
+    }
+
+    fun playNextInQueue(track: NativePlayerTrack) {
+        val q = snapshot.queue.toMutableList()
+        if (q.isEmpty()) {
+            setQueue(listOf(track), 0, autoPlay = true)
+            return
+        }
+        val insertIdx = (snapshot.currentIndex + 1).coerceAtMost(q.size)
+        q.add(insertIdx, track)
+        publish(snapshot.copy(queue = q))
+    }
+
+    fun enqueueTrack(track: NativePlayerTrack) {
+        val q = snapshot.queue.toMutableList()
+        if (q.isEmpty()) {
+            setQueue(listOf(track), 0, autoPlay = true)
+            return
+        }
+        q.add(track)
+        publish(snapshot.copy(queue = q))
+    }
+
+    fun replaceUpcomingTracks(upcoming: List<NativePlayerTrack>) {
+        val current = snapshot.currentTrack ?: return
+        val prefix = snapshot.queue.subList(0, (snapshot.currentIndex + 1).coerceAtMost(snapshot.queue.size))
+        publish(snapshot.copy(queue = prefix + upcoming.filter { it.id != current.id }))
     }
 
     fun play() {
@@ -263,15 +313,18 @@ class SeaowNativePlayerController(
             return
         }
         if (autoTriggered && snapshot.repeatMode == NativeRepeatMode.ONE) {
+            snapshot.currentTrack?.let { onTrackTransition?.invoke(it, snapshot.positionSeconds, true, true) }
             publish(snapshot.copy(positionSeconds = 0.0, playing = true))
+            onSeekRequested?.invoke(0.0)
             return
         }
         val nextIdx = snapshot.currentIndex + 1
         if (nextIdx < q.size) {
-            playTrackAt(nextIdx)
+            playTrackAt(nextIdx, completedNaturally = autoTriggered)
         } else if (snapshot.repeatMode == NativeRepeatMode.ALL || !autoTriggered) {
-            playTrackAt(0)
+            playTrackAt(0, completedNaturally = autoTriggered)
         } else {
+            snapshot.currentTrack?.let { onTrackTransition?.invoke(it, snapshot.durationSeconds, true, false) }
             publish(snapshot.copy(playing = false, positionSeconds = snapshot.durationSeconds))
         }
     }
@@ -284,11 +337,13 @@ class SeaowNativePlayerController(
             return
         }
         if (snapshot.positionSeconds > 3.5) {
+            snapshot.currentTrack?.let { onTrackTransition?.invoke(it, snapshot.positionSeconds, false, true) }
             publish(snapshot.copy(positionSeconds = 0.0))
+            onSeekRequested?.invoke(0.0)
             return
         }
         val prevIdx = if (snapshot.currentIndex > 0) snapshot.currentIndex - 1 else q.lastIndex
-        playTrackAt(prevIdx)
+        playTrackAt(prevIdx, completedNaturally = false)
     }
 
     fun seekToSeconds(seconds: Double) {
@@ -303,6 +358,7 @@ class SeaowNativePlayerController(
             return
         }
         publish(snapshot.copy(positionSeconds = clamped))
+        onSeekRequested?.invoke(clamped)
     }
 
     fun updatePlaybackProgress(positionSeconds: Double, durationSeconds: Double, buffering: Boolean = false) {
@@ -311,14 +367,22 @@ class SeaowNativePlayerController(
         publish(snapshot.copy(positionSeconds = safePos, durationSeconds = safeDur, buffering = buffering))
     }
 
+    fun setBuffering(buffering: Boolean) {
+        if (snapshot.buffering != buffering) {
+            publish(snapshot.copy(buffering = buffering))
+        }
+    }
+
     fun cycleRepeatMode() {
-        val nextMode = snapshot.repeatMode.next()
-        publish(snapshot.copy(repeatMode = nextMode))
+        publish(snapshot.copy(repeatMode = snapshot.repeatMode.next()))
     }
 
     fun cycleShuffleMode() {
-        val nextMode = snapshot.shuffleMode.next()
-        publish(snapshot.copy(shuffleMode = nextMode))
+        publish(snapshot.copy(shuffleMode = snapshot.shuffleMode.next()))
+    }
+
+    fun setShuffleMode(mode: NativeShuffleMode) {
+        if (snapshot.shuffleMode != mode) publish(snapshot.copy(shuffleMode = mode))
     }
 
     fun toggleFocusMode() {
@@ -326,15 +390,28 @@ class SeaowNativePlayerController(
     }
 
     fun toggleLikeTrack(trackId: String) {
-        val updated = snapshot.queue.map { tr ->
-            if (tr.id == trackId) tr.copy(isLiked = !tr.isLiked) else tr
-        }
+        val updated = snapshot.queue.map { tr -> if (tr.id == trackId) tr.copy(isLiked = !tr.isLiked) else tr }
+        publish(snapshot.copy(queue = updated))
+    }
+
+    fun setTrackLiked(trackId: String, liked: Boolean) {
+        val updated = snapshot.queue.map { tr -> if (tr.id == trackId) tr.copy(isLiked = liked) else tr }
         publish(snapshot.copy(queue = updated))
     }
 
     fun toggleTrackInPlaylist(trackId: String) {
+        val updated = snapshot.queue.map { tr -> if (tr.id == trackId) tr.copy(isInPlaylist = !tr.isInPlaylist) else tr }
+        publish(snapshot.copy(queue = updated))
+    }
+
+    fun setTrackInPlaylist(trackId: String, inPlaylist: Boolean) {
+        val updated = snapshot.queue.map { tr -> if (tr.id == trackId) tr.copy(isInPlaylist = inPlaylist) else tr }
+        publish(snapshot.copy(queue = updated))
+    }
+
+    fun updateTrackOfflinePath(trackId: String, offlineSeaoPath: String?) {
         val updated = snapshot.queue.map { tr ->
-            if (tr.id == trackId) tr.copy(isInPlaylist = !tr.isInPlaylist) else tr
+            if (tr.id == trackId) tr.copy(offlineSeaoPath = offlineSeaoPath) else tr
         }
         publish(snapshot.copy(queue = updated))
     }
@@ -372,48 +449,28 @@ class SeaowNativePlayerController(
     }
 
     fun setLoudnessNormalization(enabled: Boolean) {
-        publish(
-            recomputeDsp(
-                snapshot.copy(audioSettings = snapshot.audioSettings.copy(normalize = enabled)),
-                snapshot.activePresetId
-            )
-        )
+        publish(recomputeDsp(snapshot.copy(audioSettings = snapshot.audioSettings.copy(normalize = enabled)), snapshot.activePresetId))
     }
 
     fun setCrossfade(enabled: Boolean, seconds: Int = snapshot.audioSettings.crossfadeSeconds.toInt()) {
         val clampedSec = seconds.coerceIn(1, 12).toUInt()
         publish(
             recomputeDsp(
-                snapshot.copy(
-                    audioSettings = snapshot.audioSettings.copy(
-                        crossfade = enabled,
-                        crossfadeSeconds = clampedSec
-                    )
-                ),
+                snapshot.copy(audioSettings = snapshot.audioSettings.copy(crossfade = enabled, crossfadeSeconds = clampedSec)),
                 snapshot.activePresetId
             )
         )
     }
 
     fun setStreamQuality(quality: FfiStreamQuality) {
-        publish(
-            recomputeDsp(
-                snapshot.copy(audioSettings = snapshot.audioSettings.copy(quality = quality)),
-                snapshot.activePresetId
-            )
-        )
+        publish(recomputeDsp(snapshot.copy(audioSettings = snapshot.audioSettings.copy(quality = quality)), snapshot.activePresetId))
     }
 
     private fun recomputeDsp(state: SeaowPlayerSnapshot, presetId: FfiEqPresetId?): SeaowPlayerSnapshot {
         val sanitized = coreBridge.ffiSanitizeAudioSettings(state.audioSettings)
         val bandsForClamp = if (sanitized.bandsDb.isEmpty()) List(10) { 0.0 } else sanitized.bandsDb
         val eqBands = coreBridge.ffiClampEqBands(bandsForClamp)
-        val loudness = coreBridge.ffiCalculateLoudnessGain(
-            integratedLufs = null,
-            truePeakDb = null,
-            bandsDb = bandsForClamp,
-            normalize = sanitized.normalize
-        )
+        val loudness = coreBridge.ffiCalculateLoudnessGain(null, null, bandsForClamp, sanitized.normalize)
         return state.copy(
             audioSettings = sanitized.copy(bandsDb = bandsForClamp),
             eqBands = eqBands,
@@ -427,9 +484,7 @@ class SeaowNativePlayerController(
     fun updateLocalAudioOutputs(outputs: List<AudioOutputDevice>) {
         if (outputs.isEmpty()) return
         val hasActive = outputs.any { it.active }
-        val normalized = if (hasActive) {
-            outputs
-        } else {
+        val normalized = if (hasActive) outputs else {
             val preferredId = outputs.minByOrNull { it.kind.priorityRank }?.id
             outputs.map { it.copy(active = it.id == preferredId) }
         }
@@ -440,13 +495,7 @@ class SeaowNativePlayerController(
         val target = snapshot.localOutputs.firstOrNull { it.id == outputId } ?: return false
         val updatedOutputs = snapshot.localOutputs.map { it.copy(active = it.id == target.id) }
         val clearedRemotes = snapshot.remoteDevices.map { it.copy(active = false) }
-        publish(
-            snapshot.copy(
-                localOutputs = updatedOutputs,
-                remoteDevices = clearedRemotes,
-                activeRemoteDeviceId = null
-            )
-        )
+        publish(snapshot.copy(localOutputs = updatedOutputs, remoteDevices = clearedRemotes, activeRemoteDeviceId = null))
         return true
     }
 
@@ -456,10 +505,6 @@ class SeaowNativePlayerController(
         publish(snapshot.copy(remoteDevices = devices, activeRemoteDeviceId = validActiveId))
     }
 
-    /**
-     * One-tap Spotify-Connect style transfer to an online linked device under `AUTRES APPAREILS`.
-     * Immediately pauses local playback while keeping the local queue untouched.
-     */
     fun transferToRemoteDevice(deviceId: String): String? {
         val remote = snapshot.remoteDevices.firstOrNull { it.deviceId == deviceId && it.online } ?: return null
         val connectQueue = snapshot.queue.map { tr ->
@@ -485,31 +530,28 @@ class SeaowNativePlayerController(
         val updatedRemotes = snapshot.remoteDevices.map { it.copy(active = it.deviceId == remote.deviceId) }
         publish(
             snapshot.copy(
-                playing = false, // Local audio engine pauses immediately upon entering remote mode
+                playing = false,
                 remoteDevices = updatedRemotes,
                 activeRemoteDeviceId = remote.deviceId,
                 lastConnectCommandJson = wireJson
             )
         )
+        onConnectCommandReady?.invoke(wireJson)
         return wireJson
     }
 
     private fun dispatchRemoteConnectCommand(command: String, seekSeconds: Double? = null) {
         val remoteId = snapshot.activeRemoteDeviceId ?: return
-        val envelope = FfiConnectCommandEnvelope(
-            targetDeviceId = remoteId,
-            command = command,
-            seekSeconds = seekSeconds
-        )
+        val envelope = FfiConnectCommandEnvelope(targetDeviceId = remoteId, command = command, seekSeconds = seekSeconds)
         val wireJson = coreBridge.ffiSerializeConnectCommandJson(envelope)
         publish(snapshot.copy(lastConnectCommandJson = wireJson))
+        onConnectCommandReady?.invoke(wireJson)
     }
 
     // --- Hardware Media Button & WakeLock Policy Integration (AndroidMediaPolicy) ---
 
     fun handleHardwareMediaButton(keyCode: Int): String? {
-        val action = AndroidMediaPolicy.resolveMediaButtonAction(keyCode, isPlaying = snapshot.playing)
-            ?: return null
+        val action = AndroidMediaPolicy.resolveMediaButtonAction(keyCode, isPlaying = snapshot.playing) ?: return null
         when (action) {
             "play" -> play()
             "pause" -> pause()
@@ -530,9 +572,6 @@ class SeaowNativePlayerController(
 
 /**
  * RAM-only 64 KiB chunked `.seao` v2 AEAD decryption reader backed by [SeaowCoreBindings].
- *
- * Powers [SeaowSeaoDataSource] during Media3 `ExoPlayer` playback and allows deterministic host JVM
- * testing of random-access seeks across 64 KiB ChaCha20-Poly1305 chunk boundaries.
  */
 class SeaoChunkedStreamWindow(
     private val seaoFilePath: String,
@@ -544,7 +583,6 @@ class SeaoChunkedStreamWindow(
     private var containerInfo: FfiSeaoContainerInfo? = null
     private var readPosition: Long = 0L
     private var endLimitExclusive: Long = 0L
-
     private var cachedChunkStart: Long = -1L
     private var cachedChunkBytes: ByteArray = ByteArray(0)
     private var closed: Boolean = false
@@ -564,11 +602,7 @@ class SeaoChunkedStreamWindow(
             throw FfiException.RangeNotSatisfiable("start_position_out_of_bounds")
         }
         readPosition = startPosition
-        endLimitExclusive = if (requestedLength >= 0L) {
-            minOf(total, startPosition + requestedLength)
-        } else {
-            total
-        }
+        endLimitExclusive = if (requestedLength >= 0L) minOf(total, startPosition + requestedLength) else total
         cachedChunkStart = -1L
         cachedChunkBytes = ByteArray(0)
         return bytesRemaining
@@ -578,28 +612,20 @@ class SeaoChunkedStreamWindow(
     fun read(target: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (closed || readPosition >= endLimitExclusive) return -1
-
         val windowSize = windowChunkBytes.coerceAtLeast(1024).toLong()
         val alignedChunkStart = (readPosition / windowSize) * windowSize
         if (alignedChunkStart != cachedChunkStart || cachedChunkBytes.isEmpty()) {
             val chunkEndInclusive = minOf(payloadLength - 1L, alignedChunkStart + windowSize - 1L)
-            val slice = coreBridge.ffiDecryptSeaoV2Range(
-                path = seaoFilePath,
-                accountKey = keyCopy,
-                start = alignedChunkStart.toULong(),
-                end = chunkEndInclusive.toULong()
-            )
-            wipeBuffer(cachedChunkBytes)
+            val slice = coreBridge.ffiDecryptSeaoV2Range(seaoFilePath, keyCopy, alignedChunkStart.toULong(), chunkEndInclusive.toULong())
+            cachedChunkBytes.fill(0)
             cachedChunkStart = alignedChunkStart
             cachedChunkBytes = slice.bytes
         }
-
         val offsetInChunk = (readPosition - cachedChunkStart).toInt()
         val availableInChunk = (cachedChunkBytes.size - offsetInChunk).coerceAtLeast(0)
         val remainingInSpec = (endLimitExclusive - readPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val toCopy = minOf(length, minOf(availableInChunk, remainingInSpec))
         if (toCopy <= 0) return -1
-
         System.arraycopy(cachedChunkBytes, offsetInChunk, target, offset, toCopy)
         readPosition += toCopy.toLong()
         return toCopy
@@ -607,13 +633,9 @@ class SeaoChunkedStreamWindow(
 
     override fun close() {
         closed = true
-        wipeBuffer(cachedChunkBytes)
+        cachedChunkBytes.fill(0)
         cachedChunkBytes = ByteArray(0)
         cachedChunkStart = -1L
-        wipeBuffer(keyCopy)
-    }
-
-    private fun wipeBuffer(buf: ByteArray) {
-        buf.fill(0)
+        keyCopy.fill(0)
     }
 }
