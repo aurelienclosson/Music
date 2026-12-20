@@ -14,7 +14,6 @@ import uniffi.seaowcore.FfiSeaowRuntime
 import uniffi.seaowcore.FfiSignOutResult as UniffiSignOutResult
 import uniffi.seaowcore.FfiStreamQuality as UniffiStreamQuality
 import uniffi.seaowcore.FfiSubscriptionPlan as UniffiSubscriptionPlan
-import uniffi.seaowcore.ffiTogetherDeriveShortCode
 
 /**
  * Direct UniFFI adapter wrapping `uniffi.seaowcore.FfiSeaowRuntime` (`libseaowcore.so`) for
@@ -143,6 +142,14 @@ class UniffiSeaowRuntimeGateway(
         mapResolvedStream(nativeRuntime.resolveAudioStream(id, toUniffiQuality(quality)))
     }
 
+    override fun videoClipId(id: String): String? = wrap {
+        nativeRuntime.videoClipId(id)
+    }
+
+    override fun hasVideoClip(id: String): Boolean = wrap {
+        nativeRuntime.hasVideoClip(id)
+    }
+
     override fun resolveVideoStream(id: String, maxHeight: Long?): RuntimeResolvedVideoStream = wrap {
         mapResolvedVideo(nativeRuntime.resolveVideoStream(id, maxHeight?.takeIf { it > 0L }?.toULong()))
     }
@@ -209,15 +216,39 @@ class UniffiSeaowRuntimeGateway(
     override fun connectWsPollEvents(): List<String> = runCatching { nativeRuntime.connectWsPollEvents() }.getOrDefault(emptyList())
     override fun connectWsStop() { runCatching { nativeRuntime.connectWsStop() } }
 
+    override fun generateTogetherShortCode(): String = wrap {
+        nativeRuntime.generateTogetherShortCode()
+    }
+
+    override fun deriveTogetherRoom(rawCode: String): RuntimeTogetherDerivedRoom? = runCatching {
+        val derived = nativeRuntime.deriveTogetherShortCode(rawCode)
+        RuntimeTogetherDerivedRoom(
+            canonicalCode = derived.canonicalCode,
+            relayServer = derived.relayServer,
+            roomId = derived.roomId,
+            roomKeyBase64Url = derived.roomKeyBase64url
+        )
+    }.getOrNull()
+
+    override fun deriveTogetherShortCode(rawCode: String): Pair<String, String>? =
+        deriveTogetherRoom(rawCode)?.let { it.roomId to it.roomKeyBase64Url }
+
     override fun togetherWsStart(roomSessionJson: String) = wrap { nativeRuntime.togetherWsStart(roomSessionJson) }
     override fun togetherWsSend(payloadJson: String) = wrap { nativeRuntime.togetherWsSend(payloadJson) }
     override fun togetherWsPollEvents(): List<String> = runCatching { nativeRuntime.togetherWsPollEvents() }.getOrDefault(emptyList())
     override fun togetherWsStop() { runCatching { nativeRuntime.togetherWsStop() } }
 
-    override fun deriveTogetherShortCode(rawCode: String): Pair<String, String>? = runCatching {
-        val derived = ffiTogetherDeriveShortCode(rawCode, null, false)
-        derived.roomId to derived.roomKeyBase64url
-    }.getOrNull()
+    override fun lastfmLogin(username: String, password: String): String = wrap {
+        nativeRuntime.lastfmLogin(username, password)
+    }
+
+    override fun lastfmLogout() = wrap {
+        nativeRuntime.lastfmLogout()
+    }
+
+    override fun lastfmStatusJson(): String = wrap {
+        nativeRuntime.lastfmStatusJson()
+    }
 
     override fun lastfmUpdateNowPlaying(credsJson: String, trackJson: String) = wrap {
         nativeRuntime.lastfmUpdateNowPlaying(credsJson, trackJson)
@@ -233,31 +264,27 @@ class UniffiSeaowRuntimeGateway(
         candidatesJson: String,
         currentTrackId: String?,
         recentIds: List<String>,
-        hourOfDay: Int,
-        carMode: Boolean
+        hourOfDay: Int
     ): String = wrap {
         nativeRuntime.tasteRankQueueJson(
             candidatesJson = candidatesJson,
             currentTrackId = currentTrackId,
             recentIds = recentIds,
-            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte(),
-            carMode = carMode
+            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte()
         )
     }
 
-    override fun tasteRerankSearchJson(searchJson: String, hourOfDay: Int, carMode: Boolean): String = wrap {
+    override fun tasteRerankSearchJson(searchJson: String, hourOfDay: Int): String = wrap {
         nativeRuntime.tasteRerankSearchJson(
             searchJson = searchJson,
-            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte(),
-            carMode = carMode
+            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte()
         )
     }
 
-    override fun tasteForYouNowJson(limit: Int, hourOfDay: Int, carMode: Boolean): String = wrap {
+    override fun tasteForYouNowJson(limit: Int, hourOfDay: Int): String = wrap {
         nativeRuntime.tasteForYouNowJson(
             limit = limit.coerceAtLeast(0).toUInt(),
-            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte(),
-            carMode = carMode
+            hourOfDay = (((hourOfDay % 24) + 24) % 24).toUByte()
         )
     }
 

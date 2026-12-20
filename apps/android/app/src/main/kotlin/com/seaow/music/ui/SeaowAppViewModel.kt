@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -56,27 +57,26 @@ import java.util.Locale
 class SeaowAppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appPrefs = application.getSharedPreferences("seaow_app_prefs", Context.MODE_PRIVATE)
-    private val runtime: SeaowRuntimeGateway = SeaowRuntimeHost.getOrOpen(application)
+    @Volatile private var runtimeRef: SeaowRuntimeGateway? = SeaowRuntimeHost.getOrNull()
+    private val runtime: SeaowRuntimeGateway
+        get() = runtimeRef ?: SeaowRuntimeHost.getOrOpen(getApplication()).also { runtimeRef = it }
+
     val playerEngine: SeaowExoPlayerEngine = SeaowMediaService.ensureEngine(application)
     val playerController: SeaowNativePlayerController = playerEngine.controller
     private val updateController: AndroidUpdateController = AndroidUpdateController.get(application)
-
-    private val _carMode = MutableStateFlow(false)
-    val carMode: StateFlow<Boolean> = _carMode.asStateFlow()
 
     val connectCoordinator = SeaowConnectCoordinator(
         appContext = application,
         scope = viewModelScope,
         runtimeProvider = { runtime },
         playerController = playerController,
-        onLog = ::appendLog
+        onLog = {}
     )
 
     private val tasteCoordinator = SeaowTasteCoordinator(
         scope = viewModelScope,
         runtimeProvider = { runtime },
-        playerController = playerController,
-        isCarMode = { _carMode.value }
+        playerController = playerController
     )
 
     private val _libraryState = MutableStateFlow(LibraryUiState())
@@ -100,7 +100,7 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
             _playlistTrackIds.update { if (inAny) it + trackId else it - trackId }
             playerController.setTrackInPlaylist(trackId, inAny)
         },
-        onLog = ::appendLog
+        onLog = {}
     )
 
     val playerSnapshot: StateFlow<SeaowPlayerSnapshot> = playerEngine.stateFlow
@@ -132,25 +132,34 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
     private val _videoClipState = MutableStateFlow(VideoClipUiState())
     val videoClipState: StateFlow<VideoClipUiState> = _videoClipState.asStateFlow()
 
-    private val _carModeAutoOffBt = MutableStateFlow(appPrefs.getBoolean("car_auto_off_bt", true))
-    val carModeAutoOffBt: StateFlow<Boolean> = _carModeAutoOffBt.asStateFlow()
+    private val _appLanguage = MutableStateFlow(
+        appPrefs.getString("app_lang", null)?.takeIf { it == "fr" || it == "en" }
+            ?: if (Locale.getDefault().language.lowercase(Locale.ROOT) == "en") "en" else "fr"
+    )
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
-    private val _logs = MutableStateFlow<List<String>>(emptyList())
-    val logs: StateFlow<List<String>> = _logs.asStateFlow()
+    private val _activeTrackHasVideoClip = MutableStateFlow(false)
+    val activeTrackHasVideoClip: StateFlow<Boolean> = _activeTrackHasVideoClip.asStateFlow()
+
+    private val _lastFmState = MutableStateFlow(LastFmUiState())
+    val lastFmState: StateFlow<LastFmUiState> = _lastFmState.asStateFlow()
+
+    private val _tasteResetDone = MutableStateFlow(false)
+    val tasteResetDone: StateFlow<Boolean> = _tasteResetDone.asStateFlow()
 
     private var searchDebounceJob: Job? = null
     private var lastLyricsTrackId: String? = null
+    private var autoUpdateChecked = false
 
     val offlineDirectoryPath: String = AndroidStoragePaths.offlineDir(application.filesDir).absolutePath
     private val offlineTracksDirPath: String = File(offlineDirectoryPath, "tracks").absolutePath
 
     private val appLang: String
-        get() = Locale.getDefault().language.lowercase(Locale.ROOT).takeIf { it.length == 2 } ?: "fr"
+        get() = _appLanguage.value
 
     init {
         SeaowImageLoader.bindRuntimeProvider { runtime }
         SeaowMediaService.startServiceIfNeeded(application)
-        appendLog("[seaow::core] FfiSeaowRuntime ouvert (${AndroidStoragePaths.appRoot(application.filesDir).absolutePath})")
 
         playerController.onTrackTransition = { prev, listenedSec, completedNaturally, isReplay ->
             tasteCoordinator.onTrackTransition(prev, listenedSec, completedNaturally, isReplay)
@@ -163,33 +172,41 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
                     lastLyricsTrackId = activeTrack.id
                     tasteCoordinator.rememberRecentTrack(activeTrack.id)
                     loadLyricsForTrack(activeTrack)
+                    probeVideoClipAvailability(activeTrack)
                     if (_videoClipState.value.trackId != null && _videoClipState.value.trackId != activeTrack.id) {
-                        resolveVideoClipForTrack(activeTrack.id)
+                        clearVideoClip()
                     }
+                } else if (activeTrack == null) {
+                    _activeTrackHasVideoClip.value = false
                 }
                 connectCoordinator.publishLocalPlaybackState(claimActive = false)
             }
         }
 
-        viewModelScope.launch {
-            AndroidMediaDispatch.deepLinkEvents.collect { uri ->
-                connectCoordinator.claimPairingCode(uri)
-            }
-        }
-        AndroidMediaDispatch.consumePendingDeepLink()?.let { uri ->
-            connectCoordinator.claimPairingCode(uri)
-        }
-
-        connectCoordinator.initialize()
         bootstrapAuthAndCatalog()
     }
 
     fun bootstrapAuthAndCatalog() {
         viewModelScope.launch {
-            val initial = withContext(Dispatchers.IO) { runtime.authSnapshot() }
+            val initial = withContext(Dispatchers.IO) {
+                val rt = SeaowRuntimeHost.getOrOpen(getApplication())
+                runtimeRef = rt
+                runCatching { rt.authSnapshot() }.getOrDefault(com.seaow.music.bridge.RuntimeAuthSnapshot())
+            }
             _authState.value = AuthUiState(initialized = true, snapshot = initial)
+            refreshLastFmStatus()
+
+            viewModelScope.launch {
+                AndroidMediaDispatch.deepLinkEvents.collect { uri ->
+                    connectCoordinator.claimPairingCode(uri)
+                }
+            }
+            AndroidMediaDispatch.consumePendingDeepLink()?.let { uri ->
+                connectCoordinator.claimPairingCode(uri)
+            }
+            connectCoordinator.initialize()
+
             if (initial.signedIn) {
-                appendLog("[seaow::auth] Session restaurée (${initial.fullName.ifBlank { "Compte Google" }})")
                 loadAllSignedInData()
                 viewModelScope.launch(Dispatchers.IO) {
                     runCatching { runtime.refreshSession() }.onSuccess { refreshed ->
@@ -201,11 +218,26 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun probeVideoClipAvailability(track: NativePlayerTrack) {
+        _activeTrackHasVideoClip.value = track.hasVideoClip
+        viewModelScope.launch {
+            val hasClip = withContext(Dispatchers.IO) {
+                runCatching { runtime.hasVideoClip(track.id) }.getOrDefault(track.hasVideoClip)
+            }
+            if (playerSnapshot.value.currentTrack?.id == track.id) {
+                _activeTrackHasVideoClip.value = hasClip
+            }
+        }
+    }
+
     fun handleAuthFlowResult(result: AuthFlowResult) {
         when (result) {
             AuthFlowResult.Cancelled -> _authState.update { it.copy(busy = false) }
             is AuthFlowResult.Failed -> _authState.update {
-                it.copy(busy = false, errorMessage = "Connexion interrompue (${result.reason})")
+                it.copy(
+                    busy = false,
+                    errorMessage = if (appLang == "en") "Sign-in didn't finish. Please try again." else "La connexion n'a pas abouti. Réessayez."
+                )
             }
             is AuthFlowResult.Captured -> {
                 viewModelScope.launch {
@@ -222,14 +254,14 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
                     }
                     committed.onSuccess { snap ->
                         _authState.value = AuthUiState(initialized = true, busy = false, snapshot = snap)
-                        appendLog("[seaow::auth] Session vérifiée (${snap.fullName}, ${snap.plan.name})")
                         loadAllSignedInData()
                         viewModelScope.launch(Dispatchers.IO) { runCatching { runtime.warmResolver() } }
                     }.onFailure { err ->
                         val msg = when ((err as? SeaowRuntimeException)?.kind) {
-                            RuntimeErrorKind.PREMIUM_REQUIRED -> "Un abonnement YouTube Music Premium est requis."
-                            RuntimeErrorKind.AUTH_REJECTED -> "Authentification refusée par YouTube Music."
-                            else -> err.message ?: "Impossible de vérifier la session Google."
+                            RuntimeErrorKind.PREMIUM_REQUIRED ->
+                                if (appLang == "en") "A Premium account is required." else "Un abonnement Premium est requis."
+                            else ->
+                                if (appLang == "en") "Sign-in didn't finish. Please try again." else "La connexion n'a pas abouti. Réessayez."
                         }
                         _authState.update { it.copy(busy = false, errorMessage = msg) }
                     }
@@ -250,7 +282,6 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
             _libraryState.value = LibraryUiState()
             detailCoordinator.clearAll()
             _authState.value = AuthUiState(initialized = true)
-            appendLog("[seaow::auth] Déconnexion effectuée et coffre .seao purgé")
         }
     }
 
@@ -267,8 +298,7 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
                 val forYou = runCatching {
                     val raw = runtime.tasteForYouNowJson(
                         12,
-                        tasteCoordinator.currentLocalHour(),
-                        tasteCoordinator.isCarOrBluetoothContext()
+                        tasteCoordinator.currentLocalHour()
                     )
                     SeaowRuntimeJson.parseTasteCandidatesJson(raw).map { it.toFfiTrack() }
                 }.getOrDefault(emptyList())
@@ -321,8 +351,7 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
                     val reranked = runCatching {
                         runtime.tasteRerankSearchJson(
                             rawSearch,
-                            tasteCoordinator.currentLocalHour(),
-                            tasteCoordinator.isCarOrBluetoothContext()
+                            tasteCoordinator.currentLocalHour()
                         )
                     }.getOrDefault(rawSearch)
                     SeaowRuntimeJson.parseSearchResultsJson(reranked)
@@ -480,12 +509,9 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             if (downloaded) {
                 runtime.removeOfflineTrack(track.id)
-                appendLog("[seaow::offline] Supprimé hors ligne (${track.title})")
             } else {
                 val entryJson = SeaowRuntimeJson.serializeEntryJson(track.toFfiTrack())
                 runCatching { runtime.downloadTrackJson(entryJson, playerSnapshot.value.audioSettings.quality) }
-                    .onSuccess { appendLog("[seaow::offline] Téléchargé .seao v2 (${track.title})") }
-                    .onFailure { appendLog("[seaow::offline] Échec téléchargement: ${it.message}") }
             }
             refreshOfflineSnapshotOnly()
         }
@@ -495,7 +521,6 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             runtime.purgeOffline()
             refreshOfflineSnapshotOnly()
-            appendLog("[seaow::offline] Coffre .seao v2 vidé")
         }
     }
 
@@ -514,17 +539,58 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
     fun setSleepTimerEndOfTrack() = tasteCoordinator.setSleepTimerEndOfTrack()
     fun cancelSleepTimer() = tasteCoordinator.cancelSleepTimer()
 
-    fun setCarMode(enabled: Boolean) { _carMode.value = enabled }
-
-    fun setCarModeAutoOffBluetooth(enabled: Boolean) {
-        _carModeAutoOffBt.value = enabled
-        appPrefs.edit().putBoolean("car_auto_off_bt", enabled).apply()
+    fun selectLanguage(lang: String) {
+        val normalized = if (lang == "en") "en" else "fr"
+        _appLanguage.value = normalized
+        appPrefs.edit().putString("app_lang", normalized).apply()
     }
 
-    fun onBluetoothDisconnected() {
-        if (_carMode.value && _carModeAutoOffBt.value) {
-            _carMode.value = false
-            appendLog("[seaow::audio] Mode Voiture désactivé suite à la déconnexion Bluetooth")
+    fun checkUpdatesOnLaunchOnce(versionName: String, versionCode: Long) {
+        if (autoUpdateChecked) return
+        autoUpdateChecked = true
+        if (!updateController.distributionDecision().allowsDirectApkSideload) return
+        updateController.checkForUpdates(versionName, versionCode)
+    }
+
+    fun refreshLastFmStatus() {
+        viewModelScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val obj = JSONObject(runtime.lastfmStatusJson())
+                    LastFmUiState(
+                        configured = obj.optBoolean("configured", false),
+                        connected = obj.optBoolean("connected", false),
+                        username = obj.optString("username", "").takeIf { it.isNotBlank() && it != "null" }
+                    )
+                }.getOrDefault(LastFmUiState())
+            }
+            _lastFmState.value = parsed
+        }
+    }
+
+    fun signInLastFm(username: String, password: String) {
+        _lastFmState.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { runtime.lastfmLogin(username, password) }
+            }
+            res.onSuccess {
+                refreshLastFmStatus()
+            }.onFailure {
+                _lastFmState.update {
+                    it.copy(
+                        busy = false,
+                        error = if (appLang == "en") "Wrong username or password." else "Nom d'utilisateur ou mot de passe incorrect."
+                    )
+                }
+            }
+        }
+    }
+
+    fun signOutLastFm() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { runtime.lastfmLogout() }
+            refreshLastFmStatus()
         }
     }
 
@@ -543,9 +609,11 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
     fun cancelUpdate() = updateController.cancel()
 
     fun resetTasteProfile() {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { runtime.tasteReset() }
-            appendLog("[seaow::taste] Profil Smart Flow réinitialisé")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { runtime.tasteReset() }
+            }
+            _tasteResetDone.value = true
             refreshHome()
         }
     }
@@ -586,9 +654,7 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun appendLog(line: String) {
-        _logs.update { (it + line).takeLast(60) }
-    }
+    // No user-facing log store in production UI.
 
     override fun onCleared() {
         connectCoordinator.stopAll()

@@ -1,4 +1,4 @@
-//! Pure in-memory contextual Smart Flow scoring, Anti-15-Skips Session Pivot, search re-ranking,
+//! Pure in-memory contextual recommendation scoring, session pivot, search re-ranking,
 //! and greedy artist-diversity spacing.
 //!
 //! All routines in this module operate exclusively on borrowed in-memory snapshots with zero I/O
@@ -85,7 +85,7 @@ struct ArtistPrecomputed {
     base_score: f32,
 }
 
-/// Computes contextual Smart Flow scores for every track in `candidates`.
+/// Computes contextual recommendation scores for every track in `candidates`.
 pub(crate) fn score_all_candidates(
     profile: &TasteProfile,
     session: &SessionState,
@@ -195,7 +195,6 @@ pub(crate) fn score_all_candidates(
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ u64::from(session.consecutive_fast_skips).wrapping_mul(0xBF58_476D_1CE4_E5B9)
             ^ (u64::from(ctx.hour_of_day) << 8)
-            ^ u64::from(ctx.car_or_bluetooth)
             ^ (recent_ids.len() as u64).wrapping_mul(0x94D0_49BB_1331_11EB),
     );
     if let Some(cid) = current_track_id {
@@ -237,10 +236,6 @@ pub(crate) fn score_all_candidates(
                 if let Some(a) = a_stats {
                     a_score += (a.bayesian_affinity() - 0.5) * 1.5;
                     a_score += daypart_context_score(&a.daypart_pos, &a.daypart_neg, dp, 0.7, 0.4);
-                    if ctx.car_or_bluetooth {
-                        let car_b = (a.car_pos + 0.5) / (a.car_pos + a.car_neg + 1.0);
-                        a_score += (car_b - 0.5) * 0.4;
-                    }
                 }
                 if !pivot_active {
                     let a_flow_w = lookup_edge_weight(artist_flow_edges, &p_artist);
@@ -311,7 +306,7 @@ pub(crate) fn score_all_candidates(
 
         let mut score = artist_pre.base_score;
 
-        // (a) Smoothed Bayesian track affinity + daypart + car/BT context.
+        // (a) Smoothed Bayesian track affinity + daypart context.
         if let Some(t) = t_stats {
             score += (t.bayesian_affinity() - 0.5) * 2.4;
             let mag = 0.25 * (1.0 + t.pos_score).ln() - 0.30 * (1.0 + t.neg_score).ln();
@@ -320,10 +315,6 @@ pub(crate) fn score_all_candidates(
                 score -= 1.2;
             }
             score += daypart_context_score(&t.daypart_pos, &t.daypart_neg, dp, 1.4, 1.2);
-            if ctx.car_or_bluetooth {
-                let car_b = (t.car_pos + 0.5) / (t.car_pos + t.car_neg + 1.0);
-                score += (car_b - 0.5) * 0.8;
-            }
         }
 
         // (b) Track-level Markov transitions and live manual-pick anchor.
@@ -471,7 +462,6 @@ pub(crate) fn score_search_song(
     song_rank: usize,
     norm_query: Option<&str>,
     dp: usize,
-    car_or_bluetooth: bool,
 ) -> f32 {
     // Preserve YouTube Music's own text-match ranking as a gentle monotonic baseline.
     let mut score = -0.18 * (song_rank as f32);
@@ -502,10 +492,6 @@ pub(crate) fn score_search_song(
             score += 1.2 * ((t.bayesian_affinity() - 0.5) * 2.0);
             let dp_b = (t.daypart_pos[dp] + 0.5) / (t.daypart_pos[dp] + t.daypart_neg[dp] + 1.0);
             score += 0.30 * ((dp_b - 0.5) * 2.0);
-            if car_or_bluetooth {
-                let car_b = (t.car_pos + 0.5) / (t.car_pos + t.car_neg + 1.0);
-                score += 0.15 * ((car_b - 0.5) * 2.0);
-            }
         } else if t.neg_score > t.pos_score {
             score += 0.8 * ((t.bayesian_affinity() - 0.5) * 2.0);
         }

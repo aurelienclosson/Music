@@ -157,8 +157,20 @@ internal object SeaowCoreJsonSupport {
             cover = asNonEmptyString(map["cover"]) ?: extractThumbnailUrl(map),
             durationSeconds = dur,
             explicit = (map["explicit"] as? Boolean) ?: false,
+            hasVideoClip = (map["hasVideoClip"] as? Boolean) ?: false,
             setVideoId = asNonEmptyString(map["setVideoId"])
         )
+    }
+
+    private fun isGenuineMusicVideoWatchEndpoint(watchEndpoint: Map<*, *>?): Boolean {
+        val cfg = (watchEndpoint?.get("watchEndpointMusicSupportedConfigs") as? Map<*, *>)
+            ?.get("watchEndpointMusicConfig") as? Map<*, *>
+        return when (asString(cfg?.get("musicVideoType"))) {
+            "MUSIC_VIDEO_TYPE_OMV",
+            "MUSIC_VIDEO_TYPE_UGC",
+            "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" -> true
+            else -> false
+        }
     }
 
     private fun findResponsiveHeader(node: Any?, depth: Int): Map<*, *>? {
@@ -231,10 +243,13 @@ internal object SeaowCoreJsonSupport {
         val c1 = (cols.getOrNull(1) as? Map<*, *>)?.get("musicResponsiveListItemFlexColumnRenderer") as? Map<*, *>
         val title = extractRunsText(c0?.get("text"))
         val sub = extractRunsText(c1?.get("text"))
+        var hasVideoClip = false
         val runWatchId = ((c0?.get("text") as? Map<*, *>)?.get("runs") as? List<*>)
             ?.firstNotNullOfOrNull { run ->
                 val nav = (run as? Map<*, *>)?.get("navigationEndpoint") as? Map<*, *>
-                asNonEmptyString((nav?.get("watchEndpoint") as? Map<*, *>)?.get("videoId"))
+                val watch = nav?.get("watchEndpoint") as? Map<*, *>
+                if (isGenuineMusicVideoWatchEndpoint(watch)) hasVideoClip = true
+                asNonEmptyString(watch?.get("videoId"))
             }
         val id = asString(data?.get("videoId")).ifBlank { runWatchId.orEmpty() }
         if (id.isBlank() || title.isBlank()) return null
@@ -247,6 +262,7 @@ internal object SeaowCoreJsonSupport {
             artist = if (durationSec > 0u) "" else sub.substringBefore(" • ").trim(),
             cover = extractThumbnailUrl(r),
             durationSeconds = durationSec,
+            hasVideoClip = hasVideoClip,
             setVideoId = asNonEmptyString(data?.get("playlistSetVideoId"))
         )
     }
@@ -263,7 +279,8 @@ internal object SeaowCoreJsonSupport {
         val title = extractRunsText(r["title"])
         val subtitle = extractRunsText(r["subtitle"])
         val nav = r["navigationEndpoint"] as? Map<*, *>
-        val videoId = asString((nav?.get("watchEndpoint") as? Map<*, *>)?.get("videoId"))
+        val watch = nav?.get("watchEndpoint") as? Map<*, *>
+        val videoId = asString(watch?.get("videoId"))
         if (videoId.isNotBlank() && title.isNotBlank()) {
             return FfiTrack(
                 kind = FfiItemKind.TRACK,
@@ -271,7 +288,8 @@ internal object SeaowCoreJsonSupport {
                 title = title,
                 subtitle = subtitle,
                 artist = subtitle,
-                cover = extractThumbnailUrl(r)
+                cover = extractThumbnailUrl(r),
+                hasVideoClip = isGenuineMusicVideoWatchEndpoint(watch)
             )
         }
         val browseId = asString((nav?.get("browseEndpoint") as? Map<*, *>)?.get("browseId")).removePrefix("VL")

@@ -3,17 +3,18 @@
 //! `"Ouvrir"` buttons), circular Artist cards, and 5-column shelf / 2-column track grid builders.
 
 use iced::widget::{
-    button, column, container, horizontal_space, row, scrollable, stack, text, Column, Row, Space,
+    button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text, Column,
+    Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
 
 use super::artwork::cover_art;
 use super::home_hero::editorial_track_row;
-use super::icons::{icon_rgb, Icon};
+use super::icons::{icon_rgb, playing_bars_icon, Icon};
 use super::widgets::{
-    ghost_button_style, m3_icon_button_style, m3_play_fab_style, m3_text_button_style, GOOGLE_SANS_BOLD,
-    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG, M3_SHAPE_MD,
-    M3_SHAPE_SM,
+    m3_icon_button_style, m3_play_fab_style, m3_text_button_style, GOOGLE_SANS_BOLD,
+    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG,
+    M3_SHAPE_MD, M3_SHAPE_SM,
 };
 use crate::state::library::{ArtistProfile, CatalogShelf, CatalogShelfEntry, CollectionCard};
 use crate::state::navigation::ViewRoute;
@@ -83,14 +84,30 @@ pub fn track_row<'a>(
         format!("{} \u{2022} {}", track.artist, track.album)
     };
 
+    let title_line: Element<'a, Message> = if is_current {
+        row![
+            playing_bars_icon(state.player.wave_phase, state.player.playing, 14.0, tokens.primary),
+            text(track.title.clone())
+                .size(13.5)
+                .font(GOOGLE_SANS_BOLD)
+                .color(rgb_to_iced(primary_ink, 1.0)),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        text(track.title.clone())
+            .size(13.5)
+            .font(GOOGLE_SANS_SEMIBOLD)
+            .color(rgb_to_iced(primary_ink, 1.0))
+            .into()
+    };
+
     let play_btn = button(
         row![
             lead,
             column![
-                text(track.title.clone())
-                    .size(13.5)
-                    .font(if is_current { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
-                    .color(rgb_to_iced(primary_ink, 1.0)),
+                title_line,
                 text(subline)
                     .size(12)
                     .font(GOOGLE_SANS_REGULAR)
@@ -104,18 +121,28 @@ pub fn track_row<'a>(
     .on_press(play_msg)
     .width(Length::FillPortion(6))
     .padding([2, 6])
-    .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_SM, status));
+    .style(|_, _| button::Style {
+        background: None,
+        ..button::Style::default()
+    });
 
     let artist_btn: Element<'a, Message> = if !artist_id.is_empty() {
         button(
             text(track.artist.clone())
                 .size(12)
-                .font(GOOGLE_SANS_MEDIUM)
-                .color(rgb_to_iced(muted_ink, muted_alpha)),
+                .font(GOOGLE_SANS_MEDIUM),
         )
         .on_press(Message::Navigate(ViewRoute::Artist(artist_id)))
         .padding([4, 8])
-        .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_SM, status))
+        .style(move |_, status| button::Style {
+            background: None,
+            text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                rgb_to_iced(primary_ink, 1.0)
+            } else {
+                rgb_to_iced(muted_ink, muted_alpha)
+            },
+            ..button::Style::default()
+        })
         .into()
     } else {
         Space::with_width(0).into()
@@ -181,33 +208,52 @@ pub fn track_row<'a>(
         .font(GOOGLE_SANS_MEDIUM)
         .color(rgb_to_iced(muted_ink, 0.90));
 
-    container(
-        row![
-            play_btn,
-            artist_btn,
-            horizontal_space(),
-            offline_badge,
-            like_btn,
-            playlist_btn,
-            more_btn,
-            container(duration_txt)
-                .width(Length::Fixed(46.0))
-                .align_x(iced::alignment::Horizontal::Right),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+    let row_key = format!("srch:{}", track.id);
+    let is_hovered = state.hovered_row.as_deref() == Some(row_key.as_str());
+    let row_bg = if is_current {
+        Some(Background::Color(rgb_to_iced(
+            tokens.secondary_container,
+            if tokens.is_dark() { 0.85 } else { 0.92 },
+        )))
+    } else if is_hovered {
+        Some(Background::Color(rgb_to_iced(
+            tokens.on_surface,
+            if tokens.is_dark() { 0.06 } else { 0.05 },
+        )))
+    } else {
+        None
+    };
+
+    mouse_area(
+        container(
+            row![
+                play_btn,
+                artist_btn,
+                horizontal_space(),
+                offline_badge,
+                like_btn,
+                playlist_btn,
+                more_btn,
+                container(duration_txt)
+                    .width(Length::Fixed(46.0))
+                    .align_x(iced::alignment::Horizontal::Right),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([pad_y, 12])
+        .style(move |_| container::Style {
+            background: row_bg,
+            border: Border {
+                radius: M3_SHAPE_MD.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            ..container::Style::default()
+        }),
     )
-    .padding([pad_y, 12])
-    .style(move |_| container::Style {
-        background: is_current
-            .then(|| Background::Color(rgb_to_iced(tokens.secondary_container, 1.0))),
-        border: Border {
-            radius: M3_SHAPE_MD.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..container::Style::default()
-    })
+    .on_enter(Message::RowEnter(row_key.clone()))
+    .on_exit(Message::RowExit(row_key))
     .into()
 }
 
@@ -302,15 +348,22 @@ pub(super) fn collection_card<'a>(
             .into(),
         );
     }
-    cover_layers.push(fab_overlay);
+    let card_key = card.id.clone();
+    if state.hovered_card.as_deref() == Some(card_key.as_str()) {
+        cover_layers.push(fab_overlay);
+    }
 
-    let cover_stage = container(
-        stack(cover_layers)
-            .width(Length::Fixed(168.0))
-            .height(Length::Fixed(168.0)),
+    let cover_stage = mouse_area(
+        container(
+            stack(cover_layers)
+                .width(Length::Fixed(168.0))
+                .height(Length::Fixed(168.0)),
+        )
+        .width(Length::Fixed(168.0))
+        .height(Length::Fixed(168.0)),
     )
-    .width(Length::Fixed(168.0))
-    .height(Length::Fixed(168.0));
+    .on_enter(Message::CardEnter(card_key.clone()))
+    .on_exit(Message::CardExit(card_key));
 
     let sub = if !card.subtitle.trim().is_empty() {
         card.subtitle.clone()
@@ -528,7 +581,10 @@ pub(super) fn render_shelf_opts<'a>(
         }
         section = section.push(
             scrollable(rail).direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new().width(4).scroller_width(4),
+                scrollable::Scrollbar::new()
+                    .width(0)
+                    .scroller_width(0)
+                    .margin(0),
             )),
         );
     }

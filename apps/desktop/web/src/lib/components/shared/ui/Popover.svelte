@@ -187,7 +187,7 @@
 			style={panelStyle}
 			transition:scale={{ start: 0.94, duration: 200, easing: backOut }}
 			class={[
-				'absolute z-[120] min-w-64 overflow-hidden overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 p-2 text-on-surface [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
+				'absolute z-[120] min-w-64 overflow-hidden overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 p-2 text-on-surface [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
 				side === 'up' ? 'bottom-full mb-2 origin-bottom' : 'top-full mt-2 origin-top',
 				align === 'right' ? 'right-0' : 'left-0'
 			]}

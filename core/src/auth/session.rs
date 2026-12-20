@@ -43,17 +43,17 @@ pub const YTM_API_BASE: &str = "https://music.youtube.com/youtubei/v1";
 /// Errors produced by [`AuthStore`] during cookie verification, session refresh, or playback checks.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AuthError {
-    #[error("sign-in required")]
+    #[error("Please sign in to continue.")]
     SignInRequired,
-    #[error("YouTube Music Premium required")]
+    #[error("A YouTube Music Premium subscription is required.")]
     PremiumRequired,
-    #[error("invalid credentials: {0}")]
+    #[error("Unable to verify your account details. Please sign in again.")]
     InvalidCredentials(String),
-    #[error("authentication rejected by YouTube Music")]
+    #[error("Your session has expired. Please sign in again.")]
     AuthRejected,
-    #[error("upstream verification network error: {0}")]
+    #[error("Unable to verify your account right now. Check your internet connection.")]
     Network(String),
-    #[error("session guard error: {0}")]
+    #[error("{0}")]
     Guard(#[from] AccountGuardError),
 }
 

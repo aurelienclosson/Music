@@ -1,33 +1,24 @@
-//! Stateful UniFFI object [`FfiSeaowRuntime`] exposing the entire headless [`SeaowRuntime`]
-//! synchronously to Native Android Kotlin (`Dispatchers.IO`) and future Swift clients.
+//! Stateful UniFFI object [`FfiSeaowRuntime`] exposing [`SeaowRuntime`] synchronously to Native
+//! Android Kotlin (`Dispatchers.IO`) and future Swift clients.
 //!
-//! Enforces these invariants:
-//! - Owns an internal multi-thread `tokio::runtime::Runtime` (`worker_threads = 2`) plus
-//!   `Arc<SeaowRuntime>` and bounded Connect / Listen Together WebSocket event queues.
-//! - Uses strongly typed UniFFI records on hot paths ([`FfiResolvedStream`], [`FfiAuthSnapshot`],
-//!   [`FfiOfflineCoverBytes`], [`FfiLyricsResult`]) and canonical serde JSON for rich recursive
-//!   catalog and offline snapshot payloads.
-//! - Shuts down live Connect / Listen Together WebSocket tasks cleanly on [`Drop`].
+//! Social, Connect, Listen Together, Last.fm, and Taste extension methods are implemented in
+//! [`super::runtime_social`] and [`super::runtime_taste`] so every file stays well below 700 LOC.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::catalog::model::Entry;
-use crate::connect::{ConnectClientFrame, ConnectCredentials, TogetherMessagePayload};
 use crate::runtime::SeaowRuntime;
-use crate::sync::lastfm_http::{LastFmCredentials, LastFmTrack};
 use crate::ytm::LyricsTrackMeta;
 
 use super::audio::FfiStreamQuality;
 use super::connect::FfiSignOutResult;
 use super::runtime_types::{
-    from_json_str, map_auth_err, map_connect_err, map_lastfm_err, map_sign_out, map_string_err,
-    parse_device_platform, parse_like_status, to_json_string, FfiAuthSnapshot, FfiCoreError,
-    FfiLyricsResult, FfiOfflineCoverBytes, FfiResolvedStream, FfiResolvedVideoStream,
+    from_json_str, map_auth_err, map_sign_out, map_string_err, parse_like_status, to_json_string,
+    FfiAuthSnapshot, FfiCoreError, FfiLyricsResult, FfiOfflineCoverBytes, FfiResolvedStream,
+    FfiResolvedVideoStream,
 };
-use super::runtime_ws::{
-    send_connect_frame, send_together_payload, ConnectWsSlot, TogetherWsSlot, TogetherWsStartConfig,
-};
+use super::runtime_ws::{ConnectWsSlot, TogetherWsSlot};
 
 /// Stateful UniFFI runtime bridging Native Android Kotlin directly to `seaowcore::SeaowRuntime`.
 #[derive(uniffi::Object)]
@@ -53,6 +44,18 @@ impl FfiSeaowRuntime {
     pub(crate) fn inner_runtime(&self) -> &Arc<SeaowRuntime> {
         &self.runtime
     }
+
+    pub(crate) fn tokio_rt(&self) -> &tokio::runtime::Runtime {
+        &self.tokio_rt
+    }
+
+    pub(crate) fn connect_ws_slot(&self) -> &Mutex<Option<ConnectWsSlot>> {
+        &self.connect_ws
+    }
+
+    pub(crate) fn together_ws_slot(&self) -> &Mutex<Option<TogetherWsSlot>> {
+        &self.together_ws
+    }
 }
 
 #[uniffi::export]
@@ -64,7 +67,7 @@ impl FfiSeaowRuntime {
         let config = config_dir.trim();
         if local.is_empty() || config.is_empty() {
             return Err(FfiCoreError::InvalidArgument {
-                reason: "local_dir and config_dir must not be empty".into(),
+                reason: "Storage folder paths cannot be empty.".into(),
             });
         }
         let tokio_rt = tokio::runtime::Builder::new_multi_thread()
@@ -73,8 +76,8 @@ impl FfiSeaowRuntime {
             .thread_name("seaow-core")
             .enable_all()
             .build()
-            .map_err(|e| FfiCoreError::Runtime {
-                reason: format!("tokio runtime init failed: {e}"),
+            .map_err(|_| FfiCoreError::Runtime {
+                reason: "Unable to start audio engine.".into(),
             })?;
         let runtime = SeaowRuntime::open(PathBuf::from(local), PathBuf::from(config))
             .map_err(map_string_err)?;
@@ -341,7 +344,7 @@ impl FfiSeaowRuntime {
             .map_err(map_string_err)
     }
 
-    // --- Playback & Offline ---
+    // --- Playback, Authoritative Video Clips & Offline ---
 
     pub fn warm_resolver(&self) -> Result<(), FfiCoreError> {
         self.tokio_rt
@@ -359,6 +362,18 @@ impl FfiSeaowRuntime {
             .block_on(self.runtime.resolve_audio(&id, quality.to_domain()))
             .map_err(map_string_err)?;
         Ok(resolved.into())
+    }
+
+    pub fn video_clip_id(&self, id: String) -> Result<Option<String>, FfiCoreError> {
+        self.tokio_rt
+            .block_on(self.runtime.video_clip_id(&id))
+            .map_err(map_string_err)
+    }
+
+    pub fn has_video_clip(&self, id: String) -> Result<bool, FfiCoreError> {
+        self.tokio_rt
+            .block_on(self.runtime.has_video_clip(&id))
+            .map_err(map_string_err)
     }
 
     pub fn resolve_video_stream(
@@ -435,159 +450,5 @@ impl FfiSeaowRuntime {
 
     pub fn purge_offline(&self) {
         self.runtime.purge_offline();
-    }
-
-    // --- Seaow Connect / Listen Together / Last.fm ---
-
-    pub fn connect_pair_create_json(
-        &self,
-        device_id: String,
-        device_name: String,
-        kind: String,
-    ) -> Result<String, FfiCoreError> {
-        let platform = parse_device_platform(&kind)?;
-        let res = self
-            .tokio_rt
-            .block_on(
-                self.runtime
-                    .connect_pair_create(&device_id, &device_name, platform),
-            )
-            .map_err(map_connect_err)?;
-        to_json_string(&res)
-    }
-
-    pub fn connect_pair_claim_json(
-        &self,
-        code: String,
-        device_id: String,
-        device_name: String,
-        kind: String,
-    ) -> Result<String, FfiCoreError> {
-        let platform = parse_device_platform(&kind)?;
-        let res = self
-            .tokio_rt
-            .block_on(
-                self.runtime
-                    .connect_pair_claim(&code, &device_id, &device_name, platform),
-            )
-            .map_err(map_connect_err)?;
-        to_json_string(&res)
-    }
-
-    pub fn connect_devices_json(&self, creds_json: String) -> Result<String, FfiCoreError> {
-        let creds: ConnectCredentials = from_json_str(&creds_json)?;
-        let res = self
-            .tokio_rt
-            .block_on(self.runtime.connect_devices(&creds))
-            .map_err(map_connect_err)?;
-        to_json_string(&res)
-    }
-
-    pub fn connect_unlink_device_json(
-        &self,
-        creds_json: String,
-        target_device_id: String,
-    ) -> Result<String, FfiCoreError> {
-        let creds: ConnectCredentials = from_json_str(&creds_json)?;
-        let res = self
-            .tokio_rt
-            .block_on(self.runtime.connect_unlink_device(&creds, &target_device_id))
-            .map_err(map_connect_err)?;
-        to_json_string(&res)
-    }
-
-    pub fn connect_ws_start(&self, creds_json: String) -> Result<(), FfiCoreError> {
-        let creds: ConnectCredentials = from_json_str(&creds_json)?;
-        self.connect_ws_stop();
-        let slot = ConnectWsSlot::start(&self.tokio_rt, self.runtime.connect_client(), creds)?;
-        *self.connect_ws.lock().unwrap_or_else(|e| e.into_inner()) = Some(slot);
-        Ok(())
-    }
-
-    pub fn connect_ws_send(&self, message_json: String) -> Result<(), FfiCoreError> {
-        let frame: ConnectClientFrame = from_json_str(&message_json)?;
-        let sender = {
-            let guard = self.connect_ws.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .map(ConnectWsSlot::sender)
-                .ok_or_else(|| FfiCoreError::Runtime {
-                    reason: "connect websocket not started".into(),
-                })?
-        };
-        send_connect_frame(&self.tokio_rt, sender, frame)
-    }
-
-    pub fn connect_ws_poll_events(&self) -> Vec<String> {
-        let guard = self.connect_ws.lock().unwrap_or_else(|e| e.into_inner());
-        guard.as_ref().map_or_else(Vec::new, ConnectWsSlot::poll_events)
-    }
-
-    pub fn connect_ws_stop(&self) {
-        if let Some(slot) = self.connect_ws.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            slot.stop();
-        }
-    }
-
-    pub fn together_ws_start(&self, room_session_json: String) -> Result<(), FfiCoreError> {
-        let cfg: TogetherWsStartConfig = from_json_str(&room_session_json)?;
-        self.together_ws_stop();
-        let slot = TogetherWsSlot::start(&self.tokio_rt, cfg)?;
-        *self.together_ws.lock().unwrap_or_else(|e| e.into_inner()) = Some(slot);
-        Ok(())
-    }
-
-    pub fn together_ws_send(&self, payload_json: String) -> Result<(), FfiCoreError> {
-        let payload: TogetherMessagePayload = from_json_str(&payload_json)?;
-        let sender = {
-            let guard = self.together_ws.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .map(TogetherWsSlot::sender)
-                .ok_or_else(|| FfiCoreError::Runtime {
-                    reason: "together websocket not started".into(),
-                })?
-        };
-        send_together_payload(&self.tokio_rt, sender, payload)
-    }
-
-    pub fn together_ws_poll_events(&self) -> Vec<String> {
-        let guard = self.together_ws.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .as_ref()
-            .map_or_else(Vec::new, TogetherWsSlot::poll_events)
-    }
-
-    pub fn together_ws_stop(&self) {
-        if let Some(slot) = self.together_ws.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            slot.stop();
-        }
-    }
-
-    pub fn lastfm_update_now_playing(
-        &self,
-        creds_json: String,
-        track_json: String,
-    ) -> Result<(), FfiCoreError> {
-        let creds: LastFmCredentials = from_json_str(&creds_json)?;
-        let track: LastFmTrack = from_json_str(&track_json)?;
-        self.tokio_rt
-            .block_on(self.runtime.lastfm_update_now_playing(&creds, &track))
-            .map(|_| ())
-            .map_err(map_lastfm_err)
-    }
-
-    pub fn lastfm_scrobble(
-        &self,
-        creds_json: String,
-        track_json: String,
-        timestamp_secs: u64,
-    ) -> Result<(), FfiCoreError> {
-        let creds: LastFmCredentials = from_json_str(&creds_json)?;
-        let track: LastFmTrack = from_json_str(&track_json)?;
-        self.tokio_rt
-            .block_on(self.runtime.lastfm_scrobble(&creds, &track, timestamp_secs))
-            .map(|_| ())
-            .map_err(map_lastfm_err)
     }
 }

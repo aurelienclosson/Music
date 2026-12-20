@@ -458,6 +458,30 @@ impl YtmClient {
         Ok(None)
     }
 
+    /// Resolves the authoritative music video clip `videoId` for `id` strictly from InnerTube
+    /// `next` metadata (`played.clip` or `played.counterpart`), with zero fuzzy text-search
+    /// guessing so audio-only tracks without an official/linked video return `Ok(None)`.
+    pub async fn authoritative_video_clip_id(&self, id: &str) -> Result<Option<String>, String> {
+        if !valid_id(id) {
+            return Err("invalid id".into());
+        }
+        if let Some(cached) = self.get_cached_clip_counterpart(id) {
+            return Ok(cached);
+        }
+        let next = self
+            .call("next", json!({"videoId": id, "isAudioOnly": true}), "en")
+            .await?;
+        let resolved = parse::played(&next).and_then(|played| {
+            if played.clip && valid_id(&played.id) {
+                Some(played.id)
+            } else {
+                played.counterpart.filter(|cp| valid_id(cp))
+            }
+        });
+        self.set_cached_clip_counterpart(id.to_owned(), resolved.clone());
+        Ok(resolved)
+    }
+
     /// Allowlisted raw InnerTube bridge for extensible features, with optional cache invalidation.
     pub async fn innertube(
         &self,

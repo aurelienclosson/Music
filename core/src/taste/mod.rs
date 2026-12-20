@@ -1,13 +1,12 @@
-//! On-device private music taste and Smart Flow scoring engine (`seaowcore::taste`).
+//! On-device private music taste and recommendation scoring engine (`seaowcore::taste`).
 //!
 //! Learns solely from implicit local listening behavior (completions, replays, likes, manual
 //! search picks, fast skips, and late skips) with zero network requests, zero external models,
 //! and strict owner-only atomic persistence in `Seaow/Music/taste.json`. Enforces:
 //! - Sub-millisecond in-memory contextual scoring across track/artist Bayesian affinity,
-//!   Markov transitions, time-of-day and car/Bluetooth context, recency cooldowns, and
-//!   deterministic exploration jitter.
-//! - Immediate Anti-15-Skips Session Pivot activation once two consecutive fast skips occur,
-//!   heavily steering away from skipped artists/clusters toward contrasting daypart favorites.
+//!   Markov transitions, time-of-day context, recency cooldowns, and deterministic exploration jitter.
+//! - Immediate session pivot activation once two consecutive fast skips occur, heavily steering
+//!   away from skipped artists/clusters toward contrasting daypart favorites.
 //! - Non-destructive search re-ranking that preserves 100% of catalog results while keeping
 //!   exact text matches at the top.
 
@@ -64,27 +63,18 @@ impl Daypart {
 
 /// Active playback environment supplied when recording signals or ranking candidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct ListeningContext {
     /// Local clock hour (`0..=23`). Values above `23` are wrapped modulo `24`.
-    #[serde(default, alias = "hour_of_day")]
+    #[serde(default, alias = "hour_of_day", alias = "localHour", alias = "local_hour")]
     pub hour_of_day: u8,
-    /// Whether playback is routed through car audio or a Bluetooth output device.
-    #[serde(
-        default,
-        alias = "car_or_bluetooth",
-        alias = "carMode",
-        alias = "car_mode"
-    )]
-    pub car_or_bluetooth: bool,
 }
 
 impl ListeningContext {
     /// Constructs a normalized [`ListeningContext`].
-    pub const fn new(hour_of_day: u8, car_or_bluetooth: bool) -> Self {
+    pub const fn new(local_hour: u8) -> Self {
         Self {
-            hour_of_day: hour_of_day % 24,
-            car_or_bluetooth,
+            hour_of_day: local_hour % 24,
         }
     }
 
@@ -94,14 +84,14 @@ impl ListeningContext {
     }
 
     /// Builds a context from a Unix timestamp (UTC hour) when no local OS hour is supplied.
-    pub const fn from_unix_secs(unix_secs: u64, car_or_bluetooth: bool) -> Self {
+    pub const fn from_unix_secs(unix_secs: u64) -> Self {
         let hour = ((unix_secs / 3600) % 24) as u8;
-        Self::new(hour, car_or_bluetooth)
+        Self::new(hour)
     }
 
-    /// Current UTC wall-clock context with `car_or_bluetooth = false`.
+    /// Current UTC wall-clock context.
     pub fn now_utc() -> Self {
-        Self::from_unix_secs(now_unix_secs(), false)
+        Self::from_unix_secs(now_unix_secs())
     }
 }
 
@@ -131,7 +121,7 @@ pub enum TasteSignalKind {
 
 /// Minimal track metadata exchanged with the taste engine and stored for local shelves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct TasteTrackCandidate {
     pub id: String,
     #[serde(default)]
@@ -149,6 +139,8 @@ pub struct TasteTrackCandidate {
         alias = "cover"
     )]
     pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_video_clip: bool,
 }
 
 impl TasteTrackCandidate {
@@ -162,6 +154,7 @@ impl TasteTrackCandidate {
             album: self.album.clone(),
             duration: self.duration_secs,
             cover: self.cover_url.clone(),
+            has_video_clip: self.has_video_clip,
             ..Default::default()
         }
     }
@@ -176,6 +169,7 @@ impl From<&Entry> for TasteTrackCandidate {
             album: entry.album.clone(),
             duration_secs: entry.duration,
             cover_url: entry.cover.clone(),
+            has_video_clip: entry.has_video_clip,
         }
     }
 }
@@ -200,7 +194,7 @@ pub struct TasteSignal {
     pub timestamp_secs: Option<u64>,
 }
 
-/// Track candidate paired with its computed contextual Smart Flow score.
+/// Track candidate paired with its computed contextual recommendation score.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScoredTrack {

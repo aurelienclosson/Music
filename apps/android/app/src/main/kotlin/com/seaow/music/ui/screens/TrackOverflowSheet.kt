@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
+import com.seaow.music.ui.SleepTimerUiState
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
 import com.seaow.music.ui.components.SeaowTrackRowItem
@@ -44,11 +45,14 @@ import com.seaow.music.ui.components.SeaowTrackRowItem
 @Composable
 fun TrackOverflowSheet(
     track: SeaowTrackRowItem,
+    sleepTimer: SleepTimerUiState,
     onPlayNext: (SeaowTrackRowItem) -> Unit,
     onAddToQueue: (SeaowTrackRowItem) -> Unit,
     onAddToPlaylist: (SeaowTrackRowItem) -> Unit,
     onToggleLike: (SeaowTrackRowItem) -> Unit,
     onToggleDownload: (SeaowTrackRowItem) -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onShareTrack: (SeaowTrackRowItem) -> Unit,
     onGoToAlbum: ((albumId: String, title: String) -> Unit)?,
     onGoToArtist: ((artistId: String, name: String) -> Unit)?,
     onDismiss: () -> Unit,
@@ -135,11 +139,34 @@ fun TrackOverflowSheet(
             ) { SeaowIcons.Heart(liked = track.isLiked, size = 18.dp) }
 
             OverflowActionRow(
-                label = if (track.isDownloaded) "Supprimer du stockage hors ligne" else "Télécharger hors ligne (.seao v2)",
+                label = if (track.isDownloaded) "Supprimer le téléchargement" else "Télécharger",
                 onClick = { onToggleDownload(track); onDismiss() }
             ) {
                 if (track.isDownloaded) SeaowIcons.DownloadDone(size = 18.dp)
                 else SeaowIcons.DownloadIdle(size = 18.dp)
+            }
+
+            val timerLabel = if (sleepTimer.active) {
+                if (sleepTimer.endOfTrack) "Minuteur de veille · Fin du titre"
+                else "Minuteur de veille · %d:%02d".format(sleepTimer.remainingSeconds / 60, sleepTimer.remainingSeconds % 60)
+            } else {
+                "Minuteur de veille"
+            }
+            OverflowActionRow(
+                label = timerLabel,
+                onClick = { onDismiss(); onOpenSleepTimer() }
+            ) {
+                SeaowIcons.SleepMoon(
+                    size = 18.dp,
+                    tint = if (sleepTimer.active) colorScheme.primary else colorScheme.onSurfaceVariant
+                )
+            }
+
+            OverflowActionRow(
+                label = "Partager",
+                onClick = { onDismiss(); onShareTrack(track) }
+            ) {
+                SeaowIcons.Share(size = 18.dp, tint = colorScheme.onSurfaceVariant)
             }
 
             if (!track.albumId.isNullOrBlank() && onGoToAlbum != null) {
@@ -152,7 +179,7 @@ fun TrackOverflowSheet(
                         onGoToAlbum(aid, albumTitle)
                     }
                 ) {
-                    Text("◎", style = MaterialTheme.typography.titleMedium, color = colorScheme.onSurfaceVariant)
+                    SeaowIcons.AlbumDisc(size = 18.dp, tint = colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -166,7 +193,7 @@ fun TrackOverflowSheet(
                         onGoToArtist(artistId, artistName)
                     }
                 ) {
-                    Text("♪", style = MaterialTheme.typography.titleMedium, color = colorScheme.onSurfaceVariant)
+                    SeaowIcons.ArtistPerson(size = 18.dp, tint = colorScheme.onSurfaceVariant)
                 }
             }
         }

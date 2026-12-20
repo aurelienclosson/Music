@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use iced::mouse;
 use iced::widget::canvas::{gradient::Linear, Canvas, Frame, Geometry, Program};
-use iced::widget::{button, column, container, row, stack, text, Row, Space};
+use iced::widget::{button, column, container, mouse_area, row, stack, text, Row, Space};
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme,
     Vector,
@@ -13,10 +13,11 @@ use iced::{
 use seaowcore::catalog::model::Kind;
 
 use super::artwork::{cover_art, full_bleed_sharp_cover};
-use super::icons::{icon, icon_rgb, Icon};
+use super::icons::{icon, icon_rgb, playing_bars_icon, Icon};
+use super::rounded::corner_mask;
 use super::widgets::{
-    ghost_button_style, m3_filled_button_style, m3_icon_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM,
-    M3_SHAPE_FULL, M3_SHAPE_MD, M3_SHAPE_SM, M3_SHAPE_XL,
+    m3_filled_button_style, m3_icon_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM,
+    M3_SHAPE_FULL, M3_SHAPE_MD, M3_SHAPE_XL,
 };
 use crate::catalog::current_local_hour;
 use crate::state::library::{CatalogShelfEntry, CollectionCard};
@@ -440,9 +441,14 @@ pub fn hero_spotlight_card<'a>(
             .into();
 
     container(
-        stack![cover_layer, vignette_layer, overlay]
-            .width(Length::Fill)
-            .height(Length::Fill),
+        stack![
+            cover_layer,
+            vignette_layer,
+            corner_mask(M3_SHAPE_XL, rgb_to_iced(tokens.background, 1.0)),
+            overlay
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
     )
     .width(Length::Fill)
     .height(Length::Fixed(304.0))
@@ -494,19 +500,20 @@ pub fn editorial_track_row<'a>(
     };
 
     let rank_el: Element<'a, Message> = if let Some(r) = rank {
-        container(
+        container(if is_current {
+            playing_bars_icon(
+                state.player.wave_phase,
+                state.player.playing,
+                14.0,
+                tokens.primary,
+            )
+        } else {
             text(format!("{r}"))
                 .size(13.5)
                 .font(GOOGLE_SANS_BOLD)
-                .color(rgb_to_iced(
-                    if is_current {
-                        tokens.primary
-                    } else {
-                        tokens.on_surface_variant
-                    },
-                    1.0,
-                )),
-        )
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
+                .into()
+        })
         .width(Length::Fixed(22.0))
         .center_x(Length::Fixed(22.0))
         .into()
@@ -557,10 +564,30 @@ pub fn editorial_track_row<'a>(
                 M3_SHAPE_MD,
             ),
             column![
-                text(track.title.clone())
-                    .size(14)
-                    .font(GOOGLE_SANS_BOLD)
-                    .color(rgb_to_iced(title_ink, 1.0)),
+                if is_current && rank.is_none() {
+                    Element::from(
+                        row![
+                            playing_bars_icon(
+                                state.player.wave_phase,
+                                state.player.playing,
+                                13.5,
+                                tokens.primary,
+                            ),
+                            text(track.title.clone())
+                                .size(14)
+                                .font(GOOGLE_SANS_BOLD)
+                                .color(rgb_to_iced(title_ink, 1.0)),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                } else {
+                    text(track.title.clone())
+                        .size(14)
+                        .font(GOOGLE_SANS_BOLD)
+                        .color(rgb_to_iced(title_ink, 1.0))
+                        .into()
+                },
                 artist_row,
             ]
             .spacing(2)
@@ -572,7 +599,10 @@ pub fn editorial_track_row<'a>(
     .on_press(play_msg)
     .width(Length::Fill)
     .padding([4, 6])
-    .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_SM, status));
+    .style(|_, _| button::Style {
+        background: None,
+        ..button::Style::default()
+    });
 
     let like_btn = button(icon_rgb(
         if liked {
@@ -609,21 +639,40 @@ pub fn editorial_track_row<'a>(
         .padding([5, 6])
         .style(move |_, status| m3_icon_button_style(tokens, false, status));
 
-    container(
-        row![main_btn, like_btn, pl_btn, more_btn]
-            .spacing(3)
-            .align_y(Alignment::Center),
+    let row_key = format!("ed:{}:{}", rank.unwrap_or(0), track.id);
+    let is_hovered = state.hovered_row.as_deref() == Some(row_key.as_str());
+    let row_bg = if is_current {
+        Some(Background::Color(rgb_to_iced(
+            tokens.secondary_container,
+            if tokens.is_dark() { 0.85 } else { 0.92 },
+        )))
+    } else if is_hovered {
+        Some(Background::Color(rgb_to_iced(
+            tokens.on_surface,
+            if tokens.is_dark() { 0.06 } else { 0.05 },
+        )))
+    } else {
+        None
+    };
+
+    mouse_area(
+        container(
+            row![main_btn, like_btn, pl_btn, more_btn]
+                .spacing(3)
+                .align_y(Alignment::Center),
+        )
+        .padding([4, 8])
+        .style(move |_| container::Style {
+            background: row_bg,
+            border: Border {
+                radius: M3_SHAPE_MD.into(),
+                width: 0.0,
+                color: Color::TRANSPARENT,
+            },
+            ..container::Style::default()
+        }),
     )
-    .padding([4, 8])
-    .style(move |_| container::Style {
-        background: is_current
-            .then(|| Background::Color(rgb_to_iced(tokens.secondary_container, 1.0))),
-        border: Border {
-            radius: M3_SHAPE_MD.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
-        },
-        ..container::Style::default()
-    })
+    .on_enter(Message::RowEnter(row_key.clone()))
+    .on_exit(Message::RowExit(row_key))
     .into()
 }

@@ -3,6 +3,7 @@
 pub mod account_guard;
 pub mod lastfm;
 pub mod lastfm_http;
+pub mod lastfm_session;
 
 pub use account_guard::{
     derive_offline_vault_key_for_account_id, derive_offline_vault_key_v1,
@@ -15,4 +16,7 @@ pub use account_guard::{
 pub use lastfm_http::{
     build_signed_form, compute_api_sig, md5_hex, LastFmCredentials, LastFmError, LastFmHttpClient,
     LastFmMobileSession, LastFmTrack, LASTFM_API_URL,
+};
+pub use lastfm_session::{
+    resolve_app_lastfm_api_credentials, LastFmSessionStore, LastFmStatus, PersistedLastFmSession,
 };

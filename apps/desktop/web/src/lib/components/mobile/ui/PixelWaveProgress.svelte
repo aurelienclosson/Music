@@ -292,7 +292,7 @@
 			onlostpointercapture={cancel}
 			onkeydown={onKeyDown}
 			class={[
-				'relative flex w-full touch-none select-none items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson,var(--accent,#fa2d48))]',
+				'relative flex w-full touch-none select-none items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--mob-accent-crimson,var(--accent,#f2b880))]',
 				slim ? 'h-5' : 'h-11',
 				unavailable ? 'opacity-45' : 'cursor-pointer'
 			]}

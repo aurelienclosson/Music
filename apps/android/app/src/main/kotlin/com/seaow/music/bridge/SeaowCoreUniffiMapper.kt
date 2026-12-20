@@ -254,6 +254,7 @@ internal object SeaowCoreUniffiMapper {
         cover = readOptionalString(obj, "cover"),
         durationSeconds = readUInt(obj, "durationSeconds"),
         explicit = readBoolean(obj, "explicit"),
+        hasVideoClip = readBoolean(obj, "hasVideoClip"),
         setVideoId = readOptionalString(obj, "setVideoId")
     )
 

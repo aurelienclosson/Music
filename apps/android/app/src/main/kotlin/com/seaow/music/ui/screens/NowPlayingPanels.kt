@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,21 +114,28 @@ internal fun NowPlayingLyricsBody(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(vertical = 44.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     itemsIndexed(lines) { idx, line ->
                         val isCurrent = !synced || idx == activeIdx
+                        val raw = line.text.trim()
+                        val isInstrumental = raw.isEmpty() || raw.all { ch ->
+                            ch.isWhitespace() || ch == '♪' || ch == '♫' || ch == '…' || ch == '.' || ch == '*'
+                        }
+                        val displayText = if (isInstrumental) "• • •" else line.text
                         Text(
-                            text = line.text,
+                            text = displayText,
                             fontFamily = SeaowFontFamily,
                             fontSize = if (synced && isCurrent) 24.sp else 19.sp,
-                            lineHeight = if (synced && isCurrent) 31.sp else 26.sp,
+                            lineHeight = if (synced && isCurrent) 32.sp else 26.sp,
                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
                             color = if (isCurrent) {
                                 colorScheme.onSurface
                             } else {
-                                colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+                                colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -135,16 +143,6 @@ internal fun NowPlayingLyricsBody(
                                     line.startMs?.let { ms -> onSeekSeconds(ms.toDouble() / 1000.0) }
                                 }
                         )
-                    }
-                    lyricsState.lyrics.source?.takeIf { it.isNotBlank() }?.let { src ->
-                        item(key = "lyricsSource") {
-                            Text(
-                                text = src,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colorScheme.outline,
-                                modifier = Modifier.padding(top = 12.dp)
-                            )
-                        }
                     }
                 }
             }

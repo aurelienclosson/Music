@@ -251,43 +251,30 @@ fn library_view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tab_items = LibraryFilterTab::ALL.map(|t| (t, t.label_for(tr)));
 
     let content: Element<'a, Message> = match state.library_tab {
+        LibraryFilterTab::Playlists => {
+            let mut cards = Row::new().spacing(20);
+            for c in &state.library.playlists {
+                cards = cards.push(collection_card(state, c));
+            }
+            cards.wrap().into()
+        }
         LibraryFilterTab::Songs => editorial_track_table(state, &state.library.all_known_songs()),
-        LibraryFilterTab::Downloaded => {
-            editorial_track_table(state, &state.library.offline_tracks())
+        LibraryFilterTab::Albums => {
+            let mut cards = Row::new().spacing(20);
+            for c in &state.library.albums {
+                cards = cards.push(collection_card(state, c));
+            }
+            cards.wrap().into()
         }
         LibraryFilterTab::Artists => {
-            let mut list = Row::new().spacing(18);
+            let mut list = Row::new().spacing(20);
             for art in &state.library.artists {
                 list = list.push(artist_card(state, art));
             }
-            scrollable(list)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
-                ))
-                .into()
+            list.wrap().into()
         }
-        tab => {
-            let mut cards = Row::new().spacing(18);
-            if matches!(tab, LibraryFilterTab::All | LibraryFilterTab::Playlists) {
-                for c in &state.library.playlists {
-                    cards = cards.push(collection_card(state, c));
-                }
-            }
-            if matches!(tab, LibraryFilterTab::All | LibraryFilterTab::Albums) {
-                for c in &state.library.albums {
-                    cards = cards.push(collection_card(state, c));
-                }
-            }
-            if matches!(tab, LibraryFilterTab::Podcasts) {
-                for c in &state.library.podcasts {
-                    cards = cards.push(collection_card(state, c));
-                }
-            }
-            scrollable(cards)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
-                ))
-                .into()
+        LibraryFilterTab::Downloaded => {
+            editorial_track_table(state, &state.library.offline_tracks())
         }
     };
 

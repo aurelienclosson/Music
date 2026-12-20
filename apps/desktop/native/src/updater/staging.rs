@@ -208,7 +208,14 @@ pub fn stage_verified_shadow_update_with_key(
 
     if shadow_exe.exists() {
         let _ = fs::remove_file(&backup_old);
-        let _ = fs::rename(&shadow_exe, &backup_old);
+        if fs::rename(&shadow_exe, &backup_old).is_err() {
+            // A locked previous backup must never block the update: use a unique name instead.
+            let unique = bin_dir.join(format!(
+                "{NATIVE_SHADOW_BIN_NAME}.old.{}",
+                std::process::id()
+            ));
+            let _ = fs::rename(&shadow_exe, unique);
+        }
     }
     fs::rename(&staging_new, &shadow_exe).map_err(|e| UpdaterError::Io(e.to_string()))?;
     fs_secure::write_private_atomic(&shadow_sig, signature_text.trim().as_bytes())

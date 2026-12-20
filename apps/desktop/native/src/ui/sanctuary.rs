@@ -1,46 +1,43 @@
-//! Fullscreen Expanded Sanctuary Player (`src/ui/sanctuary.rs` — `NowPlayingDesktopSplit.svelte` 1:1).
+//! Fullscreen Expanded Player (`src/ui/sanctuary.rs`).
 //!
-//! Renders the 4-plane borderless immersive stage:
-//! - Plane 0: Full-window pre-blurred `64x64` GPU cover aura (`blurred_aura_backdrop`) + ambient field.
-//! - Plane 1: True full-bleed left-half `1080p` sharp HD cover (`FillPortion(11)` / `FillPortion(11)`,
-//!   edge-to-edge `top: 0, left: 0, bottom: 0`, zero border, zero rounded corners, zero `240x240` box!).
-//! - Plane 2: `SanctuaryDissolveCanvas` horizontal center dissolve (`zero vertical seam`) + top/bottom WCAG scrims.
-//! - Plane 3: `52px` header, lower-left dissolved controls with `52x52` ROUND Play/Pause circle + slim volume
-//!   slider, right-side karaoke lyrics / `FILE D'ATTENTE` (`Vider la file` + `À SUIVRE`), and bottom-center
-//!   symmetric 2-tab `[Paroles | File d'attente]` capsule.
+//! Layers, back to front:
+//! - Soft blurred cover light (`blurred_aura_backdrop`) + animated ambient wash with a readable scrim.
+//! - Left: large rounded cover, then title, actions, progress and round Play/Pause controls.
+//! - Right: centered synced lyrics (no highlight box, invisible scrollbar) or the queue.
+//! - Bottom: 2-tab `[Paroles | File d'attente]` capsule. No clip toggle on Desktop.
 
 use iced::widget::canvas::Canvas;
 use iced::widget::{
     button, column, container, horizontal_space, image as iced_image, mouse_area, row, scrollable,
     slider, stack, text, Column, Space,
 };
+use iced::widget::text::Wrapping;
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length};
 
-use super::artwork::blurred_aura_backdrop;
+use super::artwork::{blurred_aura_backdrop, cover_art};
+use super::lyrics_view::{invisible_vertical_scrollbar, lyrics_view, LyricsLook};
 use super::icons::{icon_rgb, Icon};
 use super::sanctuary_stage::{
     adaptive_capsule_pair, queue_track_button, stage_icon_btn, stage_text_btn, CapsuleHalf,
-    GreenDotCanvas, SanctuaryDissolveCanvas,
+    GreenDotCanvas,
 };
 use super::topbar::frameless_window_controls;
 use super::widgets::{
     m3_slider_style, m3_stage_play_fab_ink, m3_stage_play_fab_style, LivingCoverCanvas,
-    PixelWaveScrubber, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_LG,
-    M3_SHAPE_MD,
+    PixelWaveScrubber, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL,
+    M3_SHAPE_XL,
 };
-use crate::state::player::{
-    format_duration, DesktopPlayerTab, RepeatMode, SanctuaryMediaMode,
-};
+use crate::state::player::{format_duration, DesktopPlayerTab, RepeatMode};
 use crate::state::{AppState, Message};
 use crate::theme::{rgb_to_iced, CoverPaletteSamples};
 
-/// Renders the Fullscreen Expanded Sanctuary Player (`NowPlayingDesktopSplit.svelte` 1:1).
+/// Renders the fullscreen Expanded Player.
 pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
     let stage = state.current_stage_palette();
 
-    let (title, artist, track_id, duration_secs, has_clip, cover_url, samples) =
+    let (title, artist, track_id, duration_secs, cover_url, samples) =
         if let Some(cur) = state.player.current_track() {
             let resolved_samples = state
                 .artwork
@@ -50,7 +47,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 cur.artist.clone(),
                 cur.id.clone(),
                 cur.duration_secs,
-                cur.has_video_clip,
                 cur.cover_url.as_deref(),
                 resolved_samples,
             )
@@ -60,15 +56,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 "\u{2014}".into(),
                 String::new(),
                 0,
-                false,
                 None,
                 CoverPaletteSamples::from_hue(28),
             )
         };
 
-    let song_active = state.player.media_mode == SanctuaryMediaMode::Song;
-
-    // Plane 0: Full-window pre-blurred 64x64 GPU cover aura + ambient LivingCoverCanvas field.
+    // Back layer: soft blurred cover light + ambient wash with a readable scrim.
     let aura_layer = blurred_aura_backdrop(state, cover_url);
     let has_aura = aura_layer.is_some();
     let ambient_canvas: Element<'a, Message> = Canvas::new(LivingCoverCanvas {
@@ -83,42 +76,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .height(Length::Fill)
     .into();
 
-    // Plane 1: True full-bleed left-half `1080p` HD cover (`FillPortion(11)` / `FillPortion(11)`).
-    let sharp_left_plane: Option<Element<'a, Message>> = if song_active {
-        cover_url
-            .and_then(|u| state.artwork.get(u))
-            .map(|loaded| {
-                let left_cover_container = container(
-                    iced_image::Image::new(loaded.sharp.clone())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .content_fit(ContentFit::Cover),
-                )
-                .width(Length::FillPortion(11))
-                .height(Length::Fill);
-                row![
-                    left_cover_container,
-                    Space::with_width(Length::FillPortion(11)),
-                ]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-            })
-    } else {
-        None
-    };
-
-    // Plane 2: Seamless center horizontal dissolve + top & bottom WCAG AA contrast scrims.
-    let dissolve_plane: Element<'a, Message> = Canvas::new(SanctuaryDissolveCanvas {
-        samples,
-        stage,
-        has_left_sharp_cover: sharp_left_plane.is_some(),
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
-
-    // Plane 3 Header (`52px`): `[Collapse]` left, `[Titre | Clip]` dead-center, `[Hostname] [Mini] [- o x]` right.
+    // Header (`52px`): `[Collapse]` left, `[Remote device] [Mini] [- o x]` right.
     let collapse_btn = button(
         container(icon_rgb(Icon::Collapse, 15.0, stage.pill_active_ink))
             .center_x(Length::Fixed(36.0))
@@ -137,25 +95,10 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         ..button::Style::default()
     });
 
-    let clip_msg = has_clip
-        .then_some(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
-    let titre_clip_pill = adaptive_capsule_pair(
-        stage,
-        160.0,
-        CapsuleHalf {
-            icon: None,
-            label: tr.media_song,
-            active: song_active,
-            on_press: Some(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::Song)),
-        },
-        CapsuleHalf {
-            icon: None,
-            label: tr.media_clip,
-            active: !song_active,
-            on_press: clip_msg,
-        },
+    let remote_output = !matches!(
+        state.network.active_output(),
+        seaowcore::connect::ActiveOutputTarget::Local
     );
-
     let green_dot = Canvas::new(GreenDotCanvas {
         rgb: tokens.success,
     })
@@ -203,21 +146,21 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::FillPortion(1)),
-            titre_clip_pill,
-            row![
-                right_drag,
-                host_pill,
-                mini_btn,
-                frameless_window_controls(
-                    stage.body_ink,
-                    stage.muted_ink,
-                    tokens.error,
-                    state.window_maximized,
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .width(Length::FillPortion(1)),
+            {
+                let mut right = row![right_drag].spacing(8).align_y(Alignment::Center);
+                if remote_output {
+                    right = right.push(host_pill);
+                }
+                right
+                    .push(mini_btn)
+                    .push(frameless_window_controls(
+                        stage.body_ink,
+                        stage.muted_ink,
+                        tokens.error,
+                        state.window_maximized,
+                    ))
+                    .width(Length::FillPortion(1))
+            },
         ]
         .width(Length::Fill)
         .align_y(Alignment::Center)
@@ -232,69 +175,22 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let in_playlist = state.library.is_in_playlist(&track_id);
     let downloaded = state.library.is_downloaded(&track_id);
 
-    let upper_left: Element<'a, Message> = if song_active {
-        Space::with_height(Length::Fill).into()
-    } else {
-        let surface = state.audio_engine.video_surface();
-        let floating = state.os_runtime.video_binder.is_floating();
-        let surface_status = match surface.wid {
-            Some(wid) => format!(
-                "{} (vo={} \u{2022} wid=0x{wid:x})",
-                tr.video_surface_embedded, surface.vo
-            ),
-            None => tr.video_surface_awaiting.to_owned(),
-        };
-        let float_label = if floating {
-            tr.video_dock
-        } else {
-            tr.video_float
-        };
-        let video_box = container(
-            column![
-                row![
-                    icon_rgb(Icon::Play, 14.0, stage.pill_active_ink),
-                    text(tr.video_stage_title)
-                        .size(15)
-                        .font(GOOGLE_SANS_BOLD)
-                        .color(rgb_to_iced(stage.pill_active_ink, 1.0)),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-                text(format!("{title} \u{2022} {artist}"))
-                    .size(12)
-                    .color(rgb_to_iced(stage.pill_inactive_ink, 1.0)),
-                text(surface_status)
-                    .size(11)
-                    .font(GOOGLE_SANS_MEDIUM)
-                    .color(rgb_to_iced(stage.muted_ink, 1.0)),
-                stage_text_btn(stage, float_label, floating, Message::ToggleFloatingVideoStage),
-            ]
-            .spacing(6)
-            .align_x(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .max_width(420.0)
-        .height(Length::Fixed(224.0))
-        .center_x(Length::Fill)
-        .center_y(Length::Fixed(224.0))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(stage.pill_bg.to_iced())),
-            border: Border {
-                radius: M3_SHAPE_LG.into(),
-                width: 1.0,
-                color: stage.pill_border.to_iced(),
-            },
-            ..container::Style::default()
-        });
-        column![
-            Space::with_height(Length::Fill),
-            video_box,
-            Space::with_height(Length::Fill),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    // Large rounded cover (pre-rounded HD texture, contained so all four corners stay visible).
+    let cover_el: Element<'a, Message> = match cover_url.and_then(|u| state.artwork.get(u)) {
+        Some(loaded) => iced_image::Image::new(loaded.sharp.clone())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Contain)
+            .into(),
+        None => cover_art(state, None, samples, 320.0, 320.0, M3_SHAPE_XL),
     };
+    let upper_left: Element<'a, Message> = container(cover_el)
+        .width(Length::Fill)
+        .max_width(440.0)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into();
 
     let playing = state.player.playing;
     let scrubber = Canvas::new(PixelWaveScrubber {
@@ -372,8 +268,9 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         row![
             column![
                 text(title)
-                    .size(28)
+                    .size(26)
                     .font(GOOGLE_SANS_BOLD)
+                    .wrapping(Wrapping::WordOrGlyph)
                     .color(rgb_to_iced(stage.body_ink, 1.0)),
                 artist_line,
             ]
@@ -462,13 +359,6 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 .style(move |_, status| {
                     m3_slider_style(tokens.primary, stage.muted_ink, 0.30, status)
                 }),
-            stage_icon_btn(
-                stage,
-                Icon::VolumeHigh,
-                14.5,
-                false,
-                Some(Message::BoostVolume),
-            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -479,87 +369,32 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     let left_stage = container(
         column![
             upper_left,
+            Space::with_height(24.0),
             container(controls_stack)
                 .width(Length::Fill)
                 .center_x(Length::Fill),
+            Space::with_height(8.0),
         ]
         .width(Length::Fill)
         .height(Length::Fill),
     )
-    .padding([10, 32])
+    .padding([12, 40])
     .width(Length::FillPortion(10))
     .height(Length::Fill);
 
-    // Right column (`FillPortion(11)`): Synced karaoke Lyrics OR `FILE D'ATTENTE` Queue.
+    // Right column: synced lyrics or the queue.
     let right_content: Element<'a, Message> = match state.player.active_tab {
-        DesktopPlayerTab::Lyrics => {
-            let active_idx = state.player.active_lyric_index();
-            let mut lines_col = Column::new().spacing(12);
-            if let Some(cur) = state.player.current_track() {
-                if cur.lyrics.lines.is_empty() {
-                    let msg = if cur.lyrics_loaded {
-                        tr.lyrics_none
-                    } else {
-                        tr.lyrics_loading
-                    };
-                    lines_col = lines_col.push(
-                        text(msg)
-                            .size(16)
-                            .font(GOOGLE_SANS_MEDIUM)
-                            .color(rgb_to_iced(stage.muted_ink, 1.0)),
-                    );
-                } else {
-                    for (idx, line) in cur.lyrics.lines.iter().enumerate() {
-                        let active = active_idx == Some(idx);
-                        let fg = rgb_to_iced(
-                            if active {
-                                stage.active_row_ink
-                            } else {
-                                stage.muted_ink
-                            },
-                            1.0,
-                        );
-                        let mut btn = button(
-                            text(line.text.clone())
-                                .size(if active { 23.0 } else { 17.0 })
-                                .font(if active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_SEMIBOLD })
-                                .color(fg),
-                        )
-                        .width(Length::Fill)
-                        .padding([10, 14])
-                        .style(move |_, _| button::Style {
-                            background: active
-                                .then(|| Background::Color(stage.active_row_bg.to_iced())),
-                            text_color: fg,
-                            border: Border {
-                                radius: M3_SHAPE_MD.into(),
-                                width: 0.0,
-                                color: Color::TRANSPARENT,
-                            },
-                            ..button::Style::default()
-                        });
-                        if let Some(ms) = line.start_ms {
-                            btn = btn.on_press(Message::SeekTo((ms as f64) / 1000.0));
-                        }
-                        lines_col = lines_col.push(btn);
-                    }
-                    if let Some(src) = &cur.lyrics.source {
-                        lines_col = lines_col.push(
-                            text(src.clone())
-                                .size(12)
-                                .color(rgb_to_iced(stage.muted_ink, 0.85)),
-                        );
-                    }
-                }
-            } else {
-                lines_col = lines_col.push(
-                    text(tr.lyrics_empty_prompt)
-                        .size(15)
-                        .color(rgb_to_iced(stage.muted_ink, 1.0)),
-                );
-            }
-            scrollable(lines_col).height(Length::Fill).into()
-        }
+        DesktopPlayerTab::Lyrics => lyrics_view(
+            state,
+            LyricsLook {
+                active_ink: stage.body_ink,
+                idle_ink: stage.muted_ink,
+                active_size: 27.0,
+                idle_size: 20.0,
+                centered: true,
+                edge_space: 200.0,
+            },
+        ),
         DesktopPlayerTab::Queue => {
             let has_upcoming = state.player.current_index + 1 < state.player.queue.len();
             let mut q_hdr = row![
@@ -607,7 +442,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
                 }
             }
 
-            column![q_hdr, scrollable(q_list).height(Length::Fill)]
+            column![
+                q_hdr,
+                scrollable(q_list)
+                    .direction(invisible_vertical_scrollbar())
+                    .height(Length::Fill)
+            ]
                 .spacing(10)
                 .height(Length::Fill)
                 .into()
@@ -649,15 +489,11 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .height(Length::Fill)
     .into();
 
-    let mut layers: Vec<Element<'a, Message>> = Vec::with_capacity(5);
+    let mut layers: Vec<Element<'a, Message>> = Vec::with_capacity(3);
     if let Some(aura) = aura_layer {
         layers.push(aura);
     }
     layers.push(ambient_canvas);
-    if let Some(left_sharp) = sharp_left_plane {
-        layers.push(left_sharp);
-    }
-    layers.push(dissolve_plane);
     layers.push(foreground);
 
     stack(layers)

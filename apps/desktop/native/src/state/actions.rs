@@ -13,7 +13,7 @@ use crate::catalog::{
     apply_offline_snapshot, current_listening_context, now_unix_secs, taste_candidate_to_track,
 };
 use crate::network::compute_initials;
-use crate::state::player::{SanctuaryMediaMode, TrackItem};
+use crate::state::player::TrackItem;
 use crate::state::{AppState, Message};
 
 /// Result of advancing the playback clock inside `AnimationTick`.
@@ -232,66 +232,35 @@ impl AppState {
                         if code == "CANCELLED" {
                             self.onboarding.auth_error = None;
                         } else if code == "NO_BROWSER_FOUND" {
-                            self.onboarding.show_manual_import = true;
-                            self.onboarding.show_switch_account_form = true;
                             self.onboarding.auth_error = Some(tr.auth_err_no_browser.to_owned());
                         } else if code == "WINDOW_CLOSED" {
                             self.onboarding.auth_error = Some(tr.auth_err_window_closed.to_owned());
                         } else if code == "TIMEOUT" {
                             self.onboarding.auth_error = Some(tr.auth_err_timeout.to_owned());
-                        } else if let Some(detail) = code.strip_prefix("LAUNCH_FAILED:") {
-                            self.onboarding.auth_error =
-                                Some(format!("{}: {}", tr.auth_err_launch_failed, detail.trim()));
-                        } else if let Some(detail) = code.strip_prefix("PROTOCOL:") {
-                            self.onboarding.auth_error =
-                                Some(format!("{}: {}", tr.auth_err_protocol, detail.trim()));
+                        } else if code.starts_with("LAUNCH_FAILED:") {
+                            self.onboarding.auth_error = Some(tr.auth_err_launch_failed.to_owned());
                         } else {
-                            self.onboarding.auth_error = Some(code);
+                            self.onboarding.auth_error = Some(tr.auth_err_protocol.to_owned());
                         }
                     }
                 }
-            }
-            Message::ToggleOnboardingManualImport => {
-                self.onboarding.show_manual_import = !self.onboarding.show_manual_import;
-            }
-            Message::AuthCookieInputChanged(val) => {
-                self.onboarding.cookie_input = val;
-                self.onboarding.auth_error = None;
-            }
-            Message::ToggleAuthCookieVisibility => {
-                self.onboarding.cookie_visible = !self.onboarding.cookie_visible;
-            }
-            Message::AuthUserInputChanged(val) => {
-                self.onboarding.authuser_input =
-                    val.chars().filter(char::is_ascii_digit).take(2).collect();
-            }
-            Message::SubmitBrowserCookies => {
-                self.onboarding.auth_busy = true;
-                self.onboarding.auth_error = None;
             }
             Message::AuthCommitCompleted(res) => {
                 self.onboarding.auth_busy = false;
                 self.onboarding.google_status = None;
                 match res {
                     Ok(snap) => {
-                        self.onboarding.cookie_input.clear();
-                        self.onboarding.cookie_visible = false;
                         self.onboarding.auth_error = None;
-                        self.onboarding.show_switch_account_form = false;
-                        self.onboarding.show_manual_import = false;
                         self.sync_auth_snapshot(snap);
                         self.refresh_offline_state();
                         self.refresh_for_you_now();
                     }
-                    Err(err) => self.onboarding.auth_error = Some(err),
+                    Err(_) => {
+                        self.onboarding.auth_error = Some(self.tr().auth_err_protocol.to_owned());
+                    }
                 }
             }
             Message::AuthSessionRefreshed(Ok(snap)) => self.sync_auth_snapshot(snap),
-            Message::ToggleSwitchAccountForm => {
-                self.onboarding.show_switch_account_form =
-                    !self.onboarding.show_switch_account_form;
-                self.onboarding.auth_error = None;
-            }
             Message::ConnectCreatePairCode => {
                 self.onboarding.pair_busy = true;
                 self.onboarding.pair_error = None;
@@ -422,23 +391,6 @@ impl AppState {
                         self.audio_engine.set_playing(false);
                         self.library.last_error = Some(err);
                     }
-                }
-            }
-            Message::VideoResolved {
-                epoch,
-                result: Ok(video_url),
-                ..
-            } => {
-                if epoch == self.player.playback_request_epoch
-                    && self.player.media_mode == SanctuaryMediaMode::VideoClip
-                {
-                    let dur = self
-                        .player
-                        .current_track()
-                        .map(|t| f64::from(t.duration_secs))
-                        .unwrap_or(180.0);
-                    self.audio_engine.load_track(Some(&video_url), dur);
-                    self.audio_engine.set_playing(self.player.playing);
                 }
             }
             Message::LyricsResolved { track_id, result } => {

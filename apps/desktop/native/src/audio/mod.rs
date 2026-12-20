@@ -14,21 +14,13 @@ use seaowcore::runtime::{ResolvedPlaybackSource, SeaowRuntime};
 use seao_stream::format_seao_uri;
 
 /// Active audio output runtime mode.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBackendKind {
     /// Hardware audio output via in-process dynamically loaded `libmpv`.
     LibMpv,
     /// Deterministic headless timer playback when `libmpv` is absent (e.g., CI containers).
     Simulated,
-}
-
-impl AudioBackendKind {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::LibMpv => "libmpv (In-Process)",
-            Self::Simulated => "Simulated Deck (Headless)",
-        }
-    }
 }
 
 /// Snapshot emitted on each playback clock tick.
@@ -135,6 +127,7 @@ impl NativeAudioEngine {
         }
     }
 
+    #[cfg(test)]
     pub const fn backend_kind(&self) -> AudioBackendKind {
         match self.backend {
             BackendImpl::LibMpv { .. } => AudioBackendKind::LibMpv,
@@ -142,10 +135,12 @@ impl NativeAudioEngine {
         }
     }
 
+    #[cfg(test)]
     pub fn active_filter_chain(&self) -> &str {
         &self.active_filter_chain
     }
 
+    #[cfg(test)]
     pub const fn video_surface(&self) -> MpvVideoSurfaceConfig {
         self.video_surface
     }

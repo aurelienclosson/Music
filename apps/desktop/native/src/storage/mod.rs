@@ -192,6 +192,16 @@ impl StorageBanner {
         self.local_dir.join("instance.lock")
     }
 
+    /// Readable PID of the running primary instance (the lock file itself is not shareable on Windows).
+    pub fn instance_pid_file(&self) -> PathBuf {
+        self.local_dir.join("instance.pid")
+    }
+
+    /// Token dropped by a second launch so the running instance brings its window back to front.
+    pub fn wakeup_signal_file(&self) -> PathBuf {
+        self.local_dir.join("wakeup.signal")
+    }
+
     /// Verifies that `candidate` resides strictly inside `config_dir` or `local_dir`, contains no
     /// parent traversal (`..`), and introduces zero forbidden external folder names.
     pub fn is_confined_path(&self, candidate: &Path) -> bool {
@@ -276,6 +286,9 @@ pub struct DesktopSettings {
     pub discord_card: crate::platform::discord_ipc::DiscordCardPreferences,
     pub lastfm_scrobbling: bool,
     pub lastfm_username: String,
+    /// Keeps playing from a real system tray icon when the window is closed (Windows only).
+    /// Stored under a new key so the legacy `closeToTray: true` default is never honored again.
+    #[serde(rename = "keepInTray")]
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
     pub offline_storage_limit_mib: u32,
@@ -295,7 +308,7 @@ impl Default for DesktopSettings {
             discord_card: crate::platform::discord_ipc::DiscordCardPreferences::default(),
             lastfm_scrobbling: false,
             lastfm_username: String::new(),
-            close_to_tray: true,
+            close_to_tray: false,
             launch_at_startup: false,
             offline_storage_limit_mib: 4096,
         }

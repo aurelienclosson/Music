@@ -97,11 +97,14 @@ pub enum WindowCloseAction {
 }
 
 /// Evaluates whether a window close event should hide to tray or terminate the process.
+///
+/// Hiding is only ever allowed where a real tray icon exists, so the app can never turn into an
+/// invisible process that blocks the next launch.
 pub const fn resolve_window_close_action(
     close_to_tray_enabled: bool,
     explicit_quit: bool,
 ) -> WindowCloseAction {
-    if close_to_tray_enabled && !explicit_quit {
+    if close_to_tray_enabled && !explicit_quit && crate::platform::system_tray::is_supported() {
         WindowCloseAction::HideToTray
     } else {
         WindowCloseAction::ExitProcess
@@ -326,10 +329,12 @@ mod tests {
         assert!(args.start_minimized);
         assert!(args.start_mini_player);
 
-        assert_eq!(
-            resolve_window_close_action(true, false),
+        let expected_hide = if crate::platform::system_tray::is_supported() {
             WindowCloseAction::HideToTray
-        );
+        } else {
+            WindowCloseAction::ExitProcess
+        };
+        assert_eq!(resolve_window_close_action(true, false), expected_hide);
         assert_eq!(
             resolve_window_close_action(true, true),
             WindowCloseAction::ExitProcess

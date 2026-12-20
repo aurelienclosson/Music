@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::catalog::model::{Entry, Kind, LyricLine, Lyrics};
 
-use super::navigation::{find_all, find_key, parse_duration, text};
+use super::navigation::{
+    find_all, find_key, is_genuine_music_video_type, parse_duration, text,
+};
 
 /// The browse id of the lyrics tab of a `next` answer (`MPLYt_…`), when the song has lyrics.
 pub fn lyrics_browse_id(next: &Value) -> Option<String> {
@@ -62,7 +64,7 @@ pub fn played(next: &Value) -> Option<Played> {
         seconds: text_at(primary, "/lengthText/runs/0/text")
             .and_then(|s| parse_duration(&s))
             .unwrap_or(0),
-        clip: !kind.is_empty() && kind != "MUSIC_VIDEO_TYPE_ATV",
+        clip: is_genuine_music_video_type(kind),
         counterpart: counterpart.and_then(|c| text_at(c, "/videoId")),
     })
 }

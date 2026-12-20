@@ -1,5 +1,5 @@
 //! Thread-safe [`TasteEngine`] facade managing implicit listening signals, live session state,
-//! atomic persistence (`taste.json`), Smart Flow ranking, search re-ranking, and local shelves.
+//! atomic persistence (`taste.json`), recommendation ranking, search re-ranking, and local shelves.
 //!
 //! Enforces strict linearizability between `record_signal` and `reset_and_delete` (so an account
 //! switch or sign-out wipe can never be overwritten by a racing write) while keeping all ranking
@@ -31,7 +31,7 @@ struct EngineInner {
     storage_path: Option<PathBuf>,
 }
 
-/// Thread-safe, pure-Rust on-device taste and Smart Flow recommendation engine.
+/// Thread-safe, pure-Rust on-device taste and recommendation engine.
 pub struct TasteEngine {
     inner: RwLock<EngineInner>,
 }
@@ -99,10 +99,10 @@ impl TasteEngine {
     pub fn record_signal(&self, signal: TasteSignal) -> Result<(), String> {
         let track_id = signal.track.id.trim().to_owned();
         if track_id.is_empty() {
-            return Err("invalid track id: must not be empty".into());
+            return Err("Invalid track identifier.".into());
         }
 
-        let ctx = ListeningContext::new(signal.context.hour_of_day, signal.context.car_or_bluetooth);
+        let ctx = ListeningContext::new(signal.context.hour_of_day);
         let dp = ctx.daypart().index();
         let now_ts = signal.timestamp_secs.unwrap_or_else(now_unix_secs);
         let artist_keys = extract_artist_keys(&signal.track.artist);
@@ -145,7 +145,7 @@ impl TasteEngine {
         t_stats.merge_metadata(&signal.track);
         t_stats.last_event_ts = now_ts;
         t_stats.last_event_seq = seq;
-        apply_track_signal(t_stats, signal.kind, dp, ctx.car_or_bluetooth, now_ts);
+        apply_track_signal(t_stats, signal.kind, dp, now_ts);
 
         // Update artist statistics for each credited artist.
         for (idx, a_key) in artist_keys.iter().enumerate() {
@@ -158,7 +158,7 @@ impl TasteEngine {
             }
             a_stats.last_event_ts = now_ts;
             a_stats.last_event_seq = seq;
-            apply_artist_signal(a_stats, signal.kind, dp, ctx.car_or_bluetooth, weight_scale);
+            apply_artist_signal(a_stats, signal.kind, dp, weight_scale);
         }
 
         // Update live session state machine.
@@ -179,8 +179,8 @@ impl TasteEngine {
         Ok(())
     }
 
-    /// Ranks `candidates` for Smart Flow shuffle playback, applying contextual bandit scoring,
-    /// Markov flow, Anti-15-Skips Session Pivot, recency cooldowns, exploration jitter, and
+    /// Ranks `candidates` for personalized shuffle playback, applying contextual bandit scoring,
+    /// Markov flow, session pivot, recency cooldowns, exploration jitter, and
     /// back-to-back artist spacing.
     pub fn rank_shuffle_queue(
         &self,
@@ -192,7 +192,7 @@ impl TasteEngine {
         if candidates.is_empty() {
             return Vec::new();
         }
-        let ctx = ListeningContext::new(ctx.hour_of_day, ctx.car_or_bluetooth);
+        let ctx = ListeningContext::new(ctx.hour_of_day);
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let now_ts = now_unix_secs();
         let scored = score_all_candidates(
@@ -221,7 +221,7 @@ impl TasteEngine {
         if candidates.is_empty() {
             return Vec::new();
         }
-        let ctx = ListeningContext::new(ctx.hour_of_day, ctx.car_or_bluetooth);
+        let ctx = ListeningContext::new(ctx.hour_of_day);
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let now_ts = now_unix_secs();
         let pivot_active = guard.session.session_pivot_active;
@@ -244,7 +244,7 @@ impl TasteEngine {
             .collect()
     }
 
-    /// Picks the single best next Smart Flow track from `candidates`.
+    /// Picks the single best next recommended track from `candidates`.
     pub fn pick_next_smart_track(
         &self,
         candidates: &[TasteTrackCandidate],
@@ -255,7 +255,7 @@ impl TasteEngine {
         if candidates.is_empty() {
             return None;
         }
-        let ctx = ListeningContext::new(ctx.hour_of_day, ctx.car_or_bluetooth);
+        let ctx = ListeningContext::new(ctx.hour_of_day);
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let now_ts = now_unix_secs();
         let scored = score_all_candidates(
@@ -299,7 +299,7 @@ impl TasteEngine {
         if results.entries.len() <= 1 {
             return results;
         }
-        let ctx = ListeningContext::new(ctx.hour_of_day, ctx.car_or_bluetooth);
+        let ctx = ListeningContext::new(ctx.hour_of_day);
         let dp = ctx.daypart().index();
         let norm_query = query.map(normalize_key).filter(|q| !q.is_empty());
 
@@ -323,14 +323,8 @@ impl TasteEngine {
             .enumerate()
             .map(|(song_rank, &entry_idx)| {
                 let entry = &results.entries[entry_idx];
-                let score = score_search_song(
-                    &guard.profile,
-                    entry,
-                    song_rank,
-                    norm_query.as_deref(),
-                    dp,
-                    ctx.car_or_bluetooth,
-                );
+                let score =
+                    score_search_song(&guard.profile, entry, song_rank, norm_query.as_deref(), dp);
                 (entry_idx, score)
             })
             .collect();
@@ -362,7 +356,7 @@ impl TasteEngine {
         if limit == 0 {
             return Vec::new();
         }
-        let ctx = ListeningContext::new(ctx.hour_of_day, ctx.car_or_bluetooth);
+        let ctx = ListeningContext::new(ctx.hour_of_day);
         let dp = ctx.daypart().index();
         let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         let profile = &guard.profile;
@@ -376,8 +370,7 @@ impl TasteEngine {
             profile
                 .total_signals
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                ^ u64::from(ctx.hour_of_day)
-                ^ if ctx.car_or_bluetooth { 0xA5A5 } else { 0 },
+                ^ u64::from(ctx.hour_of_day),
         );
 
         let mut scored: Vec<(String, String, f32)> = Vec::new();
@@ -407,15 +400,6 @@ impl TasteEngine {
             score += daypart_context_score(&stats.daypart_pos, &stats.daypart_neg, dp, 1.8, 1.5);
             if let Some(a) = a_stats {
                 score += daypart_context_score(&a.daypart_pos, &a.daypart_neg, dp, 0.7, 0.5);
-            }
-
-            if ctx.car_or_bluetooth {
-                let car_b = (stats.car_pos + 0.5) / (stats.car_pos + stats.car_neg + 1.0);
-                score += (car_b - 0.5) * 0.9;
-                if let Some(a) = a_stats {
-                    let a_car = (a.car_pos + 0.5) / (a.car_pos + a.car_neg + 1.0);
-                    score += (a_car - 0.5) * 0.4;
-                }
             }
 
             if session.session_pivot_active
@@ -500,7 +484,6 @@ fn apply_track_signal(
     t_stats: &mut TrackStats,
     kind: TasteSignalKind,
     dp: usize,
-    car_or_bluetooth: bool,
     now_ts: u64,
 ) {
     match kind {
@@ -508,51 +491,33 @@ fn apply_track_signal(
             t_stats.pos_score += 1.2;
             t_stats.completions = t_stats.completions.saturating_add(1);
             t_stats.daypart_pos[dp] += 1.2;
-            if car_or_bluetooth {
-                t_stats.car_pos += 1.2;
-            }
             t_stats.last_completed_ts = now_ts;
         }
         TasteSignalKind::Replayed => {
             t_stats.pos_score += 1.6;
             t_stats.replays = t_stats.replays.saturating_add(1);
             t_stats.daypart_pos[dp] += 1.6;
-            if car_or_bluetooth {
-                t_stats.car_pos += 1.6;
-            }
             t_stats.last_completed_ts = now_ts;
         }
         TasteSignalKind::Liked => {
             t_stats.pos_score += 2.0;
             t_stats.likes = t_stats.likes.saturating_add(1);
             t_stats.daypart_pos[dp] += 1.5;
-            if car_or_bluetooth {
-                t_stats.car_pos += 1.0;
-            }
         }
         TasteSignalKind::ManualSearchPick => {
             t_stats.pos_score += 2.5;
             t_stats.manual_picks = t_stats.manual_picks.saturating_add(1);
             t_stats.daypart_pos[dp] += 2.0;
-            if car_or_bluetooth {
-                t_stats.car_pos += 1.5;
-            }
         }
         TasteSignalKind::FastSkip => {
             t_stats.neg_score += 1.5;
             t_stats.fast_skips = t_stats.fast_skips.saturating_add(1);
             t_stats.daypart_neg[dp] += 1.5;
-            if car_or_bluetooth {
-                t_stats.car_neg += 1.0;
-            }
         }
         TasteSignalKind::LateSkip => {
             t_stats.pos_score += 0.3;
             t_stats.late_skips = t_stats.late_skips.saturating_add(1);
             t_stats.daypart_pos[dp] += 0.3;
-            if car_or_bluetooth {
-                t_stats.car_pos += 0.2;
-            }
         }
     }
 }
@@ -561,7 +526,6 @@ fn apply_artist_signal(
     a_stats: &mut ArtistStats,
     kind: TasteSignalKind,
     dp: usize,
-    car_or_bluetooth: bool,
     scale: f32,
 ) {
     match kind {
@@ -569,38 +533,23 @@ fn apply_artist_signal(
             a_stats.pos_score += 0.5 * scale;
             a_stats.completions = a_stats.completions.saturating_add(1);
             a_stats.daypart_pos[dp] += 0.5 * scale;
-            if car_or_bluetooth {
-                a_stats.car_pos += 0.5 * scale;
-            }
         }
         TasteSignalKind::Replayed => {
             a_stats.pos_score += 0.6 * scale;
             a_stats.daypart_pos[dp] += 0.6 * scale;
-            if car_or_bluetooth {
-                a_stats.car_pos += 0.6 * scale;
-            }
         }
         TasteSignalKind::Liked => {
             a_stats.pos_score += 0.8 * scale;
             a_stats.daypart_pos[dp] += 0.6 * scale;
-            if car_or_bluetooth {
-                a_stats.car_pos += 0.5 * scale;
-            }
         }
         TasteSignalKind::ManualSearchPick => {
             a_stats.pos_score += 1.0 * scale;
             a_stats.daypart_pos[dp] += 0.8 * scale;
-            if car_or_bluetooth {
-                a_stats.car_pos += 0.6 * scale;
-            }
         }
         TasteSignalKind::FastSkip => {
             a_stats.neg_score += 0.7 * scale;
             a_stats.fast_skips = a_stats.fast_skips.saturating_add(1);
             a_stats.daypart_neg[dp] += 0.7 * scale;
-            if car_or_bluetooth {
-                a_stats.car_neg += 0.5 * scale;
-            }
         }
         TasteSignalKind::LateSkip => {
             a_stats.pos_score += 0.15 * scale;

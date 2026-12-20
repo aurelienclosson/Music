@@ -170,9 +170,9 @@
 			const botMidA = palette.isLightBottom ? 0.78 : 0.58;
 			const botEndA = palette.isLightBottom ? 0.92 : 0.82;
 			const horiz = palette.isLightRight
-				? 'linear-gradient(90deg, rgba(8, 9, 13, 0.08) 0%, rgba(8, 9, 13, 0.28) 32%, rgba(8, 9, 13, 0.82) 54%, rgba(8, 9, 13, 0.92) 100%)'
-				: 'linear-gradient(90deg, transparent 0%, transparent 34%, rgba(8, 9, 13, 0.44) 56%, rgba(8, 9, 13, 0.72) 100%)';
-			const vert = `linear-gradient(180deg, rgba(8, 8, 12, ${topA}) 0%, transparent 19%, transparent 48%, rgba(8, 8, 12, ${botMidA}) 78%, rgba(8, 8, 12, ${botEndA}) 100%)`;
+				? 'linear-gradient(90deg, rgba(22, 18, 16, 0.08) 0%, rgba(22, 18, 16, 0.28) 32%, rgba(22, 18, 16, 0.82) 54%, rgba(22, 18, 16, 0.92) 100%)'
+				: 'linear-gradient(90deg, transparent 0%, transparent 34%, rgba(22, 18, 16, 0.44) 56%, rgba(22, 18, 16, 0.72) 100%)';
+			const vert = `linear-gradient(180deg, rgba(22, 18, 16, ${topA}) 0%, transparent 19%, transparent 48%, rgba(22, 18, 16, ${botMidA}) 78%, rgba(22, 18, 16, ${botEndA}) 100%)`;
 			return `${horiz}, ${vert}`;
 		}
 		const needStrongLightVeil = !palette.isLightRight || palette.rightLuminance < 0.65;
@@ -180,9 +180,9 @@
 		const botMidA = palette.bottomLuminance < 0.65 ? 0.84 : 0.64;
 		const botEndA = palette.bottomLuminance < 0.65 ? 0.93 : 0.84;
 		const horiz = needStrongLightVeil
-			? 'linear-gradient(90deg, transparent 0%, rgba(248, 248, 251, 0.26) 32%, rgba(248, 248, 251, 0.85) 54%, rgba(248, 248, 251, 0.93) 100%)'
-			: 'linear-gradient(90deg, transparent 0%, rgba(248, 248, 251, 0.16) 34%, rgba(248, 248, 251, 0.72) 56%, rgba(248, 248, 251, 0.85) 100%)';
-		const vert = `linear-gradient(180deg, rgba(248, 248, 251, ${topA}) 0%, transparent 19%, transparent 48%, rgba(248, 248, 251, ${botMidA}) 78%, rgba(248, 248, 251, ${botEndA}) 100%)`;
+			? 'linear-gradient(90deg, transparent 0%, rgba(255, 248, 244, 0.26) 32%, rgba(255, 248, 244, 0.85) 54%, rgba(255, 248, 244, 0.93) 100%)'
+			: 'linear-gradient(90deg, transparent 0%, rgba(255, 248, 244, 0.16) 34%, rgba(255, 248, 244, 0.72) 56%, rgba(255, 248, 244, 0.85) 100%)';
+		const vert = `linear-gradient(180deg, rgba(255, 248, 244, ${topA}) 0%, transparent 19%, transparent 48%, rgba(255, 248, 244, ${botMidA}) 78%, rgba(255, 248, 244, ${botEndA}) 100%)`;
 		return `${horiz}, ${vert}`;
 	});
 
@@ -191,23 +191,23 @@
 			const topA = palette.isLightTop ? 0.54 : 0.32;
 			const midA = palette.isLightBottom ? 0.56 : 0.28;
 			const lowA = palette.isLightBottom ? 0.88 : 0.82;
-			return `linear-gradient(180deg, rgba(8, 8, 12, ${topA}) 0%, rgba(8, 8, 12, 0.08) 22%, rgba(8, 8, 12, ${midA}) 54%, rgba(9, 9, 13, ${lowA}) 80%, var(--seaow-color-background, #09090d) 100%)`;
+			return `linear-gradient(180deg, rgba(22, 18, 16, ${topA}) 0%, rgba(22, 18, 16, 0.08) 22%, rgba(22, 18, 16, ${midA}) 54%, rgba(22, 18, 16, ${lowA}) 80%, var(--seaow-color-background, #161210) 100%)`;
 		}
 		const topA = !palette.isLightTop ? 0.5 : 0.34;
 		const midA = palette.bottomLuminance < 0.62 ? 0.58 : 0.36;
 		const lowA = palette.bottomLuminance < 0.62 ? 0.9 : 0.86;
-		return `linear-gradient(180deg, rgba(248, 248, 251, ${topA}) 0%, rgba(248, 248, 251, 0.1) 22%, rgba(248, 248, 251, ${midA}) 54%, rgba(248, 248, 251, ${lowA}) 80%, var(--seaow-color-background, #f8f8fa) 100%)`;
+		return `linear-gradient(180deg, rgba(255, 248, 244, ${topA}) 0%, rgba(255, 248, 244, 0.1) 22%, rgba(255, 248, 244, ${midA}) 54%, rgba(255, 248, 244, ${lowA}) 80%, var(--seaow-color-background, #fff8f4) 100%)`;
 	});
 
 	const mobileTopVeil = $derived.by(() => {
 		if (dark) {
 			return palette.isLightTop
-				? 'linear-gradient(180deg, rgba(6, 7, 12, 0.66) 0%, rgba(6, 7, 12, 0.34) 54%, transparent 100%)'
-				: 'linear-gradient(180deg, rgba(6, 7, 11, 0.38) 0%, rgba(6, 7, 11, 0.14) 54%, transparent 100%)';
+				? 'linear-gradient(180deg, rgba(22, 18, 16, 0.66) 0%, rgba(22, 18, 16, 0.34) 54%, transparent 100%)'
+				: 'linear-gradient(180deg, rgba(22, 18, 16, 0.38) 0%, rgba(22, 18, 16, 0.14) 54%, transparent 100%)';
 		}
 		return !palette.isLightTop
-			? 'linear-gradient(180deg, rgba(250, 250, 253, 0.56) 0%, rgba(250, 250, 253, 0.22) 54%, transparent 100%)'
-			: 'linear-gradient(180deg, rgba(252, 252, 254, 0.4) 0%, transparent 100%)';
+			? 'linear-gradient(180deg, rgba(255, 248, 244, 0.56) 0%, rgba(255, 248, 244, 0.22) 54%, transparent 100%)'
+			: 'linear-gradient(180deg, rgba(255, 248, 244, 0.4) 0%, transparent 100%)';
 	});
 </script>
 

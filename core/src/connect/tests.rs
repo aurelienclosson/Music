@@ -64,31 +64,84 @@ fn together_aes256_gcm_roundtrip_wire_serialization_and_fresh_nonces() {
 }
 
 #[test]
-fn together_pbkdf2_210k_short_code_derivation_is_deterministic_and_relay_bound() {
+fn together_pbkdf2_210k_short_code_derivation_checksum_and_relay_binding() {
     assert_eq!(TOGETHER_PBKDF2_ITERATIONS, 210_000);
 
-    let derived_a = derive_from_short_room_code("BN2G-XFRUK", None, false).unwrap();
-    let derived_b = derive_from_short_room_code("  bn2g xfruk ", Some("together.seaow.com"), false).unwrap();
-    assert_eq!(derived_a.canonical_code, "BN2G-XFRUK");
+    let derived_a = derive_from_short_room_code("BN2G-XFRUN", None, false).unwrap();
+    let derived_b =
+        derive_from_short_room_code("  bn2g xfrun ", Some("together.seaow.com"), false).unwrap();
+    let derived_uri =
+        derive_together_short_code("seaow-listen://together.seaow.com/bn2g-xfrun").unwrap();
+    assert_eq!(derived_a.canonical_code, "BN2G-XFRUN");
     assert_eq!(derived_a, derived_b);
+    assert_eq!(derived_a, derived_uri);
     assert!(is_valid_room_id(&derived_a.room_id));
     assert_eq!(derived_a.room_id.len(), 22);
     assert_eq!(derived_a.room_key.to_base64url().len(), 43);
 
+    // Unchecksummed legacy vector "BN2G-XFRUK" and ambiguous chars ('0', '1', 'I', 'O') fail closed
+    for bad in ["BN2G-XFRUK", "BN2G-XFRUJ", "0N2G-XFRUN", "BN1G-XFRUN", "TOO-SHORT"] {
+        assert_eq!(
+            normalize_short_room_code(bad),
+            Err(TogetherCryptoError::InvalidRoomCode),
+            "{bad}"
+        );
+    }
+
+    // Exhaustive single-character substitution & two-character transposition rejection on generated code
+    let generated = generate_together_short_code().unwrap();
+    assert_eq!(generated.len(), 10);
+    assert_eq!(&generated[4..5], "-");
+    assert_eq!(normalize_short_room_code(&generated).unwrap(), generated);
+    let compact: Vec<u8> = generated.bytes().filter(|&b| b != b'-').collect();
+    assert_eq!(compact.len(), 9);
+    const ALPH: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    for pos in 0..9 {
+        for &alt in ALPH {
+            if alt == compact[pos] {
+                continue;
+            }
+            let mut mutated = compact.clone();
+            mutated[pos] = alt;
+            let s = String::from_utf8(mutated).unwrap();
+            assert_eq!(
+                normalize_short_room_code(&s),
+                Err(TogetherCryptoError::InvalidRoomCode),
+                "single-char typo at {pos} ({s}) must fail checksum"
+            );
+        }
+    }
+    for i in 0..9 {
+        for j in (i + 1)..9 {
+            if compact[i] == compact[j] {
+                continue;
+            }
+            let mut swapped = compact.clone();
+            swapped.swap(i, j);
+            let s = String::from_utf8(swapped).unwrap();
+            assert_eq!(
+                normalize_short_room_code(&s),
+                Err(TogetherCryptoError::InvalidRoomCode),
+                "transposition ({i}, {j}) -> {s} must fail checksum"
+            );
+        }
+    }
+
     // Relay origin is mixed into the PBKDF2 salt so dev localhost rooms cannot collide with prod
-    let dev_derived = derive_from_short_room_code("BN2G-XFRUK", Some("localhost:4100"), true).unwrap();
+    let dev_derived =
+        derive_from_short_room_code("BN2G-XFRUN", Some("localhost:4100"), true).unwrap();
     assert_eq!(dev_derived.relay_server, "ws://localhost:4100");
     assert_ne!(dev_derived.room_id, derived_a.room_id);
     assert_ne!(dev_derived.room_key, derived_a.room_key);
 
     // Untrusted third-party relay origins must fail closed
     assert!(matches!(
-        derive_from_short_room_code("BN2G-XFRUK", Some("evil.example.com"), true),
+        derive_from_short_room_code("BN2G-XFRUN", Some("evil.example.com"), true),
         Err(TogetherCryptoError::InvalidRelayOrigin(_))
     ));
     assert!(matches!(
-        normalize_short_room_code("TOO-SHORT"),
-        Err(TogetherCryptoError::InvalidRoomCode)
+        derive_together_short_code("seaow-listen://evil.example.com/BN2G-XFRUN"),
+        Err(TogetherCryptoError::InvalidRelayOrigin(_))
     ));
 }
 
@@ -457,4 +510,129 @@ fn connect_session_state_switches_outputs_and_rejects_stale_remote_snapshots() {
         state.switch_output_to_remote("dev_phone_02", 3_600),
         Err(ConnectProtocolError::PeerOffline("dev_phone_02".into()))
     );
+}
+
+#[test]
+fn together_room_snapshot_tracks_queue_window_track_transport_seek_and_rejects_peer_playback_control() {
+    let room_id = "room_state_0123456789abcd".to_owned();
+    let key = TogetherRoomKey::generate().unwrap();
+    let mut leader = TogetherRoomSession::new(
+        room_id.clone(),
+        key.clone(),
+        "host_01".into(),
+        TogetherSenderRole::Leader,
+    )
+    .unwrap();
+    let mut peer = TogetherRoomSession::new(
+        room_id,
+        key,
+        "guest_02".into(),
+        TogetherSenderRole::Peer,
+    )
+    .unwrap();
+
+    // 1. Peer Hello registers in leader snapshot
+    let hello_env = peer
+        .seal_message(TogetherMessagePayload::Hello {
+            name: "  \x07Marie  ".into(),
+        })
+        .unwrap();
+    leader.open_message(&hello_env).unwrap();
+    assert_eq!(
+        leader.snapshot().peers.get("guest_02").map(String::as_str),
+        Some("Marie")
+    );
+
+    // 2. Leader shares 250-track queue at index 50 -> automatically windowed to 100 tracks (index 10)
+    let large_queue: Vec<TogetherTrack> = (0..250)
+        .map(|i| TogetherTrack {
+            id: format!("trk_{i:03}"),
+            title: format!("Song {i}"),
+            artist: "Daft Punk".into(),
+            album: "Discovery".into(),
+            duration: 210.0,
+            hue: 42,
+            cover: Some("https://lh3.googleusercontent.com/cover=w544".into()),
+            ..Default::default()
+        })
+        .collect();
+    let q_env = leader
+        .seal_message(TogetherMessagePayload::Queue {
+            tracks: large_queue,
+            index: 50,
+            playing: true,
+            position: 12.5,
+        })
+        .unwrap();
+    peer.open_message(&q_env).unwrap();
+    assert_eq!(peer.snapshot().queue.len(), TOGETHER_QUEUE_LIMIT);
+    assert_eq!(peer.snapshot().current_index, TOGETHER_QUEUE_BEHIND);
+    assert_eq!(
+        peer.snapshot().current_track.as_ref().map(|t| t.id.as_str()),
+        Some("trk_050")
+    );
+    assert!(peer.snapshot().playing);
+
+    // 3. Leader sends single-track advancement (`Track`), `Seek`, and `Transport`
+    let next_track = TogetherTrack {
+        id: "trk_051".into(),
+        title: "Song 51".into(),
+        artist: "Daft Punk".into(),
+        album: "Discovery".into(),
+        duration: 195.0,
+        has_video_clip: true,
+        ..Default::default()
+    };
+    let tr_env = leader
+        .seal_message(TogetherMessagePayload::Track {
+            track: next_track,
+            playing: true,
+            position: 0.0,
+        })
+        .unwrap();
+    let opened_tr = peer.open_message(&tr_env).unwrap();
+    assert!(matches!(opened_tr.payload, TogetherMessagePayload::Track { .. }));
+    assert_eq!(peer.snapshot().current_index, TOGETHER_QUEUE_BEHIND + 1);
+    assert!(peer.snapshot().current_track.as_ref().unwrap().has_video_clip);
+
+    let seek_env = leader
+        .seal_message(TogetherMessagePayload::Seek { position: 88.25 })
+        .unwrap();
+    peer.open_message(&seek_env).unwrap();
+    assert!((peer.snapshot().position - 88.25).abs() < 1e-6);
+
+    // 4. Peer attempting to send Track, Queue, Transport, or Seek MUST be rejected by leader!
+    for unauthorized in [
+        TogetherMessagePayload::Transport {
+            playing: false,
+            position: 1.0,
+        },
+        TogetherMessagePayload::Seek { position: 5.0 },
+        TogetherMessagePayload::Track {
+            track: TogetherTrack {
+                id: "trk_evil".into(),
+                title: "Spoof".into(),
+                ..Default::default()
+            },
+            playing: true,
+            position: 0.0,
+        },
+        TogetherMessagePayload::Queue {
+            tracks: Vec::new(),
+            index: 0,
+            playing: false,
+            position: 0.0,
+        },
+    ] {
+        let rogue_env = peer.seal_message(unauthorized).unwrap();
+        assert!(matches!(
+            leader.open_message(&rogue_env),
+            Err(TogetherCryptoError::InvalidPayload(_))
+        ));
+    }
+
+    // 5. Peer Bye removes guest_02 from snapshot
+    let bye_env = peer.seal_message(TogetherMessagePayload::Bye).unwrap();
+    leader.open_message(&bye_env).unwrap();
+    assert!(!leader.snapshot().peers.contains_key("guest_02"));
 }

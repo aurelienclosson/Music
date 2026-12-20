@@ -549,3 +549,104 @@ fn strict_snapshot_enforces_complete_chains_and_fail_closed_guards() {
     ch.cancel();
     assert!(ch.is_cancelled());
 }
+
+#[tokio::test]
+async fn authoritative_video_clip_id_resolves_omv_and_counterpart_without_fuzzy_search_on_atv() {
+    let auth = MockAuth::signed_in(1);
+    let (base, reqs) = spawn_mock_http(3, |_idx, _path, _hdrs, body| {
+        if body.contains("\"atvWithClip\"") {
+            (
+                200,
+                json!({
+                    "playlistPanelRenderer": {
+                        "contents": [{
+                            "playlistPanelVideoWrapperRenderer": {
+                                "primaryRenderer": {
+                                    "playlistPanelVideoRenderer": {
+                                        "videoId": "atvWithClip",
+                                        "navigationEndpoint": {
+                                            "watchEndpoint": {
+                                                "watchEndpointMusicSupportedConfigs": {
+                                                    "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                "counterpart": [{
+                                    "counterpartRenderer": {
+                                        "playlistPanelVideoRenderer": { "videoId": "omvCounterpart1" }
+                                    }
+                                }]
+                            }
+                        }]
+                    }
+                })
+                .to_string(),
+            )
+        } else if body.contains("\"omvDirect\"") {
+            (
+                200,
+                json!({
+                    "playlistPanelRenderer": {
+                        "contents": [{
+                            "playlistPanelVideoRenderer": {
+                                "videoId": "omvDirect",
+                                "navigationEndpoint": {
+                                    "watchEndpoint": {
+                                        "watchEndpointMusicSupportedConfigs": {
+                                            "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                        }
+                                    }
+                                }
+                            }
+                        }]
+                    }
+                })
+                .to_string(),
+            )
+        } else {
+            (
+                200,
+                json!({
+                    "playlistPanelRenderer": {
+                        "contents": [{
+                            "playlistPanelVideoRenderer": {
+                                "videoId": "atvAudioOnly",
+                                "navigationEndpoint": {
+                                    "watchEndpoint": {
+                                        "watchEndpointMusicSupportedConfigs": {
+                                            "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                        }
+                                    }
+                                }
+                            }
+                        }]
+                    }
+                })
+                .to_string(),
+            )
+        }
+    });
+    let ytm = YtmClient::with_endpoints(auth, &base, &base, &base);
+    assert_eq!(
+        ytm.authoritative_video_clip_id("atvWithClip").await.unwrap(),
+        Some("omvCounterpart1".into())
+    );
+    assert_eq!(
+        ytm.authoritative_video_clip_id("omvDirect").await.unwrap(),
+        Some("omvDirect".into())
+    );
+    assert_eq!(
+        ytm.authoritative_video_clip_id("atvAudioOnly").await.unwrap(),
+        None
+    );
+    // Cached repeat lookup performs zero extra HTTP calls and never invokes /search.
+    assert_eq!(
+        ytm.authoritative_video_clip_id("atvAudioOnly").await.unwrap(),
+        None
+    );
+    let captured = reqs.lock().unwrap();
+    assert_eq!(captured.len(), 3);
+    assert!(captured.iter().all(|r| !r.path.contains("search")));
+}

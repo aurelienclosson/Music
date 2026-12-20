@@ -28,7 +28,7 @@ use platform::autostart::StartupArgs;
 use platform::media_transport::OsMediaIdentity;
 use platform::window_modes::WindowMode;
 use state::AppState;
-use storage::{ReleaseChannel, SingleInstanceGuard, StorageBanner};
+use storage::{ReleaseChannel, StorageBanner};
 
 const GOOGLE_SANS_REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_regular.ttf");
 const GOOGLE_SANS_MEDIUM_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_medium.ttf");
@@ -88,7 +88,7 @@ fn png_decode_rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn main() -> iced::Result {
-    updater::wait_for_previous_instance();
+    let restarting_after_update = updater::wait_for_previous_instance();
     let startup_args = StartupArgs::from_env();
     let channel = ReleaseChannel::detect();
     let banner = StorageBanner::resolve(channel).unwrap_or_else(|_| {
@@ -100,12 +100,21 @@ fn main() -> iced::Result {
     // Delegate transparently to any Minisign-verified newer shadow binary before locking.
     updater::maybe_delegate_to_shadow_bin(&banner);
 
-    let Ok(instance_guard) = SingleInstanceGuard::acquire(&banner) else {
+    let patience = if restarting_after_update {
+        std::time::Duration::from_secs(10)
+    } else {
+        std::time::Duration::from_millis(600)
+    };
+    let Ok(instance_guard) = platform::instance_wakeup::acquire_with_patience(&banner, patience)
+    else {
+        // Already running: bring the existing window to front instead of doing nothing.
+        platform::instance_wakeup::request_existing_instance_wakeup(&banner);
         return Ok(());
     };
     if !banner.is_confined_path(instance_guard.path()) {
         return Ok(());
     }
+    platform::instance_wakeup::record_primary_pid(&banner);
 
     if let Ok(cur_exe) = std::env::current_exe() {
         if let Some(exe_dir) = cur_exe.parent() {
@@ -133,7 +142,8 @@ fn main() -> iced::Result {
     let mut win_settings = window::Settings {
         size: Size::new(geo.width, geo.height),
         min_size: Some(Size::new(geo.min_width, geo.min_height)),
-        visible: !startup_args.start_minimized,
+        // Never start hidden: a hidden window without a tray icon is an unreachable process.
+        visible: true,
         resizable: geo.resizable,
         decorations: false,
         level: if geo.always_on_top {
@@ -153,6 +163,7 @@ fn main() -> iced::Result {
     }
 
     let boot_banner = banner.clone();
+    let start_minimized = startup_args.start_minimized;
     iced::application("Seaow Music", ui::update, ui::view)
         .subscription(ui::subscription)
         .theme(ui::theme)
@@ -168,7 +179,16 @@ fn main() -> iced::Result {
             let mut initial_state = AppState::new_with_startup(boot_banner, false, startup_args);
             let probe_task = window::get_latest().and_then(ui::probe_native_window_handle);
             let boot_task = ui::bootstrap_signed_in_tasks(&mut initial_state);
-            (initial_state, Task::batch([probe_task, boot_task]))
+            let minimize_task = if start_minimized {
+                window::get_latest().and_then(|id| window::minimize(id, true))
+            } else {
+                Task::none()
+            };
+            let update_task = ui::lifecycle_tasks::delayed_update_check();
+            (
+                initial_state,
+                Task::batch([probe_task, boot_task, minimize_task, update_task]),
+            )
         })
 }
 

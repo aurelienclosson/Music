@@ -163,7 +163,7 @@
 	}
 
 	.card-primary-link:focus-visible::after {
-		outline: 2px solid var(--seaow-color-primary, #fa2d48);
+		outline: 2px solid var(--seaow-color-primary, #f2b880);
 		outline-offset: 3px;
 	}
 </style>

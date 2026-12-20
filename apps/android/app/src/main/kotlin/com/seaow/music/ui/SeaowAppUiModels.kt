@@ -131,6 +131,14 @@ data class SleepTimerUiState(
     val endOfTrack: Boolean = false
 )
 
+data class LastFmUiState(
+    val configured: Boolean = false,
+    val connected: Boolean = false,
+    val username: String? = null,
+    val busy: Boolean = false,
+    val error: String? = null
+)
+
 fun FfiTrack.toTrackRowItem(
     likedIds: Set<String>,
     playlistTrackIds: Set<String>,
@@ -170,7 +178,8 @@ fun FfiTrack.toNativeTrack(
     isInPlaylist = id in playlistTrackIds,
     artistId = artistId ?: artists.firstOrNull()?.id,
     albumId = albumId,
-    setVideoId = setVideoId
+    setVideoId = setVideoId,
+    hasVideoClip = hasVideoClip
 )
 
 fun SeaowTrackRowItem.toFfiTrack(): FfiTrack = FfiTrack(
@@ -197,7 +206,8 @@ fun NativePlayerTrack.toFfiTrack(): FfiTrack = FfiTrack(
     albumId = albumId,
     cover = cover,
     durationSeconds = durationSeconds.coerceAtLeast(0).toUInt(),
-    setVideoId = setVideoId
+    setVideoId = setVideoId,
+    hasVideoClip = hasVideoClip
 )
 
 fun NativePlayerTrack.toTrackRowItem(): SeaowTrackRowItem = SeaowTrackRowItem(

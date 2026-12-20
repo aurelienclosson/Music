@@ -369,7 +369,7 @@
 		style:max-height={mobileBounds ? `${Math.max(1, mobileBounds.height - 16)}px` : undefined}
 		style:max-width={mobileBounds ? `${Math.max(1, mobileBounds.width - 16)}px` : 'calc(100vw - 1rem)'}
 		class={[
-			'fixed z-[100] max-h-[min(26rem,calc(100vh-1rem))] w-72 overflow-y-auto overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 p-1.5 text-on-surface shadow-[var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
+			'fixed z-[100] max-h-[min(26rem,calc(100vh-1rem))] w-72 overflow-y-auto overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 p-1.5 text-on-surface shadow-[var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
 			fly && (mobileBounds ? 'opacity-0 pointer-events-none' : 'max-md:opacity-0 max-md:pointer-events-none')
 		]}
 	>
@@ -392,7 +392,7 @@
 			onpointerenter={(e) => {
 				if (e.pointerType === 'mouse' && window.innerWidth >= 768) clearTimeout(closeTimer);
 			}}
-			class="fixed z-[101] max-h-[min(26rem,calc(100vh-1rem))] w-72 overflow-y-auto overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 p-1.5 text-on-surface shadow-[var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]"
+			class="fixed z-[101] max-h-[min(26rem,calc(100vh-1rem))] w-72 overflow-y-auto overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 p-1.5 text-on-surface shadow-[var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]"
 		>
 			<button
 				type="button"

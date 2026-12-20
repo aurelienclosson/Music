@@ -48,30 +48,30 @@ pub struct SolvedChallenges {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SolverError {
     /// `seaowcore` was built without the default `js_solver` Cargo feature.
-    #[error("in-process JavaScript challenge solver feature (`js_solver`) is disabled")]
+    #[error("Playback stream preparation is unavailable.")]
     EngineDisabled,
 
     /// Empty `player_id` or empty `player_js` supplied by caller.
-    #[error("invalid solver input: {0}")]
+    #[error("Unable to prepare playback stream right now.")]
     InvalidInput(String),
 
     /// `solve` was called for a `player_id` not currently loaded in the cache.
-    #[error("unknown player: {0}")]
+    #[error("Playback session expired. Retrying stream preparation.")]
     UnknownPlayer(String),
 
     /// The player script failed syntax parsing, AST extraction, or sandbox initialization.
-    #[error("player script not understood: {0}")]
+    #[error("Unable to prepare playback stream right now.")]
     InvalidPlayerScript(String),
 
     /// The player script did not expose the requested `sig` or `n` function.
-    #[error("missing `{kind}` challenge function for player `{player_id}`")]
+    #[error("Unable to prepare playback stream right now.")]
     MissingChallengeFunction {
         player_id: String,
         kind: &'static str,
     },
 
     /// Runtime exception, non-string return value, or resource limit hit during challenge call.
-    #[error("challenge execution failed ({kind}): {reason}")]
+    #[error("Unable to prepare playback stream right now.")]
     ExecutionFailed {
         kind: &'static str,
         reason: String,

@@ -8,5 +8,7 @@
 pub mod autostart;
 pub mod browser_auth;
 pub mod discord_ipc;
+pub mod instance_wakeup;
 pub mod media_transport;
+pub mod system_tray;
 pub mod window_modes;

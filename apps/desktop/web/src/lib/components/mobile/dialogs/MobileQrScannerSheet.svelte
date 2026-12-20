@@ -253,7 +253,7 @@
 				class={[
 					'grid size-11 place-items-center rounded-full backdrop-blur-md transition-all active:scale-95',
 					torchOn
-						? 'bg-[#FF2D55] text-white'
+						? 'bg-[#F2B880] text-[#3A1D06]'
 						: 'bg-white/14 text-white disabled:opacity-30'
 				]}
 			>
@@ -263,18 +263,18 @@
 			</button>
 		</header>
 
-		<!-- Center 248x248 Rounded Viewfinder + Crimson Corner Brackets + Guidance -->
+		<!-- Center 248x248 Rounded Viewfinder + Espresso Corner Brackets + Guidance -->
 		<div class="relative z-10 flex flex-1 flex-col items-center justify-center px-6">
 			<div class="relative size-[248px] rounded-[28px] border border-white/16 bg-white/[0.03] shadow-[0_0_0_9999px_rgba(6,6,10,0.48)]">
 				{#if status === 'scanning'}
-					<!-- Animated Crimson Scan Sweep Beam -->
+					<!-- Animated Espresso Scan Sweep Beam -->
 					<div
 						aria-hidden="true"
-						class="seaow-scan-beam pointer-events-none absolute inset-x-5 h-[2.5px] rounded-full bg-gradient-to-r from-transparent via-[#FF2D55] to-transparent shadow-[0_0_12px_rgba(255,45,85,0.85)]"
+						class="seaow-scan-beam pointer-events-none absolute inset-x-5 h-[2.5px] rounded-full bg-gradient-to-r from-transparent via-[#F2B880] to-transparent shadow-[0_0_12px_rgba(242,184,128,0.85)]"
 					></div>
 				{:else if status === 'starting' || status === 'linking'}
-					<div class="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-[28px] bg-[#06060A]/75 px-4 text-center backdrop-blur-sm">
-						<span class="size-7 animate-spin rounded-full border-2 border-white/25 border-t-[#FF2D55]"></span>
+					<div class="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-[28px] bg-[#161210]/78 px-4 text-center backdrop-blur-sm">
+						<span class="size-7 animate-spin rounded-full border-2 border-white/25 border-t-[#F2B880]"></span>
 						<p class="text-[13px] font-semibold text-white/90">
 							{status === 'linking' ? t('mobile.scanner.linking') : t('mobile.scanner.starting')}
 						</p>
@@ -294,10 +294,10 @@
 					</div>
 				{/if}
 
-				<!-- 4 Crimson Rounded Corner Brackets (always crisp above status overlays) -->
+				<!-- 4 Espresso Rounded Corner Brackets (always crisp above status overlays) -->
 				<svg
 					viewBox="0 0 248 248"
-					class="pointer-events-none absolute inset-0 z-10 size-full text-[#FF2D55]"
+					class="pointer-events-none absolute inset-0 z-10 size-full text-[#F2B880]"
 					fill="none"
 					stroke="currentColor"
 					stroke-width="4.5"
@@ -316,7 +316,7 @@
 			</p>
 
 			<div class="mt-3.5 inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-1.5 backdrop-blur-md">
-				<span class={['size-2 rounded-full', status === 'scanning' ? 'bg-[#22C55E]' : status === 'linking' ? 'bg-[#FF2D55] animate-pulse' : 'bg-white/40']}></span>
+				<span class={['size-2 rounded-full', status === 'scanning' ? 'bg-[#7CD69B]' : status === 'linking' ? 'bg-[#F2B880] animate-pulse' : 'bg-white/40']}></span>
 				<span class="text-[11.5px] font-medium text-[#D4D4DC]">
 					{status === 'linking' ? t('mobile.scanner.linking') : t('mobile.scanner.autoDetect')}
 				</span>

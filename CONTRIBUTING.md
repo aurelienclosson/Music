@@ -1,6 +1,6 @@
 # Contributing to Seaow Music (Humans & LLMs)
 
-Welcome to **Seaow Music** (`https://github.com/aurelienclosson/Music`), an independent, cross-platform music player created and maintained by **Aurélien Closson** under the **Seaow** brand (**Seaow** = brand, **Music** = product).
+Welcome to **Seaow Music** (`https://github.com/aurelienclosson/Music`), an independent, cross-platform native music player created and maintained by **Aurélien Closson** under the **Seaow** brand (**Seaow** = brand, **Music** = product).
 
 This document is the **single calibration reference** for both **human contributors** and **LLM / AI coding agents**. Every contribution—whether written by a person or assisted by an AI model—must follow these architecture, naming, design, security, and licensing rules without exception.
 
@@ -21,132 +21,113 @@ This document is the **single calibration reference** for both **human contribut
 
 ### Strict Naming Rules
 - **No hyphens (`-`) and no spaces (` `)** in directory names, module names, and code/doc filenames (framework-mandated files such as `package.json`, `Cargo.toml`, `+page.svelte`, `pnpm-lock.yaml`, and Android `mipmap-*` qualifiers are the only exceptions).
-- Prefer short, single-word, lowercase folder names reflecting clear ownership (`core`, `apps`, `desktop`, `android`, `services`, `tools`, `docs`).
+- Prefer short, single-word, lowercase folder names reflecting clear ownership (`core`, `apps`, `desktop`, `android`, `services`, `tools`, `tests`, `docs`).
 - Ecosystem casing must stay uniform across the entire repository:
-  - **Rust (`core/`, `apps/desktop/shell/`), tooling (`tools/`), and docs (`docs/`)**: `snake_case` (e.g., `stream_proxy/`, `manifest_verifier.rs`, `publish_updates_ssh.mjs`).
-  - **TypeScript / ESM modules (`apps/desktop/web/`, `services/`)**: `camelCase` (`webAudioDeck.ts`, `connectProtocol.ts`, `verifyUiE2e.mjs`).
-  - **Svelte components & Kotlin classes**: `PascalCase` (`NowPlayingDesktopFocus.svelte`, `AndroidBluetoothRouter.kt`).
+  - **Rust (`core/`, `apps/desktop/native/`, `apps/desktop/shell/`), tooling (`tools/`) and docs (`docs/`)**: `snake_case` (e.g., `seao_stream.rs`, `detail_table.rs`, `native_desktop.md`, `deploy_updates.mjs`).
+  - **TypeScript / ESM modules (`apps/desktop/web/`, `services/`)**: `camelCase` (`webAudioDeck.ts`, `frMobile.ts`, `connectProtocol.ts`).
+  - **Kotlin classes & Svelte components**: `PascalCase` (`SeaowMobileShell.kt`, `AndroidBluetoothRouter.kt`, `DesktopEditorialCard.svelte`).
 - **Seaow** is the brand; **Music** is the product (`com.seaow.music`).
 
-### Target Monorepo Structure (Tier B — Clean Multi-Platform Architecture)
-
-All new modules and refactoring work must converge toward this exact structure:
+### Monorepo Structure (v2.3.0 Full Native Multi-Platform Architecture)
 
 ```text
 Music/
-├── core/                              # Pure Rust domain core (shared by Desktop, Android, future iOS)
+├── core/                              # Pure Rust shared domain core (seaowcore + UniFFI)
 │   ├── src/
-│   │   ├── audio/                     # Playback engine, decoder, EQ, crossfade
-│   │   ├── catalog/                   # Stream resolution, search, lyrics, podcasts
-│   │   ├── connect/                   # Seaow Connect & Listen Together protocols
-│   │   ├── library/                   # SQLite storage, playlists, likes, history
-│   │   ├── offline/                   # Encrypted .seao v2 storage & downloads
-│   │   ├── sync/                      # Auth, account state, Last.fm scrobbling
-│   │   └── ffi/                       # UniFFI bridge (Kotlin / Swift bindings)
+│   │   ├── audio/                     # 10-band EQ, loudness normalization, volume-ramp crossfade, quality models
+│   │   ├── auth/                      # 1-click Google Sign-In, SAPISIDHASH, v1.0.x identity/master.key migration
+│   │   ├── catalog/ & ytm/            # InnerTube models/parsers, YtmClient, synced lyrics, genuine has_video_clip
+│   │   ├── resolver/                  # In-process oxc_parser + QuickJS-NG (rquickjs) 185 ms solver, FLAC/ALAC
+│   │   ├── taste/                     # On-device TasteEngine (daypart ListeningContext, taste_reset, search rerank)
+│   │   ├── offline/                   # Authenticated .seao v2 ChaCha20-Poly1305 vault & OfflineManager
+│   │   ├── connect/ & sync/           # Connect WS, TogetherRoomSession (XXXX-XXXXX codes), Last.fm MobileSession
+│   │   ├── library/                   # Single-banner Seaow/Music paths & 0600/0700 secure FS helpers
+│   │   ├── runtime.rs                 # Unified SeaowRuntime facade
+│   │   └── ffi/                       # Stateful UniFFI FfiSeaowRuntime bindings (Kotlin / Swift)
 │   └── Cargo.toml
 │
 ├── apps/
-│   ├── desktop/                       # Windows & Linux app (no root src-tauri)
-│   │   ├── shell/                     # Minimal Tauri shell (window, tray, shortcuts, Discord, updater)
-│   │   ├── web/                       # Svelte 5 Desktop UI
-│   │   └── assets/                    # Desktop icons & installers
+│   ├── desktop/                       # Windows & Linux Desktop
+│   │   ├── native/                    # Production 1-process Rust iced 0.13 + wgpu + libmpv app (seaow-music.exe)
+│   │   ├── web/                       # Pre-WebView SvelteKit UX & Espresso/Crema design-token reference
+│   │   ├── shell/                     # Legacy Cargo workspace / manifest_verifier regression shim
+│   │   └── assets/                    # Desktop icons, fonts & native installer staging
 │   │
-│   └── android/                       # Native Android app (Kotlin + Jetpack Compose + Media3)
+│   └── android/                       # Production pure-native Android app (Kotlin + Jetpack Compose + Media3)
 │       ├── app/src/main/
 │       │   ├── kotlin/com/seaow/music/
-│       │   │   ├── ui/                # Compose screens (home, explore, library, player, focus, settings)
-│       │   │   ├── theme/             # Nocturne & Daylight tokens (matching apps/desktop/web/src/lib/design/tokens.css)
-│       │   │   ├── media/             # Media3 / ExoPlayer, MediaSession, Bluetooth, lockscreen
-│       │   │   └── bridge/            # Direct calls to core/ via UniFFI
+│       │   │   ├── ui/                # Compose Material 3 Expressive screens & sheets
+│       │   │   ├── theme/             # Espresso Dark (#161210/#F2B880) & Crema Light (#FFF8F4/#784922) + Google Sans
+│       │   │   ├── media/             # SeaowMediaService (ExoPlayer, swipe-close stop, Bluetooth routing)
+│       │   │   └── bridge/            # Off-UI-thread UniFFI FfiSeaowRuntime gateway
 │       │   └── res/
+│       ├── tests/                     # Native Android contract & unit test runner (run_native_tests.sh)
+│       ├── version.json               # Standalone Android version & versionCode source of truth
 │       └── build.gradle.kts
 │
-├── services/                          # Self-hosted backend services (zero secrets committed)
-│   ├── api/                           # Primary API & Connect relay
-│   ├── together/                      # Listen Together E2E WebSocket relay
-│   ├── updates/                       # Desktop & Android update distribution
-│   ├── web/                           # Landing site
-│   └── stack/                         # Docker Compose + Caddy reverse-proxy stack
-│
-├── tools/                             # Build, verification, and release automation scripts
-├── docs/                              # Architecture & protocol specs (.seao, Connect)
-└── Cargo.toml                         # Root Rust workspace unifying core + apps/desktop/shell
+├── services/                          # Self-hosted backend services (api, together, updates, web, stack)
+├── tools/                             # Native packaging, verification & live CDN deployers (desktop, android, shared)
+├── docs/                              # Architecture & platform specifications (architecture, desktop, native_desktop, mobile)
+└── Cargo.toml                         # Root Rust workspace unifying core, apps/desktop/native & legacy apps/desktop/shell
 ```
 
 ### Code Craft & Modularity Standards
-- **File size budget**: Keep every production source file **≤ 700 lines** (hard ceiling **800 lines**; only flat i18n translation tables like `en.ts` / `fr.ts` are exempt). If a feature pushes a file past 700 lines, refactor it into cohesive domain submodules **before** merging.
-- **Cohesive modularization, never arbitrary slicing**: Split modules by real domain responsibility behind a thin facade (`mod.rs` in Rust, barrel/facade file in TS/Svelte, focused collaborators in Kotlin) preserving clean public APIs.
-- **Module doc headers**: Every code file must start with a concise English header (`//!` in Rust, KDoc in Kotlin, JSDoc in TS/JS) stating what it owns and which invariants it enforces.
-- **100% English engineering surface**: All code, comments, module headers, docs (`docs/`), and commit messages must be written in clear English (only user-facing i18n strings in `i18n/fr.ts` or localized UI labels use French).
-- **Zero dead code**: Delete replaced implementations, unused wrappers, and obsolete deployment/config artifacts immediately. Never leave commented-out code blocks or orphan files behind.
-- **Zero test weakening**: Never delete, skip, or dilute an assertion to make a test pass. When refactoring moves code across submodules, keep 100% of invariant checks intact.
+- **Strict file size budget**: Every modified or newly created project file must stay **`<= 700` lines** (`wc -l`). Refactor into cohesive domain submodules before reaching 700 lines.
+- **Cohesive modularization**: Split modules by real domain responsibility behind clean facades (`mod.rs` in Rust, focused collaborators in Kotlin, typed barrels/submodules in TypeScript/Svelte).
+- **Module doc headers & 100% English engineering surface**: Every code file starts with a concise English header (`//!`, KDoc, JSDoc). All code, identifiers, comments, documentation (`docs/`), and Conventional Commits must be 100% English (only localized user-facing UI tables such as `i18n_fr.rs`, Android French strings, and `i18n/fr.ts` use French).
+- **Zero dead code & zero test weakening**: Delete replaced implementations and obsolete helpers immediately; never weaken, skip, or hardcode test assertions.
 
 ### Platform Boundary Rules
-- **Never mix Desktop and Mobile UI logic.** Keep platform-specific code strictly separated (`desktop/` vs `mobile/` / `android/`) and shared domain logic inside `core/` (or `shared/` for Tauri/Web runtime adapters).
+- Keep platform-specific UI and OS bridges strictly separated between `apps/desktop/native/`, `apps/android/`, shared `core/`, and pre-WebView reference `apps/desktop/web/`.
 - Do not introduce new root-level directories, hyphenated directory names, or space-separated paths.
-- Keep commits modular: never combine an architectural move with unrelated feature changes.
 
 ---
 
 ## 3. Calibration Protocol for LLMs & AI Coding Agents
 
-If you are an AI agent (or a human prompting an AI agent) working in this repository, **follow these rules strictly**:
-
-1. **Read before editing**: Always inspect existing files, platform boundaries, and [docs/architecture.md](./docs/architecture.md) (plus [docs/desktop.md](./docs/desktop.md) or [docs/mobile.md](./docs/mobile.md) for platform work) before modifying code. Never guess file paths, APIs, or store shapes.
+1. **Read before editing**: Always inspect existing files and [docs/architecture.md](./docs/architecture.md), [docs/desktop.md](./docs/desktop.md), [docs/native_desktop.md](./docs/native_desktop.md), and [docs/mobile.md](./docs/mobile.md) before modifying code.
 2. **Penpot-First UI Workflow**:
-   - Never alter production UI layouts, visual styles, icons, typography, or visible copy without matching an approved design mockup.
-   - Maintain strict parity between **Nocturne** (dark) and **Daylight** (light, WCAG AA contrast) themes using design tokens—never hardcode ad-hoc colors when a token exists.
-3. **Design Invariants (Non-Negotiable)**:
-   - **Minimalist, premium craft**: Clean, atmospheric, zero visual clutter, and zero generic template chrome (no gratuitous neon borders, arbitrary glowing gradients, or SaaS dashboard cards).
-   - **Zero App Name in Main Chrome**: Never display `"Seaow"` or `"Seaow Music"` text in the sidebar, top bar, or main screens (keep the emblem logo only; text branding belongs exclusively in Settings → About).
-   - **Typography**: `Google Sans` (SIL OFL 1.1) everywhere (reject condensed/tight variants), with optical centering on buttons/pills and descender-safe line-heights (`leading-[1.2..1.25]`).
-   - **Zero AI UI & Zero User API Key Fields**: Never add AI chat widgets, AI-labeled UI badges, or user-facing API key inputs (Gemini, Last.fm, Discord, etc.).
-   - **Unified Icon Language**:
-     - Completed offline download: `download-done` (green solid badge + white check).
-     - Track in playlist vs add to playlist: `playlist-done` (green solid badge + white check) vs neutral `list-plus`.
-     - Uniform track row actions: `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`.
-     - Player mode tabs: `Lyrics · Focus · Queue` on Mobile (symmetrical tabs, `Focus` optically centered under `Pause`) and `Lyrics · Queue` on Desktop (no Focus mode or Sleep Timer on PC).
-4. **Platform & Audio Invariants**:
-   - Respect offline `.seao` v2 encryption (ChaCha20-Poly1305 64 KB chunks, HKDF-SHA256, RAM-only decryption, `0600`/`0700` permissions, atomic purge on sign-out).
-   - Respect Listen Together E2E security (AES-256-GCM with room-bound AAD, monotonic anti-replay `seq`).
-   - Preserve strict CSP (`script-src 'self'`, zero inline `<script>` tags) and window/WebView origin guards.
-   - On Android, never request duplicate `AudioFocus` or break hardware media button / Bluetooth routing.
-5. **Minimal, Honest Verification**:
-   - Run the relevant typechecks, linters, unit tests, and build checks before declaring work done.
-   - Never claim a test passed unless you actually ran it and observed exit code `0`.
-   - Never bypass permission checks, tests, linters, or security boundaries.
+   - Match approved self-hosted Penpot designs (`Seaow Music · Desktop UI` and `Seaow Music · Mobile UI`).
+   - Maintain strict parity between **Espresso Dark** (`#161210` surface / `#F2B880` primary) and **Crema Light** (`#FFF8F4` surface / `#784922` primary, WCAG AA contrast) tokens — never hardcode legacy crimson/zinc hexes.
+3. **Design & Strict Consumer Zero-Jargon Invariants (Non-Negotiable)**:
+   - **Minimalist premium craft & brand restraint**: Zero `"Seaow"` or `"Seaow Music"` text in main chrome (restricted strictly to `Settings -> About`).
+   - **Typography**: Bundled `Google Sans` (SIL OFL 1.1, `400/500/600/700`) across Desktop, Android, and Penpot.
+   - **Material 3 Expressive Rounded Geometry**: `CircleShape` pills, **100% round Play/Pause buttons** (never morphing to squares), crisp rounded covers/banners (`2×` Lanczos3 analytical-SDF masks + `256×256` `f32`+IGN-dithered Sanctuary aura & 2D-feathered `75%` stage on Desktop), borderless centered auto-scrolling lyrics (`• • •` instrumental dots), hover-only frosted card Play buttons, and multi-column Library grids (2-column cover grids on Mobile).
+   - **Strict Consumer Zero-Jargon UX Policy**: Never expose technical, cryptographic, codec, internal codename, or diagnostic identifiers (`.seao v2`, `ChaCha20-Poly1305`, `AES-256-GCM`, `Minisign`, `-14 LUFS`, `cos/sin`, `lavfi`, `rquickjs`, manual cookie/`authuser` import forms, raw filesystem paths, raw state-machine enums, or developer log consoles) anywhere in French/English UI or Penpot boards. Provide `Français / English` localization, 1-click Google Sign-In, Last.fm username+password sign-in, and discreet `"Reset my recommendations"` (`"Réinitialiser mes recommandations"`).
+   - **Zero AI UI & Zero User API Key Inputs**: Never add AI badges/chat widgets or user-supplied API key fields.
+   - **Unified Iconography & Player Modes**:
+     - Completed offline download (`download-done`), playlist membership (`playlist-done` vs `list-plus`), uniform track actions `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]`.
+     - Mobile: conditional `Track | Video` (`Titre | Clip`) shown strictly when `has_video_clip == true`, symmetrical 3-tab `Lyrics · Focus · Queue` (`Focus` centered), and `Sleep Timer` + `Share` inside `···` overflow.
+     - Desktop: pure audio 2-tab `Lyrics · Queue` (no video/clip toggle, no `Focus` mode, no `Sleep Timer`).
+4. **Platform, Lifecycle, Self-Updater & Security Invariants**:
+   - **Desktop**: Canonical `seaow-music.exe` (`seaow-music-linux-x86_64` / `SeaowMusic_latest_x86_64.deb` on Linux), strict `Seaow/<channel>` confinement, default `close_to_tray: false` (`✕` quits cleanly; optional native system tray icon), confined single-instance wakeup IPC (`instance.lock` + `wakeup.signal`), and streaming background self-updater (`10s`/`15s`/`300s` timeouts, dropping `SingleInstanceGuard` before 1-click restart).
+   - **Android**: Sole `AudioFocus` owner in `SeaowMediaService`, immediate playback stop and foreground notification dismissal on task swipe-close (`onTaskRemoved`) while preserving lockscreen & Home-background playback, `ExoPlayer.setPreferredAudioDevice` Bluetooth routing, and background OTA self-updater (`AndroidUpdatePolicy.canStart` supporting `""`, `"idle"`, `"available"`, `"completed"`, `"error"`, `"cancelled"`, `"versionCode"` in `latest.json`, `PackageInstaller` confirmation recovery).
+   - **Cryptography & Web CSP**: Preserve `.seao` v2 RAM-only decryption, Listen Together `AES-256-GCM` E2E, Minisign + SHA-256 update verification, and reference web `script-src 'self'` CSP (zero inline `<script>` tags).
 
 ---
 
 ## 4. Security & Zero-Secret Hygiene
 
 - **Zero secrets in Git**: Never commit `.env` files, signing keys (`.jks`, `.keystore`, `.key`, `.pfx`, `.pem`, `.p12`), API tokens, private keys, or personal/operator server IPs.
-- Operator signing keys live strictly outside this repository (isolated on the operator signing workspace, never inside the working tree).
-- Provide `.env.example` templates with placeholder values only.
-- If you discover a security vulnerability, report it privately to the maintainer rather than opening a public issue.
+- Operator signing keys live strictly outside this repository and are accessed solely via the Zero-Trust `seaowsign` oracle (`desktop`, `androidapk`, `discordid`) or out-of-tree environment variables.
+- Report security vulnerabilities privately to the maintainer rather than opening a public issue.
 
 ---
 
-## 5. Git Workflow & Signed Commits
+## 5. Git Workflow, Verification & Signed Releases
 
-1. **SSH-Signed Commits**: Maintainer and trusted commits are signed with SSH (`gpg.format = ssh`, `commit.gpgsign = true`). Contributors are strongly encouraged to sign commits as well.
-2. **Conventional Commits**: Use clear, concise English commit messages:
-   - `feat(core): add gapless track prebuffer`
-   - `fix(android): preserve Bluetooth output selection across relaunch`
-   - `refactor(desktop): isolate shell commands from core domain`
-   - `docs(contributing): document target monorepo layout`
-3. **Scoped Diffs**: Keep pull requests focused on a single concern. Do not stage unrelated artifacts, scratch files, or generated build outputs.
-4. **Required Checks Before Opening a PR** (all must pass with **0 warnings / 0 failures**):
-   - Rust: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`
-   - Web / Desktop UI: `pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test && pnpm --dir apps/desktop/web build` (verify 0 inline `<script>` in `apps/desktop/web/build/index.html`)
-   - Android / Mobile: `apps/android/tests/run_native_tests.sh` (or `.ps1 -CheckAndroidApi`) and `node --test tools/android/tests/*.test.cjs`
-   - Backend Services: `node --test services/*/*.test.mjs`
-   - Modularity & Hygiene: verify no newly added/edited production file exceeds 700 lines, no hyphens/spaces were introduced in paths, and no private IPs/secrets exist in the diff.
-5. **GitHub Releases on Every Production Tag**: Every production release (`vX.Y.Z`) published to `cdn.seaow.com` must also publish a matching GitHub Release attaching the signed Windows Setup `.exe`, Android `.apk`, Linux `.deb`, and `SHA256SUMS.txt`.
+1. **SSH-Signed Conventional Commits**: Sign commits with SSH (`gpg.format = ssh`, `commit.gpgsign = true`) using clear English Conventional Commits (`feat(core): ...`, `fix(android): ...`, `fix(desktop): ...`, `docs: ...`).
+2. **Required Checks Before Merging or Tagging** (all must exit `0` with **0 warnings / 0 failures**):
+   - Rust & Windows Cross-Check: `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings`, `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace`, and `cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc`
+   - Desktop Packaging: `node --test tools/desktop/tests/native_packaging.test.mjs`
+   - Android Native & Packaging: `bash apps/android/tests/run_native_tests.sh` and `node --test tools/android/tests/*.test.cjs`
+   - Reference Web UI: `pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test && pnpm --dir apps/desktop/web build` (0 inline `<script>` in `apps/desktop/web/build/index.html`)
+   - Backend Services: `node --test services/api/*.test.mjs services/together/*.test.mjs services/updates/*.test.mjs`
+   - Hygiene Gates: `<= 700` lines/file across all touched files, zero consumer jargon, zero hyphens/spaces in module paths, and zero secrets/private IPs.
+3. **Production Release Ordering**: Every production release (`vX.Y.Z`) is signed via `seaowsign`, deployed live via `tools/desktop/deploy_updates.mjs` and `tools/android/deploy_android.mjs` (verified over HTTPS on `cdn.seaow.com` / `music.seaow.com` **before** pushing SSH-signed tag `vX.Y.Z`), and mirrored to GitHub Releases (`publish_github_release.yml`) attaching `.exe`, `.apk`, `.deb`, and `SHA256SUMS.txt`.
 
 ---
 
 ## 6. Questions & Proposals
 
-For major architectural changes, new UI screens, or structural migrations:
-- Open an issue or short design proposal first describing the **problem**, **target structure**, and **trade-offs** before writing large amounts of code.
+For major architectural changes, new UI screens, or structural migrations, open an issue or concise design proposal describing the **problem**, **target structure**, and **trade-offs** before writing large amounts of code.

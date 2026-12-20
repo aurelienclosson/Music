@@ -63,7 +63,7 @@
 	}
 
 	.latest-link:focus-visible::after {
-		outline: 2px solid var(--color-primary, #fa2d48);
+		outline: 2px solid var(--color-primary, #f2b880);
 		outline-offset: -2px;
 	}
 

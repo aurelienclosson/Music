@@ -1,6 +1,13 @@
 package com.seaow.music.ui.navigation
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -63,8 +70,10 @@ import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.SeaowAppViewModel
+import com.seaow.music.UpdateUiState
 import com.seaow.music.ui.components.PixelWaveScrubber
 import com.seaow.music.ui.components.SeaowIcons
+import com.seaow.music.ui.components.SleepTimerSheet
 import com.seaow.music.ui.components.TrackCoverTile
 import com.seaow.music.ui.screens.ArtistDetailScreen
 import com.seaow.music.ui.screens.CollectionDetailScreen
@@ -113,14 +122,22 @@ fun SeaowMobileShell(
     val playlistPicker by viewModel.playlistPicker.collectAsState()
     val lyricsState by viewModel.lyricsState.collectAsState()
     val videoClipState by viewModel.videoClipState.collectAsState()
+    val activeTrackHasVideoClip by viewModel.activeTrackHasVideoClip.collectAsState()
     val sleepTimer by viewModel.sleepTimer.collectAsState()
-    val carMode by viewModel.carMode.collectAsState()
-    val carModeAutoOffBt by viewModel.carModeAutoOffBt.collectAsState()
+    val appLanguage by viewModel.appLanguage.collectAsState()
+    val lastFmState by viewModel.lastFmState.collectAsState()
+    val tasteResetDone by viewModel.tasteResetDone.collectAsState()
     val connectState by viewModel.connectCoordinator.state.collectAsState()
     val updateState by viewModel.updateUiState.collectAsState()
-    val logsEntries by viewModel.logs.collectAsState()
     val likedIds by viewModel.likedIds.collectAsState()
     val playlistTrackIds by viewModel.playlistTrackIds.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(authState.initialized) {
+        if (authState.initialized) {
+            viewModel.checkUpdatesOnLaunchOnce(appVersionName, appVersionCode)
+        }
+    }
 
     val colorScheme = MaterialTheme.colorScheme
 
@@ -147,6 +164,8 @@ fun SeaowMobileShell(
     var nowPlayingExpanded by rememberSaveable { mutableStateOf(false) }
     var devicesSheetOpen by rememberSaveable { mutableStateOf(false) }
     var settingsSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var sleepSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var updateBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     val controller = viewModel.playerController
     val offlineSnap = libraryState.offlineSnapshot
@@ -154,10 +173,10 @@ fun SeaowMobileShell(
 
     val hasBackTarget = playlistPicker != null ||
         overflowTrack != null ||
+        sleepSheetOpen ||
         devicesSheetOpen ||
         settingsSheetOpen ||
         nowPlayingExpanded ||
-        carMode ||
         collectionDetail != null ||
         artistDetail != null ||
         activeTab != SeaowMobileTab.HOME
@@ -166,9 +185,9 @@ fun SeaowMobileShell(
         when {
             playlistPicker != null -> viewModel.closePlaylistPicker()
             overflowTrack != null -> viewModel.closeTrackOverflow()
+            sleepSheetOpen -> sleepSheetOpen = false
             devicesSheetOpen -> devicesSheetOpen = false
             settingsSheetOpen -> settingsSheetOpen = false
-            carMode -> viewModel.setCarMode(false)
             nowPlayingExpanded -> nowPlayingExpanded = false
             collectionDetail != null -> viewModel.closeCollectionDetail()
             artistDetail != null -> viewModel.closeArtistDetail()
@@ -176,9 +195,9 @@ fun SeaowMobileShell(
         }
     }
 
-    val accountName = authState.snapshot.fullName.ifBlank { "Mon compte" }
+    val accountName = authState.snapshot.fullName.ifBlank { if (appLanguage == "en") "My account" else "Mon compte" }
     val accountSubtitle = authState.snapshot.handle?.takeIf { it.isNotBlank() }
-        ?: if (authState.snapshot.plan.name == "PREMIUM") "YouTube Music Premium" else "Compte connecté"
+        ?: if (authState.snapshot.plan.name == "PREMIUM") "Premium" else if (appLanguage == "en") "Signed in" else "Compte connecté"
 
     Box(modifier = modifier.fillMaxSize().background(colorScheme.background)) {
         val activeCollection = collectionDetail
@@ -263,6 +282,7 @@ fun SeaowMobileShell(
             )
             else -> LibraryScreen(
                 libraryState = libraryState,
+                appLanguage = appLanguage,
                 likedIds = likedIds,
                 playlistTrackIds = playlistTrackIds,
                 currentTrackId = snapshot.currentTrack?.id,
@@ -275,6 +295,30 @@ fun SeaowMobileShell(
                 onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
                 onOpenTrackOverflow = { viewModel.openTrackOverflow(it) },
                 onOpenSettings = { settingsSheetOpen = true }
+            )
+        }
+
+        val showUpdateBanner = !updateBannerDismissed &&
+            !updateState.isStoreManaged &&
+            !nowPlayingExpanded &&
+            (updateState.availableUpdate != null || updateState.stage in setOf("preparing", "downloading", "ready", "permission", "installing"))
+
+        if (showUpdateBanner) {
+            DiscreetUpdateBanner(
+                updateState = updateState,
+                isEn = appLanguage == "en",
+                onAction = {
+                    if (updateState.stage in setOf("ready", "permission")) {
+                        viewModel.installPreparedUpdate()
+                    } else {
+                        viewModel.downloadAvailableUpdate()
+                    }
+                },
+                onDismiss = { updateBannerDismissed = true },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
 
@@ -312,13 +356,12 @@ fun SeaowMobileShell(
             )
         }
 
-        if ((nowPlayingExpanded || carMode) && snapshot.currentTrack != null) {
+        if (nowPlayingExpanded && snapshot.currentTrack != null) {
             NowPlayingScreen(
                 snapshot = snapshot,
                 lyricsState = lyricsState,
                 clipState = videoClipState,
-                sleepTimer = sleepTimer,
-                carMode = carMode,
+                hasVideoClip = activeTrackHasVideoClip,
                 playbackError = playbackError,
                 onCollapse = { nowPlayingExpanded = false },
                 onTogglePlayPause = { controller.togglePlayPause() },
@@ -340,10 +383,6 @@ fun SeaowMobileShell(
                 onClearUpcomingQueue = { controller.clearUpcomingQueue() },
                 onRequestVideoClip = { viewModel.resolveVideoClipForTrack(it) },
                 onClearVideoClip = { viewModel.clearVideoClip() },
-                onSetSleepTimerMinutes = { viewModel.setSleepTimerMinutes(it) },
-                onSetSleepTimerEndOfTrack = { viewModel.setSleepTimerEndOfTrack() },
-                onCancelSleepTimer = { viewModel.cancelSleepTimer() },
-                onSetCarMode = { viewModel.setCarMode(it) },
                 onOpenArtist = { id, name, cov -> viewModel.openArtist(id, name, cov) }
             )
         }
@@ -353,23 +392,25 @@ fun SeaowMobileShell(
                 accountName = accountName,
                 accountSubtitle = accountSubtitle,
                 accountAvatarUrl = authState.snapshot.avatarUrl,
+                appLanguage = appLanguage,
                 themeMode = themeMode,
                 snapshot = snapshot,
-                carModeAutoOffBt = carModeAutoOffBt,
-                offlineDirectoryPath = viewModel.offlineDirectoryPath,
                 offlineTrackCount = offlineSnap.tracks.size,
                 offlineTotalBytes = offlineSnap.totalBytes,
                 appVersionName = appVersionName,
                 updateState = updateState,
-                logsEntries = logsEntries,
+                lastFmState = lastFmState,
+                tasteResetDone = tasteResetDone,
+                onSelectLanguage = { viewModel.selectLanguage(it) },
                 onSelectThemeMode = { viewModel.selectThemeMode(it) },
                 onSelectEqPreset = { preset: FfiEqPresetId -> controller.applyEqPreset(preset) },
                 onChangeEqBandGain = { idx, db -> controller.setEqBandGain(idx, db) },
                 onToggleNormalization = { controller.setLoudnessNormalization(it) },
                 onToggleCrossfade = { controller.setCrossfade(it) },
                 onSelectStreamQuality = { q: FfiStreamQuality -> controller.setStreamQuality(q) },
-                onToggleCarModeAutoOffBt = { viewModel.setCarModeAutoOffBluetooth(it) },
                 onResetTasteProfile = { viewModel.resetTasteProfile() },
+                onSignInLastFm = { u, p -> viewModel.signInLastFm(u, p) },
+                onSignOutLastFm = { viewModel.signOutLastFm() },
                 onClearOfflineStorage = { viewModel.purgeOfflineVault() },
                 onCheckUpdates = { viewModel.checkForAppUpdates(appVersionName, appVersionCode) },
                 onDownloadUpdate = { viewModel.downloadAvailableUpdate() },
@@ -409,11 +450,21 @@ fun SeaowMobileShell(
         overflowTrack?.let { tr ->
             TrackOverflowSheet(
                 track = tr,
+                sleepTimer = sleepTimer,
                 onPlayNext = { viewModel.playNextTrack(it) },
                 onAddToQueue = { viewModel.enqueueTrack(it) },
                 onAddToPlaylist = { viewModel.openPlaylistPicker(it) },
                 onToggleLike = { viewModel.toggleLikeTrack(it) },
                 onToggleDownload = { viewModel.toggleDownloadTrack(it) },
+                onOpenSleepTimer = { sleepSheetOpen = true },
+                onShareTrack = { item ->
+                    val shareText = "${item.title} — ${item.artist}\nhttps://music.youtube.com/watch?v=${item.id}"
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(sendIntent, null)) }
+                },
                 onGoToAlbum = tr.albumId?.let {
                     { aid, title ->
                         nowPlayingExpanded = false
@@ -430,6 +481,16 @@ fun SeaowMobileShell(
             )
         }
 
+        if (sleepSheetOpen) {
+            SleepTimerSheet(
+                sleepTimer = sleepTimer,
+                onSelectMinutes = { viewModel.setSleepTimerMinutes(it) },
+                onSelectEndOfTrack = { viewModel.setSleepTimerEndOfTrack() },
+                onCancelTimer = { viewModel.cancelSleepTimer() },
+                onDismiss = { sleepSheetOpen = false }
+            )
+        }
+
         playlistPicker?.let { picker ->
             PlaylistPickerSheet(
                 state = picker,
@@ -442,254 +503,6 @@ fun SeaowMobileShell(
                 },
                 onDismiss = { viewModel.closePlaylistPicker() }
             )
-        }
-    }
-}
-
-@Composable
-private fun FloatingMiniPlayerCapsule(
-    snapshot: SeaowPlayerSnapshot,
-    onExpand: () -> Unit,
-    onOpenDevices: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val track = snapshot.currentTrack ?: return
-    val dockShape = RoundedCornerShape(24.dp)
-    val density = LocalDensity.current
-    val swipeThresholdPx = with(density) { 52.dp.toPx() }
-    var dragX by remember(track.id) { mutableFloatStateOf(0f) }
-
-    val playContainer by animateColorAsState(
-        targetValue = if (snapshot.playing) colorScheme.primary else colorScheme.primaryContainer,
-        animationSpec = SeaowExpressiveMotion.effectsSpring(),
-        label = "miniPlayContainer"
-    )
-    val playContent by animateColorAsState(
-        targetValue = if (snapshot.playing) colorScheme.onPrimary else colorScheme.onPrimaryContainer,
-        animationSpec = SeaowExpressiveMotion.effectsSpring(),
-        label = "miniPlayContent"
-    )
-    val hasExternalOutput = snapshot.isRemoteConnectActive || snapshot.activeOutputKind == "bluetooth"
-
-    Surface(
-        modifier = Modifier
-            .widthIn(max = 460.dp)
-            .fillMaxWidth()
-            .pointerInput(track.id) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        when {
-                            dragX <= -swipeThresholdPx -> onSkipNext()
-                            dragX >= swipeThresholdPx -> onSkipPrevious()
-                        }
-                        dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                    onHorizontalDrag = { change, amount ->
-                        change.consume()
-                        dragX += amount
-                    }
-                )
-            },
-        shape = dockShape,
-        color = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        shadowElevation = 6.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Button, onClick = onExpand)
-                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TrackCoverTile(
-                    coverUrl = track.cover,
-                    hue = track.hue,
-                    isCurrentTrack = true,
-                    isPlaying = snapshot.playing,
-                    tileSizeDp = 44,
-                    cornerRadiusDp = 12
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (track.isDownloadedOffline) {
-                            SeaowIcons.DownloadDone(size = 14.dp)
-                        }
-                        val subtitle = if (snapshot.isRemoteConnectActive) {
-                            snapshot.activeOutputLabel
-                        } else {
-                            track.artist
-                        }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (snapshot.isRemoteConnectActive) {
-                                colorScheme.primary
-                            } else {
-                                colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                IconButton(onClick = onOpenDevices, modifier = Modifier.size(42.dp)) {
-                    SeaowIcons.DeviceGlyph(
-                        kind = snapshot.activeOutputKind,
-                        size = 18.dp,
-                        tint = if (hasExternalOutput) colorScheme.primary else colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                // Permanently ROUND CircleShape Play/Pause button (never morphs into a square!)
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(playContainer)
-                        .clickable(role = Role.Button, onClick = onTogglePlayPause),
-                    contentAlignment = Alignment.Center
-                ) {
-                    SeaowIcons.PlayPause(
-                        playing = snapshot.playing,
-                        size = 19.dp,
-                        tint = playContent
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                IconButton(onClick = onSkipNext, modifier = Modifier.size(42.dp)) {
-                    SeaowIcons.Skip(forward = true, size = 18.dp, tint = colorScheme.onSurface)
-                }
-            }
-
-            PixelWaveScrubber(
-                positionSeconds = snapshot.positionSeconds,
-                durationSeconds = snapshot.durationSeconds,
-                playing = snapshot.playing && !snapshot.buffering,
-                onSeekSeconds = {},
-                mini = true,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun FloatingBottomNavigationCapsule(
-    activeTab: SeaowMobileTab,
-    onSelectTab: (SeaowMobileTab) -> Unit
-) {
-    val palette = SeaowTheme.palette
-    val colorScheme = MaterialTheme.colorScheme
-    val outerCapsuleShape = RoundedCornerShape(28.dp)
-    val activePillShape = CircleShape
-
-    Surface(
-        modifier = Modifier
-            .widthIn(max = 324.dp)
-            .fillMaxWidth()
-            .height(58.dp),
-        shape = outerCapsuleShape,
-        color = palette.navCapsuleBackground.toComposeColor(),
-        border = BorderStroke(1.dp, palette.navCapsuleRim.toComposeColor()),
-        shadowElevation = 8.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SeaowMobileTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
-                    animationSpec = SeaowExpressiveMotion.effectsSpring(),
-                    label = "navPillBg"
-                )
-                val ink by animateColorAsState(
-                    targetValue = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
-                    animationSpec = SeaowExpressiveMotion.effectsSpring(),
-                    label = "navPillInk"
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(activePillShape)
-                        .background(pillBg)
-                        .clickable(role = Role.Tab) { onSelectTab(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
-                ) {
-                    NavTabGlyph(tab = tab, tint = ink)
-                    Text(
-                        text = tab.label,
-                        fontFamily = SeaowFontFamily,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NavTabGlyph(tab: SeaowMobileTab, tint: Color) {
-    Canvas(modifier = Modifier.size(19.dp)) {
-        val s = size.minDimension / 24f
-        val stroke = Stroke(width = 2.05f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (tab) {
-            SeaowMobileTab.HOME -> {
-                val house = Path().apply {
-                    moveTo(4f * s, 10.5f * s)
-                    lineTo(12f * s, 3.8f * s)
-                    lineTo(20f * s, 10.5f * s)
-                    lineTo(20f * s, 20f * s)
-                    lineTo(4f * s, 20f * s)
-                    close()
-                }
-                drawPath(house, tint, style = stroke)
-            }
-            SeaowMobileTab.EXPLORE -> {
-                drawCircle(tint, radius = 6.8f * s, center = Offset(10.6f * s, 10.6f * s), style = stroke)
-                drawLine(tint, Offset(15.6f * s, 15.6f * s), Offset(20.2f * s, 20.2f * s), 2.2f * s, StrokeCap.Round)
-            }
-            SeaowMobileTab.LIBRARY -> {
-                drawRoundRect(tint, Offset(4.5f * s, 4.5f * s), Size(4f * s, 15f * s), CornerRadius(1.2f * s), stroke)
-                drawRoundRect(tint, Offset(10f * s, 4.5f * s), Size(4f * s, 15f * s), CornerRadius(1.2f * s), stroke)
-                drawLine(tint, Offset(16.2f * s, 5.2f * s), Offset(19.8f * s, 19.2f * s), 2.1f * s, StrokeCap.Round)
-            }
         }
     }
 }

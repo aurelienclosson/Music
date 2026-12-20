@@ -296,7 +296,10 @@ pub(super) fn search_view<'a>(state: &'a AppState, query: &str) -> Element<'a, M
             );
             page = page.push(
                 scrollable(card_rail).direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
+                    scrollable::Scrollbar::new()
+                        .width(0)
+                        .scroller_width(0)
+                        .margin(0),
                 )),
             );
         }

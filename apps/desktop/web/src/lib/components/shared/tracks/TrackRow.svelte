@@ -68,7 +68,7 @@
 		class={[
 			'track-row state group flex h-[62px] md:h-[64px] items-center gap-3 rounded-[12px] px-2.5 transition-colors duration-150 cursor-pointer md:cursor-default',
 			current
-				? 'bg-[#D6002F]/[0.07] dark:bg-[#E11D48]/[0.11]'
+				? 'bg-[#784922]/[0.10] dark:bg-[#F2B880]/[0.14]'
 				: 'hover:bg-on-surface/[0.04]'
 		]}
 		role="row"

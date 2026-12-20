@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
 use crate::catalog::model::{LyricLine, Lyrics};
-use crate::connect::{derive_from_short_room_code, derive_high_entropy_room_key};
+use crate::connect::derive_high_entropy_room_key;
 use crate::offline::seao::write_encrypted_blob;
 
 use super::audio::FfiStreamQuality;
@@ -195,10 +195,6 @@ fn ffi_runtime_together_ws_live_loopback_e2e_send_poll_and_stop() {
         });
     });
 
-    let derived = derive_from_short_room_code("BN2G-XFRUK", None, false).unwrap();
-    let room_key =
-        derive_high_entropy_room_key(&derived.room_key.to_base64url(), &derived.room_id).unwrap();
-
     let (local_a, cfg_a) = temp_runtime_dirs("ws-leader");
     let (local_b, cfg_b) = temp_runtime_dirs("ws-peer");
     let leader = FfiSeaowRuntime::open(
@@ -211,6 +207,12 @@ fn ffi_runtime_together_ws_live_loopback_e2e_send_poll_and_stop() {
         cfg_b.to_string_lossy().into_owned(),
     )
     .unwrap();
+
+    let short_code = leader.generate_together_short_code().unwrap();
+    let derived = peer.derive_together_short_code(short_code.clone()).unwrap();
+    assert_eq!(derived.canonical_code, short_code);
+    let room_key =
+        derive_high_entropy_room_key(&derived.room_key_base64url, &derived.room_id).unwrap();
 
     let relay_origin = format!("ws://{addr}");
     leader
@@ -240,26 +242,59 @@ fn ffi_runtime_together_ws_live_loopback_e2e_send_poll_and_stop() {
     .unwrap();
 
     leader
+        .together_ws_send(
+            json!({
+                "t": "track",
+                "track": {
+                    "id": "FGBhQbmPwH8",
+                    "title": "One More Time",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "duration": 320.0,
+                    "hasVideoClip": true
+                },
+                "playing": true,
+                "position": 12.0
+            })
+            .to_string(),
+        )
+        .unwrap();
+    leader
         .together_ws_send(json!({"t": "seek", "position": 42.5}).to_string())
         .unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(3);
+    let mut received_track = false;
     let mut received_seek = false;
-    while Instant::now() < deadline && !received_seek {
+    while Instant::now() < deadline && !(received_track && received_seek) {
         for raw in peer.together_ws_poll_events() {
             let val: Value = serde_json::from_str(&raw).unwrap();
-            if val.get("event").and_then(Value::as_str) == Some("message")
-                && val.pointer("/message/t").and_then(Value::as_str) == Some("seek")
-                && val.pointer("/message/position").and_then(Value::as_f64) == Some(42.5)
-            {
-                received_seek = true;
+            if val.get("event").and_then(Value::as_str) == Some("message") {
+                match val.pointer("/message/t").and_then(Value::as_str) {
+                    Some("track")
+                        if val.pointer("/message/track/id").and_then(Value::as_str)
+                            == Some("FGBhQbmPwH8") =>
+                    {
+                        received_track = true;
+                    }
+                    Some("seek")
+                        if val.pointer("/message/position").and_then(Value::as_f64)
+                            == Some(42.5) =>
+                    {
+                        received_seek = true;
+                    }
+                    _ => {}
+                }
             }
         }
-        if !received_seek {
+        if !(received_track && received_seek) {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
-    assert!(received_seek, "peer must receive E2E decrypted seek message via poll_events");
+    assert!(
+        received_track && received_seek,
+        "peer must receive decrypted track and seek messages via poll_events"
+    );
 
     leader.together_ws_stop();
     peer.together_ws_stop();
@@ -365,10 +400,10 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
 
     // Cold start For You Now must be empty JSON array.
     let cold_shelf: Vec<Value> =
-        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9).unwrap()).unwrap();
     assert!(cold_shelf.is_empty());
 
-    // Record 3 signals across two tracks to cross the cold-start threshold.
+    // Record signals across two tracks to cross the cold-start threshold (including legacy carMode key ignored silently).
     let fav_track = json!({
         "id": "fav_1",
         "title": "Instant Crush",
@@ -388,7 +423,7 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
         json!({
             "kind": "completed",
             "track": fav_track,
-            "context": { "hourOfDay": 9, "carOrBluetooth": false }
+            "context": { "hourOfDay": 9 }
         })
         .to_string(),
     )
@@ -397,7 +432,7 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
         json!({
             "kind": "liked",
             "track": fav_track,
-            "context": { "hourOfDay": 9, "carOrBluetooth": false }
+            "context": { "hourOfDay": 9, "carMode": true }
         })
         .to_string(),
     )
@@ -407,7 +442,7 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
             json!({
                 "kind": "fastSkip",
                 "track": skip_track,
-                "context": { "hourOfDay": 9, "carOrBluetooth": false }
+                "context": { "hourOfDay": 9 }
             })
             .to_string(),
         )
@@ -415,14 +450,13 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
     }
     assert!(local_dir.join("taste.json").exists());
 
-    // Smart Flow queue ranking prefers fav_1 over skip_1.
+    // Recommendation queue ranking prefers fav_1 over skip_1.
     let ranked_json = rt
         .taste_rank_queue_json(
             json!([skip_track, fav_track]).to_string(),
             None,
             Vec::new(),
             9,
-            false,
         )
         .unwrap();
     let ranked: Vec<Value> = serde_json::from_str(&ranked_json).unwrap();
@@ -436,17 +470,15 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
             { "kind": "track", "id": "fav_1", "title": "Instant Crush", "artist": "Daft Punk" }
         ]
     });
-    let reranked: Value = serde_json::from_str(
-        &rt.taste_rerank_search_json(search_in.to_string(), 9, false)
-            .unwrap(),
-    )
-    .unwrap();
+    let reranked: Value =
+        serde_json::from_str(&rt.taste_rerank_search_json(search_in.to_string(), 9).unwrap())
+            .unwrap();
     assert_eq!(reranked["entries"][0]["id"], "fav_1");
     assert_eq!(reranked["entries"][1]["id"], "skip_1");
 
     // Local For You Now shelf now returns fav_1 (excluding chronically skipped skip_1).
     let warm_shelf: Vec<Value> =
-        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9).unwrap()).unwrap();
     assert_eq!(warm_shelf.len(), 1);
     assert_eq!(warm_shelf[0]["id"], "fav_1");
 
@@ -464,8 +496,42 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
     rt.taste_reset().unwrap();
     assert!(!local_dir.join("taste.json").exists());
     let reset_shelf: Vec<Value> =
-        serde_json::from_str(&rt.taste_for_you_now_json(12, 9, false).unwrap()).unwrap();
+        serde_json::from_str(&rt.taste_for_you_now_json(12, 9).unwrap()).unwrap();
     assert!(reset_shelf.is_empty());
+
+    // Last.fm FFI status, validation, and legacy session migration/logout roundtrip.
+    let initial_lfm: Value = serde_json::from_str(&rt.lastfm_status_json().unwrap()).unwrap();
+    assert_eq!(initial_lfm["connected"], false);
+    assert!(matches!(
+        rt.lastfm_login("".into(), "secret".into()),
+        Err(FfiCoreError::InvalidArgument { .. })
+    ));
+    assert!(matches!(
+        rt.lastfm_update_now_playing(
+            "".into(),
+            json!({"artist": "Daft Punk", "track": "Voyager"}).to_string()
+        ),
+        Err(FfiCoreError::SignInRequired { .. } | FfiCoreError::Runtime { .. })
+    ));
+
+    fs::write(
+        local_dir.join("lastfm_session.json"),
+        json!({"username": "AurelLfm", "sessionKey": "sk_persisted", "connectedAt": 1_760_000_000})
+            .to_string(),
+    )
+    .unwrap();
+    let rt_lfm = FfiSeaowRuntime::open(
+        local_dir.to_string_lossy().into_owned(),
+        config_dir.to_string_lossy().into_owned(),
+    )
+    .unwrap();
+    let loaded_lfm: Value = serde_json::from_str(&rt_lfm.lastfm_status_json().unwrap()).unwrap();
+    assert_eq!(loaded_lfm["connected"], true);
+    assert_eq!(loaded_lfm["username"], "AurelLfm");
+    rt_lfm.lastfm_logout().unwrap();
+    let after_logout: Value = serde_json::from_str(&rt_lfm.lastfm_status_json().unwrap()).unwrap();
+    assert_eq!(after_logout["connected"], false);
+    assert!(!local_dir.join("lastfm_session.json").exists());
 
     let _ = fs::remove_dir_all(local_dir.parent().unwrap());
 }

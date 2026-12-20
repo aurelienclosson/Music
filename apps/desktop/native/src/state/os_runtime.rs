@@ -11,9 +11,9 @@ use crate::platform::discord_ipc::{current_epoch_ms, DiscordIpcClient, DiscordPr
 use crate::platform::media_transport::{
     MediaMetadataInput, MediaTransportBridge, MediaTransportCommand,
 };
+use crate::platform::system_tray::SystemTray;
 use crate::platform::window_modes::{VideoSurfaceBinder, WindowModeController};
 use crate::state::navigation::ViewRoute;
-use crate::state::player::SanctuaryMediaMode;
 use crate::state::AppState;
 use crate::storage::ReleaseChannel;
 use crate::updater::{
@@ -28,6 +28,8 @@ pub struct OsShellRuntime {
     pub video_binder: VideoSurfaceBinder,
     pub verified_shadow_binary: Option<PathBuf>,
     pub headless_mode: bool,
+    /// Real tray icon, alive only while the window is hidden in the background.
+    pub tray: Option<SystemTray>,
 }
 
 impl OsShellRuntime {
@@ -47,6 +49,7 @@ impl OsShellRuntime {
             video_binder: VideoSurfaceBinder::new(),
             verified_shadow_binary,
             headless_mode,
+            tray: None,
         }
     }
 }
@@ -109,16 +112,8 @@ impl AppState {
 
     /// Recomputes whether the embedded `--wid` `libmpv` video surface should render (`vo=gpu` vs `vo=null`).
     pub fn sync_video_surface_binding(&mut self) {
-        let track_has_clip = self
-            .player
-            .current_track()
-            .is_some_and(|t| t.has_video_clip);
-        let clip_active = !self.os_runtime.window_modes.mode.is_mini()
-            && !self.os_runtime.window_modes.hidden_to_tray
-            && self.player.media_mode == SanctuaryMediaMode::VideoClip
-            && track_has_clip;
-
-        let next_cfg = self.os_runtime.video_binder.set_clip_stage_active(clip_active);
+        // Desktop always shows the cover: music clips are a Mobile-only feature.
+        let next_cfg = self.os_runtime.video_binder.set_clip_stage_active(false);
         self.audio_engine.apply_video_surface(next_cfg);
     }
 
@@ -199,13 +194,23 @@ impl AppState {
 
     /// Evaluates `close_to_tray` policy and performs clean teardown when exiting.
     pub fn evaluate_window_close(&mut self, explicit_quit: bool) -> WindowCloseAction {
-        let action = resolve_window_close_action(self.settings.close_to_tray, explicit_quit);
+        let mut action = resolve_window_close_action(self.settings.close_to_tray, explicit_quit);
+        if action == WindowCloseAction::HideToTray && self.os_runtime.tray.is_none() {
+            let tr = self.tr();
+            self.os_runtime.tray = SystemTray::create(tr.tray_open, tr.tray_quit);
+            if self.os_runtime.tray.is_none() && !self.os_runtime.headless_mode {
+                // Never hide the window without a visible way back.
+                action = WindowCloseAction::ExitProcess;
+            }
+        }
         match action {
             WindowCloseAction::HideToTray => {
                 self.os_runtime.window_modes.hidden_to_tray = true;
                 self.sync_video_surface_binding();
             }
             WindowCloseAction::ExitProcess => {
+                self.os_runtime.tray = None;
+                self.persist_settings();
                 let detached = self.os_runtime.video_binder.detach_to_headless_audio();
                 self.audio_engine.apply_video_surface(detached);
                 self.audio_engine.stop();
@@ -415,14 +420,10 @@ impl AppState {
             Message::ToggleMiniAlwaysOnTop => {
                 let _ = self.os_runtime.window_modes.toggle_mini_always_on_top();
             }
-            Message::ToggleFloatingVideoStage => {
-                let next_float = !self.os_runtime.video_binder.is_floating();
-                let cfg = self.os_runtime.video_binder.set_floating_mode(next_float);
-                self.audio_engine.apply_video_surface(cfg);
-            }
             Message::BindNativeWindowHandle(wid) => self.bind_native_window_handle(*wid),
             Message::RestoreFromTray => {
                 self.os_runtime.window_modes.hidden_to_tray = false;
+                self.os_runtime.tray = None;
                 self.sync_video_surface_binding();
             }
             Message::QuitApplication => {
@@ -478,10 +479,6 @@ impl AppState {
                     self.sync_scrobble_signature();
                 }
             }
-            Message::LastFmUsernameChanged(name) => {
-                self.settings.lastfm_username = name.chars().take(64).collect();
-                self.persist_settings();
-            }
             Message::ToggleCloseToTray(on) => {
                 self.settings.close_to_tray = *on;
                 self.persist_settings();
@@ -492,6 +489,7 @@ impl AppState {
                 self.sync_autostart_registration();
             }
             Message::PurgeOfflineCache => {
+                self.settings_ui.confirm_purge_downloads = false;
                 self.runtime.purge_offline();
                 self.library.purge_offline();
                 self.refresh_offline_state();
@@ -514,7 +512,6 @@ mod tests {
     use crate::platform::autostart::{StartupArgs, WindowCloseAction};
     use crate::platform::media_transport::{MediaTransportCommand, OsPlaybackStatus};
     use crate::platform::window_modes::{WindowMode, MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH};
-    use crate::state::player::SanctuaryMediaMode;
     use crate::state::{AppState, Message};
     use crate::storage::{ReleaseChannel, StorageBanner};
     use seaowcore::catalog::model::{Entry, Kind};
@@ -533,7 +530,7 @@ mod tests {
     #[test]
     fn app_state_coordinates_mini_player_video_surface_wid_os_media_and_close_to_tray() {
         let mut state = make_runtime_state(StartupArgs::from_args(["--minimized"]));
-        assert!(state.os_runtime.window_modes.hidden_to_tray);
+        assert!(!state.os_runtime.window_modes.hidden_to_tray);
 
         state.apply(Message::RestoreFromTray);
         assert!(!state.os_runtime.window_modes.hidden_to_tray);
@@ -545,6 +542,7 @@ mod tests {
             artist: "Test Artist".into(),
             album: "Test Album".into(),
             duration: 210,
+            has_video_clip: true,
             ..Default::default()
         });
         state.library.index_track(track);
@@ -558,9 +556,9 @@ mod tests {
         );
         assert!(state.os_runtime.discord_ipc.last_activity_fingerprint().is_some());
 
-        state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
-        assert_eq!(state.audio_engine.video_surface().vo, "gpu");
-        assert_eq!(state.audio_engine.video_surface().wid, Some(0x00AA_5500));
+        // Desktop never switches to a clip: the cover stays on screen and no video output opens.
+        state.apply(Message::SetExpandedSanctuary(true));
+        assert_eq!(state.audio_engine.video_surface().vo, "null");
 
         state.apply(Message::SetExpandedSanctuary(true));
         state.apply(Message::ToggleMiniPlayer);
@@ -583,7 +581,7 @@ mod tests {
         state.apply(Message::ToggleMiniPlayer);
         assert_eq!(state.os_runtime.window_modes.mode, WindowMode::Standard);
         assert!(state.player.expanded_sanctuary);
-        assert_eq!(state.audio_engine.video_surface().vo, "gpu");
+        assert_eq!(state.audio_engine.video_surface().vo, "null");
 
         state
             .os_runtime
@@ -597,8 +595,16 @@ mod tests {
         assert!((state.player.position_secs - 33.5).abs() < 1e-6);
         assert!(!state.player.playing);
 
-        assert_eq!(state.evaluate_window_close(false), WindowCloseAction::HideToTray);
-        assert!(state.os_runtime.window_modes.hidden_to_tray);
+        // Closing quits by default; keeping it in the background is opt-in.
+        assert!(!state.settings.close_to_tray);
+        assert_eq!(state.evaluate_window_close(false), WindowCloseAction::ExitProcess);
+        state.settings.close_to_tray = true;
+        if crate::platform::system_tray::is_supported() {
+            assert_eq!(state.evaluate_window_close(false), WindowCloseAction::HideToTray);
+            assert!(state.os_runtime.window_modes.hidden_to_tray);
+        } else {
+            assert_eq!(state.evaluate_window_close(false), WindowCloseAction::ExitProcess);
+        }
         assert_eq!(state.evaluate_window_close(true), WindowCloseAction::ExitProcess);
     }
 }

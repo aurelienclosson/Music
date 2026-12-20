@@ -23,7 +23,6 @@ use seaowcore::connect::{
     TogetherSenderRole,
 };
 use seaowcore::library::fs_secure;
-use seaowcore::sync::lastfm_http::LastFmCredentials;
 
 use crate::state::player::{PlayerState, RepeatMode};
 use crate::storage::StorageBanner;
@@ -33,7 +32,6 @@ use live_ws::{LiveWsSenders, TogetherWsSpec};
 #[derive(Debug, Clone)]
 pub struct ActiveTogetherRoom {
     pub canonical_code: String,
-    pub relay_server: String,
     pub is_leader: bool,
     pub session: TogetherRoomSession,
     pub last_outbound_frame: Vec<u8>,
@@ -44,7 +42,6 @@ pub struct NativeNetworkRuntime {
     connect: ConnectSessionState,
     connect_creds: Option<ConnectCredentials>,
     connect_creds_path: PathBuf,
-    lastfm_session_path: PathBuf,
     together_room: Option<ActiveTogetherRoom>,
     local_member_id: String,
     last_connect_frame: Option<ConnectClientFrame>,
@@ -147,13 +144,11 @@ impl NativeNetworkRuntime {
         } else {
             None
         };
-        let lastfm_session_path = banner.local_dir.join("lastfm_session.txt");
 
         Self {
             connect,
             connect_creds,
             connect_creds_path,
-            lastfm_session_path,
             together_room: None,
             local_member_id,
             last_connect_frame: None,
@@ -183,28 +178,6 @@ impl NativeNetworkRuntime {
         self.connect_ws_connected = false;
         self.ws_senders.set_connect_sender(None);
         let _ = fs::remove_file(&self.connect_creds_path);
-    }
-
-    /// Builds Last.fm credentials from optional build-time app key/secret and confined session key
-    /// (zero user-facing API key input fields).
-    pub fn lastfm_credentials(&self) -> Option<LastFmCredentials> {
-        let api_key = option_env!("SEAOW_LASTFM_API_KEY")?.trim();
-        let api_secret = option_env!("SEAOW_LASTFM_API_SECRET")?.trim();
-        if api_key.is_empty() || api_secret.is_empty() {
-            return None;
-        }
-        let session_key = fs::read_to_string(&self.lastfm_session_path)
-            .ok()?
-            .trim()
-            .to_owned();
-        if session_key.is_empty() {
-            return None;
-        }
-        Some(LastFmCredentials {
-            api_key: api_key.to_owned(),
-            api_secret: api_secret.to_owned(),
-            session_key,
-        })
     }
 
     pub fn pop_inbound_together_frame(&mut self) -> Option<Vec<u8>> {
@@ -238,6 +211,7 @@ impl NativeNetworkRuntime {
         self.connect.peers().values().collect()
     }
 
+    #[cfg(test)]
     pub fn active_together_room(&self) -> Option<&ActiveTogetherRoom> {
         self.together_room.as_ref()
     }
@@ -283,11 +257,9 @@ impl NativeNetworkRuntime {
         })?;
         let wire = hello.to_wire_bytes()?;
         let canonical = derived.canonical_code.clone();
-        let relay = derived.relay_server.clone();
-        log::info!("Listen Together E2E room {canonical} active on {relay}");
+        log::info!("Listen Together room {canonical} active on {}", derived.relay_server);
         self.together_room = Some(ActiveTogetherRoom {
             canonical_code: derived.canonical_code,
-            relay_server: derived.relay_server,
             is_leader: role == TogetherSenderRole::Leader,
             session,
             last_outbound_frame: wire.clone(),
@@ -660,8 +632,9 @@ mod tests {
                 album: "Album A".into(),
                 duration_secs: 200,
                 cover_url: None,
+                has_video_clip: false,
             },
-            context: ListeningContext::new(20, false),
+            context: ListeningContext::new(20),
             listened_secs: Some(200),
             timestamp_secs: None,
         });

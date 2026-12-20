@@ -26,17 +26,17 @@ pub const PAIR_CODE_ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// Errors produced when validating or applying Seaow Connect wire frames and state transitions.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectProtocolError {
-    #[error("invalid device or group identifier: {0}")]
+    #[error("Invalid device identifier.")]
     InvalidIdentifier(String),
-    #[error("device hostname empty after control-character sanitization")]
+    #[error("Device name cannot be empty.")]
     EmptyDeviceName,
-    #[error("unsupported or malformed remote command '{command}': {reason}")]
+    #[error("Unsupported remote playback command.")]
     InvalidCommand { command: String, reason: String },
-    #[error("unknown peer device '{0}'")]
+    #[error("The selected device could not be found.")]
     UnknownPeer(String),
-    #[error("peer device '{0}' is currently offline")]
+    #[error("The selected device is currently offline.")]
     PeerOffline(String),
-    #[error("JSON serialization failure: {0}")]
+    #[error("Unable to prepare device sync update.")]
     Json(String),
 }
 

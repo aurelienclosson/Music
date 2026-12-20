@@ -4,16 +4,17 @@
 use iced::mouse;
 use iced::widget::canvas::{gradient::Linear, Canvas, Frame, Geometry, Program};
 use iced::widget::{
-    button, column, container, row, stack, text, Column, Row, Space,
+    button, column, container, mouse_area, row, stack, text, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Size, Theme};
 
 use super::artwork::{blurred_aura_backdrop, cover_art, full_bleed_sharp_cover};
-use super::icons::{icon_rgb, Icon};
+use super::icons::{icon_rgb, playing_bars_icon, Icon};
+use super::rounded::corner_mask;
 use super::widgets::{
-    ghost_button_style, m3_filled_button_style, m3_icon_button_style, m3_tonal_button_style,
-    GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
-    M3_SHAPE_SM,
+    m3_filled_button_style, m3_icon_button_style, m3_tonal_button_style, GOOGLE_SANS_BOLD,
+    GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD,
+    M3_SHAPE_SM, M3_SHAPE_XL,
 };
 use crate::state::navigation::ViewRoute;
 use crate::state::player::{format_duration, TrackItem};
@@ -242,6 +243,7 @@ pub fn immersive_collection_header<'a>(
         .height(Length::Fill)
         .into(),
     );
+    layers.push(corner_mask(M3_SHAPE_XL, rgb_to_iced(tokens.background, 1.0)));
     layers.push(fg.into());
 
     container(
@@ -333,15 +335,20 @@ pub fn editorial_track_table<'a>(
             tokens.on_surface_variant
         };
 
-        let num_col = container(
+        let num_col = container(if is_current {
+            playing_bars_icon(
+                state.player.wave_phase,
+                state.player.playing,
+                15.0,
+                tokens.primary,
+            )
+        } else {
             text(format!("{}", idx + 1))
                 .size(12.5)
-                .font(if is_current { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
-                .color(rgb_to_iced(
-                    if is_current { tokens.primary } else { muted_ink },
-                    1.0,
-                )),
-        )
+                .font(GOOGLE_SANS_MEDIUM)
+                .color(rgb_to_iced(muted_ink, 1.0))
+                .into()
+        })
         .width(Length::Fixed(30.0));
 
         let artist_line = if downloaded {
@@ -403,7 +410,10 @@ pub fn editorial_track_table<'a>(
         .on_press(Message::PlayTrackList(play_list, idx))
         .width(Length::FillPortion(6))
         .padding([2, 4])
-        .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_SM, status));
+        .style(|_, _| button::Style {
+            background: None,
+            ..button::Style::default()
+        });
 
         let album_label = if !track.album.trim().is_empty() {
             track.album.clone()
@@ -415,13 +425,20 @@ pub fn editorial_track_table<'a>(
             button(
                 text(album_label)
                     .size(12.5)
-                    .font(GOOGLE_SANS_REGULAR)
-                    .color(rgb_to_iced(muted_ink, 0.90)),
+                    .font(GOOGLE_SANS_REGULAR),
             )
             .on_press(Message::Navigate(ViewRoute::Collection(aid)))
             .width(Length::FillPortion(4))
             .padding([4, 6])
-            .style(move |_, status| ghost_button_style(tokens, false, M3_SHAPE_SM, status))
+            .style(move |_, status| button::Style {
+                background: None,
+                text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    rgb_to_iced(primary_ink, 1.0)
+                } else {
+                    rgb_to_iced(muted_ink, 0.90)
+                },
+                ..button::Style::default()
+            })
             .into()
         } else {
             container(
@@ -479,31 +496,50 @@ pub fn editorial_track_table<'a>(
         .width(Length::Fixed(52.0))
         .align_x(iced::alignment::Horizontal::Right);
 
+        let row_key = format!("tbl:{idx}:{}", track.id);
+        let is_hovered = state.hovered_row.as_deref() == Some(row_key.as_str());
+        let row_bg = if is_current {
+            Some(Background::Color(rgb_to_iced(
+                tokens.secondary_container,
+                if tokens.is_dark() { 0.85 } else { 0.92 },
+            )))
+        } else if is_hovered {
+            Some(Background::Color(rgb_to_iced(
+                tokens.on_surface,
+                if tokens.is_dark() { 0.06 } else { 0.05 },
+            )))
+        } else {
+            None
+        };
+
         rows = rows.push(
-            container(
-                row![
-                    title_btn,
-                    album_col,
-                    row![like_btn, pl_btn, more_btn]
-                        .spacing(2)
-                        .width(Length::Fixed(108.0))
-                        .align_y(Alignment::Center),
-                    dur_col,
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+            mouse_area(
+                container(
+                    row![
+                        title_btn,
+                        album_col,
+                        row![like_btn, pl_btn, more_btn]
+                            .spacing(2)
+                            .width(Length::Fixed(108.0))
+                            .align_y(Alignment::Center),
+                        dur_col,
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([pad_y, 12])
+                .style(move |_| container::Style {
+                    background: row_bg,
+                    border: Border {
+                        radius: M3_SHAPE_MD.into(),
+                        width: 0.0,
+                        color: Color::TRANSPARENT,
+                    },
+                    ..container::Style::default()
+                }),
             )
-            .padding([pad_y, 12])
-            .style(move |_| container::Style {
-                background: is_current
-                    .then(|| Background::Color(rgb_to_iced(tokens.secondary_container, 1.0))),
-                border: Border {
-                    radius: M3_SHAPE_MD.into(),
-                    width: 0.0,
-                    color: Color::TRANSPARENT,
-                },
-                ..container::Style::default()
-            }),
+            .on_enter(Message::RowEnter(row_key.clone()))
+            .on_exit(Message::RowExit(row_key)),
         );
     }
 

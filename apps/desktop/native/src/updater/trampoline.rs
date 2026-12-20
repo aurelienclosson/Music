@@ -41,41 +41,39 @@ fn allow_any_foreground() {
     }
 }
 
-/// On Windows, waits briefly for a restarting previous process PID (`SEAOW_UPDATE_RESTART`) to
-/// release its single-instance lock before acquiring the lock in the updated binary.
-pub fn wait_for_previous_instance() {
+/// When started by "update and restart" (`SEAOW_UPDATE_RESTART=<pid>`), waits for the previous
+/// process to exit. Returns `true` in that case so the caller can wait patiently for the lock.
+pub fn wait_for_previous_instance() -> bool {
+    let Some(wait_val) = std::env::var_os("SEAOW_UPDATE_RESTART") else {
+        return false;
+    };
+    std::env::remove_var("SEAOW_UPDATE_RESTART");
     #[cfg(target_os = "windows")]
-    {
-        let Some(wait_val) = std::env::var_os("SEAOW_UPDATE_RESTART") else {
-            return;
-        };
-        std::env::remove_var("SEAOW_UPDATE_RESTART");
-        if let Some(pid) = wait_val.to_str().and_then(|s| s.parse::<u32>().ok()) {
-            // SAFETY: Standard Win32 kernel32 process synchronization API.
-            unsafe {
-                #[link(name = "kernel32")]
-                extern "system" {
-                    fn OpenProcess(
-                        dwDesiredAccess: u32,
-                        bInheritHandle: i32,
-                        dwProcessId: u32,
-                    ) -> *mut std::ffi::c_void;
-                    fn WaitForSingleObject(
-                        hHandle: *mut std::ffi::c_void,
-                        dwMilliseconds: u32,
-                    ) -> u32;
-                    fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
-                }
-                const SYNCHRONIZE: u32 = 0x0010_0000;
-                let handle = OpenProcess(SYNCHRONIZE, 0, pid);
-                if !handle.is_null() {
-                    let _ = WaitForSingleObject(handle, 5000);
-                    let _ = CloseHandle(handle);
-                }
+    if let Some(pid) = wait_val.to_str().and_then(|s| s.parse::<u32>().ok()) {
+        // SAFETY: Standard Win32 kernel32 process synchronization API.
+        unsafe {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn OpenProcess(
+                    dwDesiredAccess: u32,
+                    bInheritHandle: i32,
+                    dwProcessId: u32,
+                ) -> *mut std::ffi::c_void;
+                fn WaitForSingleObject(hHandle: *mut std::ffi::c_void, dwMilliseconds: u32)
+                    -> u32;
+                fn CloseHandle(hObject: *mut std::ffi::c_void) -> i32;
+            }
+            const SYNCHRONIZE: u32 = 0x0010_0000;
+            let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+            if !handle.is_null() {
+                let _ = WaitForSingleObject(handle, 8000);
+                let _ = CloseHandle(handle);
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = wait_val;
+    true
 }
 
 /// Delegates startup to a Minisign-verified newer shadow binary inside `Seaow/<channel>/bin` when
@@ -86,6 +84,14 @@ pub fn maybe_delegate_to_shadow_bin(banner: &StorageBanner) {
         return;
     }
     let _ = fs::remove_file(bin_dir.join(format!("{NATIVE_SHADOW_BIN_NAME}.old")));
+    let unique_prefix = format!("{NATIVE_SHADOW_BIN_NAME}.old.");
+    if let Ok(entries) = fs::read_dir(&bin_dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&unique_prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 
     let Ok(cur_exe) = std::env::current_exe() else {
         return;

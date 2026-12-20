@@ -1,5 +1,6 @@
 //! Key derivation (`HKDF-SHA256` and `PBKDF2-HMAC-SHA256` 210,000 iterations), unpadded
-//! base64url encoding, short room-code normalization, and relay host pinning for Listen Together.
+//! base64url encoding, `GF(32)`-checksummed `XXXX-XXXXX` short invite codes, and relay host
+//! pinning for Listen Together.
 
 use std::fmt;
 
@@ -22,7 +23,99 @@ pub const TOGETHER_URI_SCHEME: &str = "seaow-listen://";
 pub const TOGETHER_PBKDF2_ITERATIONS: u32 = 210_000;
 
 const CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/// Distinct non-zero, non-unity `GF(32)` generator powers `g^1..g^8` under `x^5 + x^2 + 1` (`0x25`).
+/// Guarantees 100% detection of single-character substitutions and two-character transpositions.
+const SHORT_CODE_GF32_WEIGHTS: [u8; 8] = [2, 4, 8, 16, 5, 10, 20, 13];
 const HKDF_ROOM_KEY_INFO: &[u8] = b"seaow-music-together-aes256gcm-room-key-v2";
+
+const fn gf32_mul(mut a: u8, mut b: u8) -> u8 {
+    a &= 0x1F;
+    b &= 0x1F;
+    let mut product = 0u8;
+    let mut i = 0;
+    while i < 5 {
+        if (b & 1) != 0 {
+            product ^= a;
+        }
+        let carry = (a & 0x10) != 0;
+        a = (a << 1) & 0x1F;
+        if carry {
+            a ^= 0x05;
+        }
+        b >>= 1;
+        i += 1;
+    }
+    product & 0x1F
+}
+
+const fn compute_short_code_checksum(indices: &[u8; 8]) -> u8 {
+    let mut acc = 0u8;
+    let mut i = 0;
+    while i < 8 {
+        acc ^= gf32_mul(SHORT_CODE_GF32_WEIGHTS[i], indices[i]);
+        i += 1;
+    }
+    acc & 0x1F
+}
+
+fn alphabet_index(byte: u8) -> Option<u8> {
+    CODE_ALPHABET
+        .iter()
+        .position(|&c| c == byte)
+        .map(|idx| idx as u8)
+}
+
+fn split_invite_relay_and_code(raw: &str) -> Result<(Option<&str>, &str), TogetherCryptoError> {
+    let trimmed = raw.trim();
+    if trimmed.len() >= TOGETHER_URI_SCHEME.len()
+        && trimmed[..TOGETHER_URI_SCHEME.len()].eq_ignore_ascii_case(TOGETHER_URI_SCHEME)
+    {
+        let rest = &trimmed[TOGETHER_URI_SCHEME.len()..];
+        let Some((host, tail)) = rest.split_once('/') else {
+            return Err(TogetherCryptoError::InvalidRoomCode);
+        };
+        let host = host.trim();
+        if host.is_empty() {
+            return Err(TogetherCryptoError::InvalidRelayOrigin(trimmed.to_owned()));
+        }
+        let code_part = tail
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(tail)
+            .trim_matches('/');
+        Ok((Some(host), code_part))
+    } else {
+        Ok((None, trimmed))
+    }
+}
+
+fn normalize_code_part(raw_code_part: &str) -> Result<String, TogetherCryptoError> {
+    let cleaned: Vec<u8> = raw_code_part
+        .trim()
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'-')
+        .map(|b| b.to_ascii_uppercase())
+        .collect();
+    if cleaned.len() != 9 {
+        return Err(TogetherCryptoError::InvalidRoomCode);
+    }
+    let mut indices = [0u8; 9];
+    for (slot, &b) in indices.iter_mut().zip(cleaned.iter()) {
+        *slot = alphabet_index(b).ok_or(TogetherCryptoError::InvalidRoomCode)?;
+    }
+    let prefix: [u8; 8] = indices[..8].try_into().unwrap();
+    if indices[8] != compute_short_code_checksum(&prefix) {
+        return Err(TogetherCryptoError::InvalidRoomCode);
+    }
+    let mut canonical = String::with_capacity(10);
+    for (idx, b) in cleaned.into_iter().enumerate() {
+        if idx == 4 {
+            canonical.push('-');
+        }
+        canonical.push(char::from(b));
+    }
+    Ok(canonical)
+}
 
 /// Encodes raw bytes as RFC 4648 URL-safe Base64 with zero `=` padding.
 pub fn encode_base64url(bytes: &[u8]) -> String {
@@ -68,46 +161,48 @@ pub fn generate_random_token(byte_len: usize) -> Result<String, TogetherCryptoEr
     Ok(encode_base64url(&buf))
 }
 
-/// Generates a random 9-character human room code formatted as `XXXX-XXXXX`.
-pub fn generate_short_room_code() -> Result<String, TogetherCryptoError> {
-    let mut rnd = [0u8; 9];
+/// Generates a checksummed 9-character Listen Together room invite code (`XXXX-XXXXX`) consisting
+/// of 8 unambiguous CSPRNG characters (`40` bits entropy) plus a 9th `GF(32)` syndrome check char.
+pub fn generate_together_short_code() -> Result<String, TogetherCryptoError> {
+    let mut rnd = [0u8; 8];
     getrandom::fill(&mut rnd).map_err(|_| TogetherCryptoError::RngFailure)?;
+    let mut indices = [0u8; 8];
+    for (slot, &byte) in indices.iter_mut().zip(rnd.iter()) {
+        *slot = byte & 0x1F;
+    }
+    let checksum = compute_short_code_checksum(&indices);
     let mut out = String::with_capacity(10);
-    for (idx, byte) in rnd.iter().enumerate() {
+    for (idx, &sym) in indices.iter().enumerate() {
         if idx == 4 {
             out.push('-');
         }
-        out.push(char::from(CODE_ALPHABET[usize::from(*byte) % CODE_ALPHABET.len()]));
+        out.push(char::from(CODE_ALPHABET[usize::from(sym)]));
     }
+    out.push(char::from(CODE_ALPHABET[usize::from(checksum)]));
     Ok(out)
 }
 
-/// Normalizes a user-entered short room code (ignoring spaces/hyphens/case) into `XXXX-XXXXX`.
+/// Backwards-compatible alias for [`generate_together_short_code`].
+pub fn generate_short_room_code() -> Result<String, TogetherCryptoError> {
+    generate_together_short_code()
+}
+
+/// Normalizes and checksum-validates a user-entered short room code (or `seaow-listen://` invite
+/// link, ignoring spaces/hyphens/case) into canonical `XXXX-XXXXX`.
 pub fn normalize_short_room_code(raw: &str) -> Result<String, TogetherCryptoError> {
-    let cleaned: Vec<u8> = raw
-        .trim()
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace() && *b != b'-')
-        .map(|b| b.to_ascii_uppercase())
-        .collect();
-    if cleaned.len() != 9 || !cleaned.iter().all(|b| b.is_ascii_alphanumeric()) {
-        return Err(TogetherCryptoError::InvalidRoomCode);
+    let (uri_host, code_part) = split_invite_relay_and_code(raw)?;
+    if let Some(host) = uri_host {
+        let _ = resolve_allowed_relay(Some(host), true)?;
     }
-    let mut canonical = String::with_capacity(10);
-    for (idx, b) in cleaned.into_iter().enumerate() {
-        if idx == 4 {
-            canonical.push('-');
-        }
-        canonical.push(char::from(b));
-    }
-    Ok(canonical)
+    normalize_code_part(code_part)
 }
 
 fn is_allowed_localhost(host_port: &str) -> bool {
     let Some((host, port_str)) = host_port.split_once(':') else {
         return false;
     };
-    (host == "localhost" || host == "127.0.0.1") && matches!(port_str.parse::<u16>(), Ok(p) if p >= 10)
+    (host == "localhost" || host == "127.0.0.1")
+        && matches!(port_str.parse::<u16>(), Ok(p) if p >= 10)
 }
 
 /// Pins a relay host or URL to `wss://together.seaow.com` (or `ws://localhost:<port>` in dev).
@@ -212,16 +307,16 @@ pub struct DerivedShortCodeRoom {
     pub room_key: TogetherRoomKey,
 }
 
-/// Stretches a short human room code (`XXXX-XXXXX`) via `PBKDF2-HMAC-SHA256` with `210,000`
-/// iterations into an independent 128-bit `room_id` and 256-bit `AES-256-GCM` key, matching
-/// `apps/desktop/web/src/lib/shared/together.ts` (`resolveInviteKeys`).
+/// Stretches a checksum-validated short room code (`XXXX-XXXXX`) via `PBKDF2-HMAC-SHA256` with
+/// `210,000` iterations into an independent 128-bit `room_id` and 256-bit `AES-256-GCM` key.
 pub fn derive_from_short_room_code(
     raw_code: &str,
     relay_server: Option<&str>,
     allow_localhost: bool,
 ) -> Result<DerivedShortCodeRoom, TogetherCryptoError> {
-    let canonical_code = normalize_short_room_code(raw_code)?;
-    let relay_server = resolve_allowed_relay(relay_server, allow_localhost)?;
+    let (uri_host, code_part) = split_invite_relay_and_code(raw_code)?;
+    let canonical_code = normalize_code_part(code_part)?;
+    let relay_server = resolve_allowed_relay(relay_server.or(uri_host), allow_localhost)?;
     let salt = format!("seaow-music:together:v2:{relay_server}");
     let mut derived = [0u8; TOGETHER_ROOM_TOKEN_LEN + TOGETHER_KEY_LEN];
     pbkdf2_hmac::<Sha256>(
@@ -239,4 +334,10 @@ pub fn derive_from_short_room_code(
         room_id,
         room_key: TogetherRoomKey::from_bytes(key_bytes),
     })
+}
+
+/// Validates and stretches a production Listen Together invite code (`XXXX-XXXXX` or
+/// `seaow-listen://together.seaow.com/XXXX-XXXXX`) pinned strictly to `wss://together.seaow.com`.
+pub fn derive_together_short_code(raw_code: &str) -> Result<DerivedShortCodeRoom, TogetherCryptoError> {
+    derive_from_short_room_code(raw_code, None, false)
 }

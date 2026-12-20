@@ -19,14 +19,13 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 /**
- * Coordinates on-device `TasteEngine` (`Smart Flow` implicit signals, Bayesian/Markov queue
- * ranking, Anti-15-Skips Session Pivot after 2 consecutive fast skips) and the Sleep Timer.
+ * Coordinates on-device `TasteEngine` (implicit signals, Bayesian/Markov queue ranking, session
+ * pivot after 2 consecutive fast skips) and the Sleep Timer.
  */
 class SeaowTasteCoordinator(
     private val scope: CoroutineScope,
     private val runtimeProvider: () -> SeaowRuntimeGateway,
-    private val playerController: SeaowNativePlayerController,
-    private val isCarMode: () -> Boolean
+    private val playerController: SeaowNativePlayerController
 ) {
     private val _sleepTimer = MutableStateFlow(SleepTimerUiState())
     val sleepTimer: StateFlow<SleepTimerUiState> = _sleepTimer.asStateFlow()
@@ -37,9 +36,6 @@ class SeaowTasteCoordinator(
     private var pendingEndOfTrackSleep = false
 
     fun currentLocalHour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-
-    fun isCarOrBluetoothContext(): Boolean =
-        isCarMode() || playerController.snapshot.activeOutputKind == "bluetooth"
 
     fun rememberRecentTrack(id: String) {
         if (recentTrackIds.size >= 20) recentTrackIds.removeFirst()
@@ -77,14 +73,12 @@ class SeaowTasteCoordinator(
 
     fun recordSignal(kind: RuntimeTasteSignalKind, track: NativePlayerTrack, listenedSecs: Int? = null) {
         val hour = currentLocalHour()
-        val carOrBt = isCarOrBluetoothContext()
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val json = SeaowRuntimeJson.serializeTasteSignalJson(
                     kind = kind,
                     track = track.toTasteCandidate(),
                     hourOfDay = hour,
-                    carOrBluetooth = carOrBt,
                     listenedSecs = listenedSecs
                 )
                 runtimeProvider().tasteRecordSignal(json)
@@ -112,8 +106,7 @@ class SeaowTasteCoordinator(
                 candidatesJson = candidatesJson,
                 currentTrackId = currentTrackId,
                 recentIds = recentTrackIds.toList(),
-                hourOfDay = currentLocalHour(),
-                carMode = isCarOrBluetoothContext()
+                hourOfDay = currentLocalHour()
             )
         }.getOrNull() ?: return@withContext tracks
         val parsed = runCatching { SeaowRuntimeJson.parseTasteCandidatesJson(rankedJson) }.getOrDefault(emptyList())

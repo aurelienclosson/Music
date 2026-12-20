@@ -498,12 +498,12 @@ test('coverPalette measures WCAG 2.1 zone luminance accurately on bright silver,
   assert.equal(extracted.isLightRight, true);
 
   // 6. WCAG AA contrast verification (>= 4.5:1) for active playing queue row & bright-silver right column
-  const nocturnePillBgLum = cp.relativeLuminance([24, 17, 22]); // #181116 frosted active row
-  const nocturneActiveTitleLum = cp.relativeLuminance([255, 133, 150]); // #ff8596
-  const daylightPillBgLum = cp.relativeLuminance([242, 242, 246]); // white/88 over silver
-  const daylightActiveTitleLum = cp.relativeLuminance([184, 0, 40]); // #b80028
-  assert.ok(cp.contrastRatio(nocturneActiveTitleLum, nocturnePillBgLum) >= 7.0, 'Nocturne active queue title must exceed WCAG AA/AAA');
-  assert.ok(cp.contrastRatio(daylightPillBgLum, daylightActiveTitleLum) >= 4.5, 'Daylight active queue title must exceed WCAG AA 4.5:1');
+  const espressoPillBgLum = cp.relativeLuminance([29, 24, 21]); // #1d1815 frosted active row
+  const espressoActiveTitleLum = cp.relativeLuminance([242, 184, 128]); // #f2b880
+  const cremaPillBgLum = cp.relativeLuminance([242, 242, 246]); // white/88 over silver
+  const cremaActiveTitleLum = cp.relativeLuminance([120, 73, 34]); // #784922
+  assert.ok(cp.contrastRatio(espressoActiveTitleLum, espressoPillBgLum) >= 7.0, 'Espresso active queue title must exceed WCAG AA/AAA');
+  assert.ok(cp.contrastRatio(cremaPillBgLum, cremaActiveTitleLum) >= 4.5, 'Crema active queue title must exceed WCAG AA 4.5:1');
 });
 
 test('Skia GPU FBO elimination, zero parallax/swipe seams, and adaptive bright-cover WCAG AA hooks remain intact', async () => {
@@ -550,7 +550,7 @@ test('Skia GPU FBO elimination, zero parallax/swipe seams, and adaptive bright-c
   for (const s of [stageCode, backdropCode, splitSrc, portraitSrc, landscapeSrc, headerSrc]) {
     assert.match(s, /data-light-top=/);
   }
-  assert.match(queueSrc, /dark:bg-\[#181116\]\/84/);
-  assert.match(queueSrc, /dark:text-\[#ff8596\]/);
+  assert.match(queueSrc, /dark:bg-\[#1d1815\]\/84/);
+  assert.match(queueSrc, /dark:text-\[#f2b880\]/);
 });
 

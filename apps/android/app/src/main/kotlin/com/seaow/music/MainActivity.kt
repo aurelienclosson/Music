@@ -54,7 +54,6 @@ class MainActivity : ComponentActivity() {
             isPlaybackActive = { viewModel.playerSnapshot.value.playing },
             lastPlaybackActiveAtMs = { lastPlaybackActiveAtMs },
             onAudioOutputsChanged = { outputs -> viewModel.updateDiscoveredAudioOutputs(outputs) },
-            onBluetoothCarDisconnected = { viewModel.onBluetoothDisconnected() },
             onPostCallRouteRestored = { shouldResume ->
                 if (shouldResume && !viewModel.playerSnapshot.value.playing) {
                     viewModel.playerController.play()
@@ -77,7 +76,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
             val snapshot by viewModel.playerSnapshot.collectAsState()
-            val carMode by viewModel.carMode.collectAsState()
 
             LaunchedEffect(snapshot.playing, snapshot.buffering) {
                 if (snapshot.playing || snapshot.buffering) {
@@ -86,8 +84,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(snapshot.focusMode, carMode) {
-                applyWindowMode(focusMode = snapshot.focusMode, carMode = carMode)
+            LaunchedEffect(snapshot.focusMode) {
+                applyWindowMode(focusMode = snapshot.focusMode)
             }
 
             SeaowTheme(mode = themeMode) {
@@ -147,19 +145,14 @@ class MainActivity : ComponentActivity() {
         AndroidMediaDispatch.dispatchConnectDeepLink(canonical)
     }
 
-    private fun applyWindowMode(focusMode: Boolean, carMode: Boolean) {
+    private fun applyWindowMode(focusMode: Boolean) {
         runCatching {
-            val keepScreenOn = focusMode || carMode
-            if (keepScreenOn) {
+            if (focusMode) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
-            requestedOrientation = if (carMode) {
-                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 }

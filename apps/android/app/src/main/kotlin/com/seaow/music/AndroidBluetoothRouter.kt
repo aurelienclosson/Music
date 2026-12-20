@@ -42,7 +42,6 @@ internal class AndroidBluetoothRouter(
     private val isPlaybackActive: () -> Boolean,
     private val lastPlaybackActiveAtMs: () -> Long,
     private val onAudioOutputsChanged: (List<AudioOutputDevice>) -> Unit,
-    private val onBluetoothCarDisconnected: () -> Unit,
     private val onPostCallRouteRestored: (Boolean) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -84,25 +83,13 @@ internal class AndroidBluetoothRouter(
                 BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
                     val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
                     if (state == BluetoothProfile.STATE_DISCONNECTED) {
-                        mainHandler.postDelayed({
-                            val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                            if (am == null || !hasConnectedBluetoothAudioSink(am)) {
-                                onBluetoothCarDisconnected()
-                            }
-                            notifyAudioOutputsChanged()
-                        }, 300)
+                        mainHandler.postDelayed({ notifyAudioOutputsChanged() }, 300)
                     } else if (state == BluetoothProfile.STATE_CONNECTED) {
                         mainHandler.postDelayed({ notifyAudioOutputsChanged() }, 300)
                     }
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                    mainHandler.postDelayed({
-                        val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                        if (am == null || !hasConnectedBluetoothAudioSink(am)) {
-                            onBluetoothCarDisconnected()
-                        }
-                        notifyAudioOutputsChanged()
-                    }, 350)
+                    mainHandler.postDelayed({ notifyAudioOutputsChanged() }, 350)
                 }
                 "android.media.VOLUME_CHANGED_ACTION" -> {
                     val stream = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
@@ -330,18 +317,6 @@ internal class AndroidBluetoothRouter(
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
                     if (removedDevices == null) return
-                    var a2dpOrBleRemoved = false
-                    var scoRemoved = false
-                    for (dev in removedDevices) {
-                        if (!dev.isSink) continue
-                        when (dev.type) {
-                            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26, 27, 30 -> a2dpOrBleRemoved = true
-                            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> scoRemoved = true
-                        }
-                    }
-                    if (a2dpOrBleRemoved || (scoRemoved && !hasConnectedBluetoothAudioSink(audioManager))) {
-                        activity.runOnUiThread { onBluetoothCarDisconnected() }
-                    }
                     notifyAudioOutputsChanged()
                 }
             }

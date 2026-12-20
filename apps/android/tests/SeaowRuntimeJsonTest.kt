@@ -50,11 +50,16 @@ class SeaowRuntimeJsonTest {
         assertEquals(320u, page.tracks[0].durationSeconds)
         assertEquals("tok_next_1", page.continuation)
 
-        val serialized = SeaowRuntimeJson.serializeEntryJson(page.tracks[0])
+        assertFalse(page.tracks[0].hasVideoClip)
+
+        val clipTrack = page.tracks[0].copy(hasVideoClip = true)
+        val serialized = SeaowRuntimeJson.serializeEntryJson(clipTrack)
+        assertTrue(serialized.contains("\"hasVideoClip\":true"))
         val reparsed = SeaowRuntimeJson.parseEntriesJson("[$serialized]")
         assertEquals(1, reparsed.size)
         assertEquals("One More Time", reparsed[0].title)
         assertEquals("MPREb_disc", reparsed[0].albumId)
+        assertTrue(reparsed[0].hasVideoClip)
 
         val choices = SeaowRuntimeJson.parsePlaylistChoicesJson(
             """[{"id":"PL_1","title":"Night Drive","contains":true},{"id":"PL_2","title":"Focus","contains":false}]"""
@@ -112,17 +117,18 @@ class SeaowRuntimeJsonTest {
             artist = "Daft Punk",
             album = "Discovery",
             durationSecs = 212,
-            coverUrl = "https://lh3.googleusercontent.com/aero"
+            coverUrl = "https://lh3.googleusercontent.com/aero",
+            hasVideoClip = true
         )
         val signalJson = SeaowRuntimeJson.serializeTasteSignalJson(
             kind = RuntimeTasteSignalKind.FAST_SKIP,
             track = candidate,
             hourOfDay = 22,
-            carOrBluetooth = true,
             listenedSecs = 5
         )
         assertTrue(signalJson.contains("\"kind\":\"fastSkip\""))
-        assertTrue(signalJson.contains("\"carOrBluetooth\":true"))
+        assertFalse(signalJson.contains("carOrBluetooth"))
+        assertFalse(signalJson.contains("carMode"))
         assertTrue(signalJson.contains("\"listenedSecs\":5"))
 
         val listJson = SeaowRuntimeJson.serializeTasteCandidatesJson(listOf(candidate))
@@ -130,6 +136,15 @@ class SeaowRuntimeJsonTest {
         assertEquals(1, parsedList.size)
         assertEquals("tr_99", parsedList[0].id)
         assertEquals(212, parsedList[0].durationSecs)
+        assertTrue(parsedList[0].hasVideoClip)
+
+        val lfmStatus = SeaowRuntimeJson.parseLastFmStatusJson(
+            """{"connected":true,"username":"AurelMusic","configured":true,"pendingScrobbles":2}"""
+        )
+        assertTrue(lfmStatus.connected)
+        assertEquals("AurelMusic", lfmStatus.username)
+        assertTrue(lfmStatus.configured)
+        assertEquals(2, lfmStatus.pendingScrobbles)
 
         val connectEvent = SeaowRuntimeJson.parseConnectWsEventJson(
             """{"event":"frame","frame":{"type":"devices_updated","activeDeviceId":"pc_1","devices":[{"deviceId":"pc_1","deviceName":"Desktop","platform":"windows","online":true,"playback":{"outputName":"DAC","playing":true}}]}}"""
@@ -147,5 +162,18 @@ class SeaowRuntimeJsonTest {
         assertEquals("transport", msg.type)
         assertEquals(true, msg.playing)
         assertEquals(42.5, msg.position ?: 0.0, 0.001)
+
+        val togetherTrackPayload = SeaowRuntimeJson.serializeTogetherTrackJson(
+            track = FfiTrack(id = "FGBhQbmPwH8", title = "One More Time", artist = "Daft Punk", durationSeconds = 320u, hasVideoClip = true),
+            playing = true,
+            position = 10.5
+        )
+        val trackEvent = SeaowRuntimeJson.parseTogetherWsEventJson(
+            """{"event":"message","message":{"from":"host_1","seq":4,"t":"track","track":{"id":"FGBhQbmPwH8","title":"One More Time","artist":"Daft Punk","duration":320,"hasVideoClip":true},"playing":true,"position":10.5}}"""
+        ) as RuntimeTogetherWsEvent.Message
+        assertTrue(togetherTrackPayload.contains("\"t\":\"track\""))
+        assertEquals("track", trackEvent.type)
+        assertEquals("FGBhQbmPwH8", trackEvent.trackId)
+        assertEquals(true, trackEvent.currentTrack?.hasVideoClip)
     }
 }

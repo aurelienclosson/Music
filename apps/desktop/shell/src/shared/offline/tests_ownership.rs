@@ -487,6 +487,7 @@ fn offline_store_persists_encrypted_tracks_covers_lyrics_and_purges_on_logout() 
                 cover: Some("https://lh3.googleusercontent.com/test".into()),
                 subtitle: String::new(),
                 set_video_id: None,
+                has_video_clip: false,
             },
             size_bytes: track_disk_len,
             mime_type: "audio/webm".into(),

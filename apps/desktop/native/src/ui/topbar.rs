@@ -1,6 +1,6 @@
 //! Frameless Desktop TopBar with Back/Forward navigation, responsive `Search… (Ctrl K)` pill,
-//! Listen Together E2E popover trigger, Settings button, real verified Account avatar/name, and
-//! custom vector window controls (zero hardcoded initials, zero app brand text, zero plan tags).
+//! Listen Together popover trigger, discreet "Update" pill, Settings button, real Account
+//! avatar/name, and custom vector window controls (zero app brand text, zero plan tags).
 
 use iced::widget::{
     button, column, container, image as iced_image, mouse_area, row, text, text_input, Space,
@@ -226,24 +226,11 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .as_deref()
         .and_then(|u| state.artwork.get(u))
     {
-        container(
-            iced_image::Image::new(loaded.sharp.clone())
-                .width(Length::Fixed(28.0))
-                .height(Length::Fixed(28.0))
-                .content_fit(ContentFit::Cover),
-        )
-        .width(Length::Fixed(28.0))
-        .height(Length::Fixed(28.0))
-        .clip(true)
-        .style(|_| container::Style {
-            border: Border {
-                radius: M3_SHAPE_FULL.into(),
-                width: 0.0,
-                color: Color::TRANSPARENT,
-            },
-            ..container::Style::default()
-        })
-        .into()
+        iced_image::Image::new(loaded.circle.clone())
+            .width(Length::Fixed(28.0))
+            .height(Length::Fixed(28.0))
+            .content_fit(ContentFit::Cover)
+            .into()
     } else {
         let inner: Element<'a, Message> = if !state.account_initials.is_empty() {
             text(state.account_initials.clone())
@@ -286,6 +273,14 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
         .padding([3, 8])
         .style(move |_, status| m3_icon_button_style(tokens, false, status));
 
+    let update_ready = matches!(
+        state.update_status,
+        crate::state::UpdateStatus::Available {
+            staged_ready: true,
+            ..
+        }
+    );
+
     let win_controls = frameless_window_controls(
         tokens.on_surface,
         tokens.on_surface_variant,
@@ -299,15 +294,30 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             drag_spacer_left,
             search_cluster,
             drag_spacer_right,
-            row![
-                listen_together_btn,
-                mini_player_btn,
-                settings_btn,
-                account_btn,
-                win_controls,
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+            {
+                let mut trailing = row![].spacing(6).align_y(Alignment::Center);
+                if update_ready {
+                    trailing = trailing.push(
+                        button(
+                            row![
+                                icon_rgb(Icon::Refresh, 12.5, tokens.on_primary),
+                                text(tr.update_pill).size(12).font(GOOGLE_SANS_SEMIBOLD),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        )
+                        .on_press(Message::InstallAndRestartUpdate)
+                        .padding([6, 12])
+                        .style(move |_, status| m3_filled_button_style(tokens, status)),
+                    );
+                }
+                trailing
+                    .push(listen_together_btn)
+                    .push(mini_player_btn)
+                    .push(settings_btn)
+                    .push(account_btn)
+                    .push(win_controls)
+            },
         ]
         .width(Length::Fill)
         .padding([0, 12])
@@ -320,17 +330,12 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
     .into()
 }
 
-/// Renders the Listen Together E2E (`AES-256-GCM`) Material 3 popover card anchored below TopBar.
+/// Renders the Listen Together Material 3 popover card anchored below the TopBar.
 pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
 
     let body: Element<'a, Message> = if let Some(code) = &state.listen_together.room_code {
-        let seq = state
-            .network
-            .active_together_room()
-            .map(|r| r.session.outgoing_seq())
-            .unwrap_or(1);
         let relay_status = if state.listen_together.ws_connected {
             tr.lt_relay_connected
         } else {
@@ -347,9 +352,7 @@ pub fn listen_together_popover<'a>(state: &'a AppState) -> Element<'a, Message> 
             ))
             .size(12)
             .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            text(format!(
-                "{relay_status} \u{2022} AES-256-GCM \u{2022} seq #{seq}"
-            ))
+            text(relay_status)
             .size(11)
             .color(rgb_to_iced(tokens.success, 1.0)),
             button(text(tr.lt_leave).size(12).font(GOOGLE_SANS_SEMIBOLD))

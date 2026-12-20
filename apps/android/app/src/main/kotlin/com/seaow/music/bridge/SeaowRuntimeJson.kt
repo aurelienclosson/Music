@@ -113,6 +113,7 @@ object SeaowRuntimeJson {
             if (!track.albumId.isNullOrBlank()) append(",\"albumId\":${q(track.albumId)}")
             if (track.durationSeconds > 0u) append(",\"duration\":${track.durationSeconds}")
             if (track.explicit) append(",\"explicit\":true")
+            if (track.hasVideoClip) append(",\"hasVideoClip\":true")
             if (!track.setVideoId.isNullOrBlank()) append(",\"setVideoId\":${q(track.setVideoId)}")
             append('}')
         }
@@ -123,6 +124,7 @@ object SeaowRuntimeJson {
         if (candidate.album.isNotEmpty()) append(",\"album\":${q(candidate.album)}")
         append(",\"durationSecs\":${candidate.durationSecs.coerceAtLeast(0)}")
         if (!candidate.coverUrl.isNullOrBlank()) append(",\"coverUrl\":${q(candidate.coverUrl)}")
+        if (candidate.hasVideoClip) append(",\"hasVideoClip\":true")
         append('}')
     }
 
@@ -133,12 +135,11 @@ object SeaowRuntimeJson {
         kind: RuntimeTasteSignalKind,
         track: RuntimeTasteCandidate,
         hourOfDay: Int,
-        carOrBluetooth: Boolean,
         listenedSecs: Int? = null
     ): String = buildString {
         append("{\"kind\":${q(kind.wireName)}")
         append(",\"track\":${serializeTasteCandidateJson(track)}")
-        append(",\"context\":{\"hourOfDay\":${((hourOfDay % 24) + 24) % 24},\"carOrBluetooth\":$carOrBluetooth}")
+        append(",\"context\":{\"hourOfDay\":${((hourOfDay % 24) + 24) % 24}}")
         if (listenedSecs != null) append(",\"listenedSecs\":${listenedSecs.coerceAtLeast(0)}")
         append('}')
     }
@@ -154,9 +155,20 @@ object SeaowRuntimeJson {
                 artist = str(m["artist"]),
                 album = str(m["album"]),
                 durationSecs = intNum(m["durationSecs"] ?: m["duration"]).coerceAtLeast(0),
-                coverUrl = nonEmpty(m["coverUrl"] ?: m["cover"])
+                coverUrl = nonEmpty(m["coverUrl"] ?: m["cover"]),
+                hasVideoClip = (m["hasVideoClip"] as? Boolean) ?: false
             )
         }
+
+    fun parseLastFmStatusJson(rawJson: String): RuntimeLastFmStatus {
+        val m = SeaowCoreJsonSupport.requireJsonObject(rawJson)
+        return RuntimeLastFmStatus(
+            connected = (m["connected"] as? Boolean) ?: false,
+            username = nonEmpty(m["username"]),
+            configured = (m["configured"] as? Boolean) ?: false,
+            pendingScrobbles = intNum(m["pendingScrobbles"]).coerceAtLeast(0)
+        )
+    }
 
     fun serializeConnectCredentialsJson(creds: RuntimeConnectCredentials): String = buildString {
         append("{\"groupId\":${q(creds.groupId)},\"deviceId\":${q(creds.deviceId)},\"deviceToken\":${q(creds.deviceToken)}")
@@ -310,6 +322,15 @@ object SeaowRuntimeJson {
         String.format(Locale.ROOT, "{\"t\":\"transport\",\"playing\":%s,\"position\":%.3f}", playing, position)
     fun serializeTogetherSeekJson(position: Double): String =
         String.format(Locale.ROOT, "{\"t\":\"seek\",\"position\":%.3f}", position)
+    fun serializeTogetherTrackJson(
+        track: FfiTrack,
+        playing: Boolean,
+        position: Double
+    ): String = buildString {
+        append("{\"t\":\"track\",\"track\":")
+        appendTogetherTrackItem(track)
+        append(String.format(Locale.ROOT, ",\"playing\":%s,\"position\":%.3f}", playing, position))
+    }
     fun serializeTogetherQueueJson(
         tracks: List<FfiTrack>,
         index: Int,
@@ -319,12 +340,20 @@ object SeaowRuntimeJson {
         append("{\"t\":\"queue\",\"tracks\":[")
         tracks.take(100).forEachIndexed { i, tr ->
             if (i > 0) append(',')
-            append("{\"id\":${q(tr.id)},\"title\":${q(tr.title)},\"artist\":${q(tr.artist)},\"album\":${q(tr.album)}")
-            append(",\"duration\":${tr.durationSeconds},\"hue\":345")
-            if (!tr.cover.isNullOrBlank()) append(",\"cover\":${q(tr.cover)}")
-            append('}')
+            appendTogetherTrackItem(tr)
         }
         append(String.format(Locale.ROOT, "],\"index\":%d,\"playing\":%s,\"position\":%.3f}", index, playing, position))
+    }
+
+    private fun StringBuilder.appendTogetherTrackItem(tr: FfiTrack) {
+        append("{\"id\":${q(tr.id)},\"title\":${q(tr.title)},\"artist\":${q(tr.artist)},\"album\":${q(tr.album)}")
+        if (!tr.artistId.isNullOrBlank()) append(",\"artistId\":${q(tr.artistId)}")
+        if (!tr.albumId.isNullOrBlank()) append(",\"albumId\":${q(tr.albumId)}")
+        append(",\"duration\":${tr.durationSeconds},\"hue\":345")
+        if (!tr.cover.isNullOrBlank()) append(",\"cover\":${q(tr.cover)}")
+        if (tr.explicit) append(",\"explicit\":true")
+        if (tr.hasVideoClip) append(",\"hasVideoClip\":true")
+        append('}')
     }
 
     fun parseTogetherWsEventJson(rawJson: String): RuntimeTogetherWsEvent? {
@@ -342,6 +371,7 @@ object SeaowRuntimeJson {
             "rejectedFrame" -> RuntimeTogetherWsEvent.RejectedFrame(str(m["reason"]))
             "message" -> {
                 val msg = m["message"] as? Map<*, *> ?: return null
+                val singleTrack = SeaowCoreJsonSupport.parseTrackMap(msg["track"] as? Map<*, *>)
                 val tracks = (msg["tracks"] as? List<*>).orEmpty().mapNotNull { raw ->
                     SeaowCoreJsonSupport.parseTrackMap(raw as? Map<*, *>)
                 }
@@ -352,7 +382,8 @@ object SeaowRuntimeJson {
                     name = nonEmpty(msg["name"]),
                     playing = msg["playing"] as? Boolean,
                     position = (msg["position"] as? Number)?.toDouble(),
-                    trackId = nonEmpty(msg["id"]),
+                    trackId = singleTrack?.id ?: nonEmpty(msg["id"]),
+                    currentTrack = singleTrack,
                     queueTracks = tracks,
                     queueIndex = intNum(msg["index"])
                 )

@@ -277,7 +277,7 @@
 				class={[
 					'state inline-flex h-8 max-w-[172px] items-center gap-1.5 rounded-full px-2.5 text-[12px] leading-none font-medium transition-colors cursor-pointer',
 					ui.desktopDevicesOpen || connect.isRemoteMode
-						? 'border border-primary/35 bg-white/88 text-[#b80028] backdrop-blur-md dark:bg-[#181116]/84 dark:text-[#ff8596]'
+						? 'border border-primary/35 bg-white/88 text-[#784922] backdrop-blur-md dark:bg-[#1d1815]/84 dark:text-[#f2b880]'
 						: brightTopInDark || brightRightInDark
 							? 'border border-white/18 bg-[#111218]/78 text-white/92 backdrop-blur-md hover:bg-[#111218]/90'
 							: !mobileDark.dark
@@ -300,7 +300,7 @@
 				class={[
 					'state grid size-8 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 cursor-pointer',
 					player.videoFloating
-						? 'border border-primary/35 bg-white/88 text-[#b80028] backdrop-blur-md dark:bg-[#181116]/84 dark:text-[#ff8596]'
+						? 'border border-primary/35 bg-white/88 text-[#784922] backdrop-blur-md dark:bg-[#1d1815]/84 dark:text-[#f2b880]'
 						: brightTopInDark || brightRightInDark
 							? 'border border-white/18 bg-[#111218]/78 text-white/92 backdrop-blur-md hover:bg-[#111218]/90'
 							: !mobileDark.dark

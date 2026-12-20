@@ -1,12 +1,14 @@
 //! Unit and latency tests for [`super::TasteEngine`] covering implicit listening signal
-//! classification and weights, Anti-15-Skips Session Pivot, Markov transition learning,
-//! daypart and car/Bluetooth differentiation, non-destructive search re-ranking, local "For You
-//! Now" shelf cold-start and diversity, atomic `0600` persistence/wipe, LRU bounds, and `< 2 ms`
-//! scoring latency on 500-track playlists.
+//! classification and weights, session pivot, Markov transition learning, daypart differentiation,
+//! non-destructive search re-ranking, local "For You Now" shelf cold-start and diversity,
+//! legacy `taste.json` backward-compatible deserialization, atomic `0600` persistence/wipe,
+//! LRU bounds, and `< 2 ms` scoring latency on 500-track playlists.
 
 use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
+
+use serde_json::json;
 
 use crate::catalog::model::{Entry, Kind, SearchResults};
 
@@ -32,19 +34,15 @@ fn cand(id: &str, title: &str, artist: &str, album: &str) -> TasteTrackCandidate
         album: album.into(),
         duration_secs: 210,
         cover_url: Some(format!("https://lh3.googleusercontent.com/{id}=w226-h226")),
+        has_video_clip: false,
     }
 }
 
-fn sig(
-    kind: TasteSignalKind,
-    track: TasteTrackCandidate,
-    hour_of_day: u8,
-    car_or_bluetooth: bool,
-) -> TasteSignal {
+fn sig(kind: TasteSignalKind, track: TasteTrackCandidate, hour_of_day: u8) -> TasteSignal {
     TasteSignal {
         kind,
         track,
-        context: ListeningContext::new(hour_of_day, car_or_bluetooth),
+        context: ListeningContext::new(hour_of_day),
         listened_secs: None,
         timestamp_secs: Some(1_760_000_000),
     }
@@ -52,24 +50,49 @@ fn sig(
 
 #[test]
 fn listen_event_classification_and_signal_scoring_separate_completed_from_fast_skip() {
-    // Classification boundaries
-    assert_eq!(classify_listen_event(5, 200, false), Some(TasteSignalKind::FastSkip));
-    assert_eq!(classify_listen_event(25, 300, false), Some(TasteSignalKind::FastSkip)); // 8.3% < 15%
-    assert_eq!(classify_listen_event(130, 200, false), Some(TasteSignalKind::LateSkip)); // 65% >= 60%
-    assert_eq!(classify_listen_event(165, 200, false), Some(TasteSignalKind::Completed)); // 82.5% >= 80%
-    assert_eq!(classify_listen_event(180, 600, false), Some(TasteSignalKind::Completed)); // >= 180s
-    assert_eq!(classify_listen_event(9, 10, true), Some(TasteSignalKind::Completed)); // short interlude
-    assert_eq!(classify_listen_event(70, 200, false), None); // neutral mid-skip (35%)
+    assert_eq!(
+        classify_listen_event(5, 200, false),
+        Some(TasteSignalKind::FastSkip)
+    );
+    assert_eq!(
+        classify_listen_event(25, 300, false),
+        Some(TasteSignalKind::FastSkip)
+    );
+    assert_eq!(
+        classify_listen_event(130, 200, false),
+        Some(TasteSignalKind::LateSkip)
+    );
+    assert_eq!(
+        classify_listen_event(165, 200, false),
+        Some(TasteSignalKind::Completed)
+    );
+    assert_eq!(
+        classify_listen_event(180, 600, false),
+        Some(TasteSignalKind::Completed)
+    );
+    assert_eq!(
+        classify_listen_event(9, 10, true),
+        Some(TasteSignalKind::Completed)
+    );
+    assert_eq!(classify_listen_event(70, 200, false), None);
 
     let engine = TasteEngine::in_memory();
     let loved = cand("t_loved", "Digital Love", "Daft Punk", "Discovery");
     let skipped = cand("t_skip", "Skipped Song", "Skip Artist", "Skip Album");
     let neutral = cand("t_neutral", "Neutral Song", "Other Artist", "Other Album");
 
-    engine.record_signal(sig(TasteSignalKind::Completed, loved.clone(), 14, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Replayed, loved.clone(), 14, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Liked, loved.clone(), 14, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::FastSkip, skipped.clone(), 14, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, loved.clone(), 14))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Replayed, loved.clone(), 14))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Liked, loved.clone(), 14))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::FastSkip, skipped.clone(), 14))
+        .unwrap();
 
     let loved_stats = engine.track_stats("t_loved").unwrap();
     let skip_stats = engine.track_stats("t_skip").unwrap();
@@ -87,7 +110,7 @@ fn listen_event_classification_and_signal_scoring_separate_completed_from_fast_s
         &[skipped.clone(), neutral.clone(), loved.clone()],
         None,
         &[],
-        ListeningContext::new(14, false),
+        ListeningContext::new(14),
     );
     assert_eq!(ranked[0].id, "t_loved");
     assert_eq!(ranked[2].id, "t_skip");
@@ -96,7 +119,7 @@ fn listen_event_classification_and_signal_scoring_separate_completed_from_fast_s
 #[test]
 fn two_consecutive_fast_skips_trigger_immediate_session_pivot_away_from_skipped_cluster() {
     let engine = TasteEngine::in_memory();
-    let morning = ListeningContext::new(9, false);
+    let morning = ListeningContext::new(9);
 
     let rut_a1 = cand("rut_1", "Heavy Riff 1", "Metal Band", "Iron Album");
     let rut_a2 = cand("rut_2", "Heavy Riff 2", "Metal Band", "Iron Album");
@@ -105,21 +128,24 @@ fn two_consecutive_fast_skips_trigger_immediate_session_pivot_away_from_skipped_
     let contrast_morning = cand("chill_1", "Morning Sun", "Khruangbin", "Mordechai");
     let contrast_other = cand("chill_2", "Soft Breeze", "Bonobo", "Migration");
 
-    // Establish historical Morning completion for contrast_morning and even higher global affinity
-    // for Metal Band so that WITHOUT pivot mode Metal Band would normally dominate.
     for _ in 0..3 {
-        engine.record_signal(sig(TasteSignalKind::Completed, rut_a3.clone(), 20, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, rut_a3.clone(), 20))
+            .unwrap();
     }
     engine
-        .record_signal(sig(TasteSignalKind::Completed, contrast_morning.clone(), 9, false))
+        .record_signal(sig(TasteSignalKind::Completed, contrast_morning.clone(), 9))
         .unwrap();
 
-    // User fast-skips two tracks in a row from Metal Band / Sludge Band -> Session Pivot activates!
-    engine.record_signal(sig(TasteSignalKind::FastSkip, rut_a1.clone(), 9, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::FastSkip, rut_a1.clone(), 9))
+        .unwrap();
     assert!(!engine.summary().session_pivot_active);
     assert_eq!(engine.summary().consecutive_fast_skips, 1);
 
-    engine.record_signal(sig(TasteSignalKind::FastSkip, rut_a2.clone(), 9, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::FastSkip, rut_a2.clone(), 9))
+        .unwrap();
     assert!(engine.summary().session_pivot_active);
     assert_eq!(engine.summary().consecutive_fast_skips, 2);
 
@@ -133,18 +159,17 @@ fn two_consecutive_fast_skips_trigger_immediate_session_pivot_away_from_skipped_
     ];
     let scored = engine.rank_shuffle_queue_scored(&pool, Some("rut_2"), &[], morning);
     assert!(scored[0].pivot_active);
-    // Immediately steers to contrasting morning favorite, NOT rut_a3 from skipped artist Metal Band!
     assert_eq!(scored[0].track.id, "chill_1");
     assert_ne!(scored[0].track.artist, "Metal Band");
     assert_ne!(scored[1].track.artist, "Metal Band");
 
-    // Verify rut_a3 (same skipped artist) sits well below contrasting tracks despite prior history.
     let pos_contrast = scored.iter().position(|s| s.track.id == "chill_2").unwrap();
     let pos_rut3 = scored.iter().position(|s| s.track.id == "rut_3").unwrap();
     assert!(pos_contrast < pos_rut3);
 
-    // LateSkip (>= 60%) resets consecutive_fast_skips and exits pivot mode.
-    engine.record_signal(sig(TasteSignalKind::LateSkip, contrast_other.clone(), 9, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::LateSkip, contrast_other.clone(), 9))
+        .unwrap();
     assert_eq!(engine.summary().consecutive_fast_skips, 0);
     assert!(!engine.summary().session_pivot_active);
 }
@@ -159,18 +184,23 @@ fn manual_search_pick_resets_skip_streak_and_anchors_session_vibe() {
     let related = cand("rel", "Nightcall", "Kavinsky", "OutRun");
     let unrelated = cand("unr", "Random", "Unrelated", "Z");
 
-    // Learn artist relation Justice -> Kavinsky and track transition anc -> rel.
-    engine.record_signal(sig(TasteSignalKind::Completed, anchor.clone(), 21, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Completed, related.clone(), 21, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, anchor.clone(), 21))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, related.clone(), 21))
+        .unwrap();
 
-    // Trigger pivot mode via 2 fast skips.
-    engine.record_signal(sig(TasteSignalKind::FastSkip, skip1.clone(), 21, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::FastSkip, skip2.clone(), 21, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::FastSkip, skip1.clone(), 21))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::FastSkip, skip2.clone(), 21))
+        .unwrap();
     assert!(engine.summary().session_pivot_active);
 
-    // User manually searches and picks Justice's Genesis -> resets pivot & anchors session.
     engine
-        .record_signal(sig(TasteSignalKind::ManualSearchPick, anchor.clone(), 21, false))
+        .record_signal(sig(TasteSignalKind::ManualSearchPick, anchor.clone(), 21))
         .unwrap();
     assert_eq!(engine.summary().consecutive_fast_skips, 0);
     assert!(!engine.summary().session_pivot_active);
@@ -180,7 +210,7 @@ fn manual_search_pick_resets_skip_streak_and_anchors_session_vibe() {
             &[unrelated, skip1, follow, related.clone()],
             Some("anc"),
             &[],
-            ListeningContext::new(21, false),
+            ListeningContext::new(21),
         )
         .unwrap();
     assert_eq!(next.id, "rel");
@@ -194,45 +224,57 @@ fn markov_transition_learning_and_lru_bounds_enforced() {
     let track_c = cand("tr_c", "Alt Track", "Artist C", "Album C");
     let track_d = cand("tr_d", "Other Track", "Artist D", "Album D");
 
-    // Repeatedly listen A -> B so Markov edge A -> B builds strong weight.
     for _ in 0..3 {
-        engine.record_signal(sig(TasteSignalKind::Completed, track_a.clone(), 15, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, track_b.clone(), 15, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, track_a.clone(), 15))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, track_b.clone(), 15))
+            .unwrap();
     }
-    // Give C and D identical completion counts (unrelated to A).
     for _ in 0..3 {
-        engine.record_signal(sig(TasteSignalKind::Completed, track_c.clone(), 15, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, track_d.clone(), 15, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, track_c.clone(), 15))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, track_d.clone(), 15))
+            .unwrap();
     }
 
     let stats_a = engine.track_stats("tr_a").unwrap();
     assert!((stats_a.transition_weight_to("tr_b") - 3.0).abs() < 1e-4);
 
-    // When currently playing A, B must win as the next Smart Flow track due to Markov boost.
     let next = engine
         .pick_next_smart_track(
-            &[track_a.clone(), track_c.clone(), track_d.clone(), track_b.clone()],
+            &[
+                track_a.clone(),
+                track_c.clone(),
+                track_d.clone(),
+                track_b.clone(),
+            ],
             Some("tr_a"),
             &[],
-            ListeningContext::new(15, false),
+            ListeningContext::new(15),
         )
         .unwrap();
     assert_eq!(next.id, "tr_b");
 
-    // Verify outgoing transition cap (<= 16 per track).
     for i in 0..25 {
         let target = cand(&format!("edge_{i}"), &format!("Edge {i}"), "Artist E", "E");
-        engine.record_signal(sig(TasteSignalKind::Completed, track_a.clone(), 15, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, target, 15, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, track_a.clone(), 15))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, target, 15))
+            .unwrap();
     }
     let stats_a_capped = engine.track_stats("tr_a").unwrap();
     assert!(stats_a_capped.transitions.len() <= MAX_TRANSITIONS_PER_TRACK);
-    // Strongest edge A -> B (weight 3.0) must survive truncation over weight-1.0 edges.
     assert!((stats_a_capped.transition_weight_to("tr_b") - 3.0).abs() < 1e-4);
 }
 
 #[test]
-fn daypart_morning_vs_night_and_car_context_differentiation_and_for_you_now_shelf() {
+fn daypart_morning_vs_night_differentiation_and_for_you_now_shelf() {
     assert_eq!(Daypart::from_hour(5), Daypart::Morning);
     assert_eq!(Daypart::from_hour(11), Daypart::Morning);
     assert_eq!(Daypart::from_hour(12), Daypart::Day);
@@ -248,37 +290,51 @@ fn daypart_morning_vs_night_and_car_context_differentiation_and_for_you_now_shel
     let night_1 = cand("n_1", "Midnight Ambient", "Nils Frahm", "Spaces");
     let night_2 = cand("n_2", "Late Rain", "Four Tet", "There Is Love In You");
 
-    // Cold start (< 3 signals): For You Now must stay empty.
-    engine.record_signal(sig(TasteSignalKind::Completed, morning_1.clone(), 8, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Completed, night_1.clone(), 23, false)).unwrap();
-    assert!(engine.build_for_you_now(12, ListeningContext::new(8, false)).is_empty());
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, morning_1.clone(), 8))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, night_1.clone(), 23))
+        .unwrap();
+    assert!(engine
+        .build_for_you_now(12, ListeningContext::new(8))
+        .is_empty());
 
-    // Add balanced completions: morning tracks at 8:00, night tracks at 23:00.
     for _ in 0..3 {
-        engine.record_signal(sig(TasteSignalKind::Completed, morning_1.clone(), 8, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, morning_2.clone(), 9, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, night_1.clone(), 23, false)).unwrap();
-        engine.record_signal(sig(TasteSignalKind::Completed, night_2.clone(), 1, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, morning_1.clone(), 8))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, morning_2.clone(), 9))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, night_1.clone(), 23))
+            .unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::Completed, night_2.clone(), 1))
+            .unwrap();
     }
 
-    let pool = vec![morning_1.clone(), morning_2.clone(), night_1.clone(), night_2.clone()];
+    let pool = vec![
+        morning_1.clone(),
+        morning_2.clone(),
+        night_1.clone(),
+        night_2.clone(),
+    ];
 
-    // Morning context ranks Morning tracks ahead of Night tracks.
-    let morning_ranked = engine.rank_shuffle_queue(&pool, None, &[], ListeningContext::new(8, false));
+    let morning_ranked = engine.rank_shuffle_queue(&pool, None, &[], ListeningContext::new(8));
     assert!(morning_ranked[0].id.starts_with("m_"));
     assert!(morning_ranked[1].id.starts_with("m_"));
 
-    // Night context flips ranking so Night tracks lead!
-    let night_ranked = engine.rank_shuffle_queue(&pool, None, &[], ListeningContext::new(23, false));
+    let night_ranked = engine.rank_shuffle_queue(&pool, None, &[], ListeningContext::new(23));
     assert!(night_ranked[0].id.starts_with("n_"));
     assert!(night_ranked[1].id.starts_with("n_"));
 
-    // Local "For You Now" shelf mirrors the active daypart cleanly.
-    let morning_shelf = engine.build_for_you_now(2, ListeningContext::new(8, false));
+    let morning_shelf = engine.build_for_you_now(2, ListeningContext::new(8));
     assert_eq!(morning_shelf.len(), 2);
     assert!(morning_shelf.iter().all(|t| t.id.starts_with("m_")));
 
-    let night_shelf = engine.build_for_you_now(2, ListeningContext::new(23, false));
+    let night_shelf = engine.build_for_you_now(2, ListeningContext::new(23));
     assert_eq!(night_shelf.len(), 2);
     assert!(night_shelf.iter().all(|t| t.id.starts_with("n_")));
 }
@@ -289,11 +345,16 @@ fn search_reranking_preserves_catalog_promotes_favorites_demotes_chronic_skips_a
     let fav = cand("s_fav", "Around the World", "Daft Punk", "Homework");
     let chronic_skip = cand("s_bad", "Around the World (Annoying Remix)", "Remix DJ", "Mix");
 
-    // Build favorite history + chronic fast-skip history (3 fast skips, 0 completions).
-    engine.record_signal(sig(TasteSignalKind::Completed, fav.clone(), 19, false)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Liked, fav.clone(), 19, false)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, fav.clone(), 19))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Liked, fav.clone(), 19))
+        .unwrap();
     for _ in 0..3 {
-        engine.record_signal(sig(TasteSignalKind::FastSkip, chronic_skip.clone(), 19, false)).unwrap();
+        engine
+            .record_signal(sig(TasteSignalKind::FastSkip, chronic_skip.clone(), 19))
+            .unwrap();
     }
     assert!(engine.track_stats("s_bad").unwrap().is_chronically_skipped());
 
@@ -338,8 +399,7 @@ fn search_reranking_preserves_catalog_promotes_favorites_demotes_chronic_skips_a
         ],
     };
 
-    let reranked = engine.rerank_search_results(raw.clone(), ListeningContext::new(19, false));
-    // Full catalog preserved (top untouched, exact length, album stays in slot 1).
+    let reranked = engine.rerank_search_results(raw.clone(), ListeningContext::new(19));
     assert_eq!(reranked.top, Some(top_card));
     assert_eq!(reranked.entries.len(), 4);
     assert_eq!(reranked.entries[1], album_entry);
@@ -353,11 +413,10 @@ fn search_reranking_preserves_catalog_promotes_favorites_demotes_chronic_skips_a
     assert_eq!(song_ids[0], "s_fav");
     assert_eq!(song_ids[2], "s_bad");
 
-    // Intentional exact-title search keeps exact text match at rank 0 even if another song is liked.
     let exact_query_res = engine.rerank_search_results_for_query(
         raw,
         Some("Around the World (Live)"),
-        ListeningContext::new(19, false),
+        ListeningContext::new(19),
     );
     let exact_song_ids: Vec<&str> = exact_query_res
         .entries
@@ -376,11 +435,18 @@ fn atomic_persist_reload_permissions_corrupt_recovery_and_wipe_on_reset() {
     let _ = fs::remove_dir_all(&root);
 
     let engine = TasteEngine::open(path.clone());
-    let t1 = cand("p1", "Veridis Quo", "Daft Punk", "Discovery");
+    let mut t1 = cand("p1", "Veridis Quo", "Daft Punk", "Discovery");
+    t1.has_video_clip = true;
     let t2 = cand("p2", "Voyager", "Daft Punk", "Discovery");
-    engine.record_signal(sig(TasteSignalKind::Completed, t1.clone(), 22, true)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Completed, t2.clone(), 22, true)).unwrap();
-    engine.record_signal(sig(TasteSignalKind::Liked, t2.clone(), 22, true)).unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, t1, 22))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, t2.clone(), 22))
+        .unwrap();
+    engine
+        .record_signal(sig(TasteSignalKind::Liked, t2, 22))
+        .unwrap();
     assert!(path.exists());
 
     #[cfg(unix)]
@@ -390,25 +456,96 @@ fn atomic_persist_reload_permissions_corrupt_recovery_and_wipe_on_reset() {
         assert_eq!(mode, 0o600);
     }
 
-    // Reload from disk into a fresh TasteEngine instance and verify affinity + Markov transition.
     let reloaded = TasteEngine::open(path.clone());
     assert_eq!(reloaded.summary().total_signals, 3);
     assert_eq!(reloaded.summary().tracked_songs, 2);
     let p1_stats = reloaded.track_stats("p1").unwrap();
+    assert!(p1_stats.has_video_clip);
     assert!((p1_stats.transition_weight_to("p2") - 1.0).abs() < 1e-4);
-    assert_eq!(reloaded.build_for_you_now(5, ListeningContext::new(22, true)).len(), 2);
+    assert_eq!(
+        reloaded
+            .build_for_you_now(5, ListeningContext::new(22))
+            .len(),
+        2
+    );
 
-    // Wipe cleanly on sign-out / reset.
     reloaded.reset_and_delete().unwrap();
     assert!(!path.exists());
     assert_eq!(reloaded.summary().total_signals, 0);
     assert_eq!(reloaded.summary().tracked_songs, 0);
 
-    // Corrupt file on disk must never crash startup; engine recovers cleanly.
     fs::create_dir_all(&root).unwrap();
     fs::write(&path, b"{not valid json!!!").unwrap();
     let recovered = TasteEngine::open(path.clone());
     assert_eq!(recovered.summary().total_signals, 0);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn legacy_taste_json_with_car_fields_deserializes_cleanly_and_rewrites_without_car_keys() {
+    let path = temp_taste_path("legacy-car");
+    let root = path.parent().unwrap().to_path_buf();
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    let legacy_json = json!({
+        "version": 1,
+        "totalSignals": 7,
+        "eventSeq": 7,
+        "carMode": true,
+        "tracks": {
+            "trk_legacy": {
+                "title": "Something About Us",
+                "artist": "Daft Punk",
+                "album": "Discovery",
+                "durationSecs": 232,
+                "posScore": 4.8,
+                "negScore": 0.0,
+                "completions": 3,
+                "likes": 1,
+                "daypartPos": [0.0, 1.2, 3.6, 0.0],
+                "daypartNeg": [0.0, 0.0, 0.0, 0.0],
+                "carPos": 4.5,
+                "carNeg": 1.2,
+                "carPositive": 1.0,
+                "carNegative": 0.5,
+                "transitions": [{ "toId": "trk_next", "weight": 2.0, "lastTs": 1_760_000_000 }]
+            }
+        },
+        "artists": {
+            "daft punk": {
+                "displayName": "Daft Punk",
+                "posScore": 2.3,
+                "negScore": 0.0,
+                "completions": 3,
+                "daypartPos": [0.0, 0.5, 1.8, 0.0],
+                "daypartNeg": [0.0, 0.0, 0.0, 0.0],
+                "carPos": 2.1,
+                "carNeg": 0.4,
+                "carPositive": 0.5,
+                "carNegative": 0.1
+            }
+        }
+    });
+    fs::write(&path, legacy_json.to_string()).unwrap();
+
+    let engine = TasteEngine::open(path.clone());
+    assert_eq!(engine.summary().total_signals, 7);
+    let trk = engine.track_stats("trk_legacy").unwrap();
+    assert!((trk.pos_score - 4.8).abs() < 1e-4);
+    assert_eq!(trk.completions, 3);
+    assert_eq!(trk.likes, 1);
+    assert!((trk.daypart_pos[2] - 3.6).abs() < 1e-4);
+    assert!((trk.transition_weight_to("trk_next") - 2.0).abs() < 1e-4);
+
+    let next_cand = cand("trk_next", "Digital Love", "Daft Punk", "Discovery");
+    engine
+        .record_signal(sig(TasteSignalKind::Completed, next_cand, 20))
+        .unwrap();
+
+    let rewritten = fs::read_to_string(&path).unwrap();
+    assert!(!rewritten.to_ascii_lowercase().contains("car"));
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -419,17 +556,22 @@ fn lru_eviction_caps_profile_at_2000_tracks() {
     for i in 0..(MAX_TRACKS + 25) {
         let mut s = sig(
             TasteSignalKind::Completed,
-            cand(&format!("trk_{i:04}"), &format!("Track {i}"), "Artist", "Album"),
+            cand(
+                &format!("trk_{i:04}"),
+                &format!("Track {i}"),
+                "Artist",
+                "Album",
+            ),
             13,
-            false,
         );
         s.timestamp_secs = Some(1_760_000_000 + i as u64);
         engine.record_signal(s).unwrap();
     }
     assert_eq!(engine.summary().tracked_songs, MAX_TRACKS);
-    // Oldest track evicted, newest track retained.
     assert!(engine.track_stats("trk_0000").is_none());
-    assert!(engine.track_stats(&format!("trk_{:04}", MAX_TRACKS + 24)).is_some());
+    assert!(engine
+        .track_stats(&format!("trk_{:04}", MAX_TRACKS + 24))
+        .is_some());
 }
 
 #[test]
@@ -445,7 +587,6 @@ fn rank_500_track_playlist_runs_under_2ms_and_avoids_recency_and_artist_clumps()
         ));
     }
 
-    // Seed realistic history across 40 tracks.
     for (i, item) in playlist.iter().enumerate().take(40) {
         let kind = if i % 5 == 0 {
             TasteSignalKind::FastSkip
@@ -453,15 +594,13 @@ fn rank_500_track_playlist_runs_under_2ms_and_avoids_recency_and_artist_clumps()
             TasteSignalKind::Completed
         };
         engine
-            .record_signal(sig(kind, item.clone(), (i % 24) as u8, i % 3 == 0))
+            .record_signal(sig(kind, item.clone(), (i % 24) as u8))
             .unwrap();
     }
 
     let recent: Vec<String> = (0..10).map(|i| format!("pl_{i:03}")).collect();
-    let ctx = ListeningContext::new(20, true);
+    let ctx = ListeningContext::new(20);
 
-    // Warm up allocator once, then measure 5 consecutive full 500-track rankings to filter out
-    // single-run OS thread preemption jitter during parallel workspace test execution.
     let _warm = engine.rank_shuffle_queue(&playlist, Some("pl_010"), &recent, ctx);
     let mut ranked = Vec::new();
     let mut samples_us = [0u128; 5];
@@ -474,10 +613,8 @@ fn rank_500_track_playlist_runs_under_2ms_and_avoids_recency_and_artist_clumps()
     let median_us = samples_us[2];
 
     assert_eq!(ranked.len(), 500);
-    // Neither current track nor recent tracks may appear near the head of the queue.
     assert!(!recent.contains(&ranked[0].id));
     assert_ne!(ranked[0].id, "pl_010");
-    // Verify no back-to-back same artist in the first 30 queued tracks.
     for pair in ranked.iter().take(30).collect::<Vec<_>>().windows(2) {
         assert_ne!(
             pair[0].artist, pair[1].artist,
@@ -488,6 +625,6 @@ fn rank_500_track_playlist_runs_under_2ms_and_avoids_recency_and_artist_clumps()
 
     assert!(
         median_us < 2_000,
-        "500-track Smart Flow ranking median took {median_us} us (samples={samples_us:?}, budget < 2000 us)"
+        "500-track recommendation ranking median took {median_us} us (samples={samples_us:?}, budget < 2000 us)"
     );
 }

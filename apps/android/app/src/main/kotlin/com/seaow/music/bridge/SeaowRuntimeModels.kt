@@ -143,7 +143,15 @@ data class RuntimeTasteCandidate(
     val artist: String,
     val album: String = "",
     val durationSecs: Int = 0,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val hasVideoClip: Boolean = false
+)
+
+data class RuntimeLastFmStatus(
+    val connected: Boolean = false,
+    val username: String? = null,
+    val configured: Boolean = false,
+    val pendingScrobbles: Int = 0
 )
 
 data class RuntimeConnectCredentials(
@@ -219,6 +227,13 @@ data class RuntimeTogetherStartConfig(
     val relayOverride: String? = null
 )
 
+data class RuntimeTogetherDerivedRoom(
+    val canonicalCode: String,
+    val relayServer: String,
+    val roomId: String,
+    val roomKeyBase64Url: String
+)
+
 sealed class RuntimeTogetherWsEvent {
     data object Connected : RuntimeTogetherWsEvent()
     data class Message(
@@ -229,6 +244,7 @@ sealed class RuntimeTogetherWsEvent {
         val playing: Boolean? = null,
         val position: Double? = null,
         val trackId: String? = null,
+        val currentTrack: FfiTrack? = null,
         val queueTracks: List<FfiTrack> = emptyList(),
         val queueIndex: Int = 0
     ) : RuntimeTogetherWsEvent()

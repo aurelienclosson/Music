@@ -1,6 +1,6 @@
 [package]
 name = "seaowdesktop"
-version = "2.2.2"
+version = "2.3.0"
 description = "Seaow Music Tier B Native Single-Process Desktop Application"
 authors = ["Seaow"]
 edition = "2021"
@@ -31,3 +31,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 souvlaki = "0.8"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.21", default-features = false }

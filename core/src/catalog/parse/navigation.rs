@@ -157,8 +157,31 @@ pub(super) fn nav(endpoint: &Value) -> Nav<'_> {
     Nav::None
 }
 
-/// What an endpoint opens or plays, and with which id.
-fn classify(n: Nav<'_>) -> Option<(Kind, String)> {
+/// Returns `true` strictly when `music_video_type` represents a genuine video clip
+/// (`OMV`, `UGC`, or `OFFICIAL_SOURCE_MUSIC`), never an audio-only Art Track (`ATV`),
+/// user-uploaded locker track (`PRIVATELY_OWNED_TRACK`), or podcast/non-music audio.
+pub(crate) fn is_genuine_music_video_type(music_video_type: &str) -> bool {
+    matches!(
+        music_video_type.trim(),
+        "MUSIC_VIDEO_TYPE_OMV"
+            | "MUSIC_VIDEO_TYPE_UGC"
+            | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"
+    )
+}
+
+/// Checks whether a renderer explicitly carries a linked counterpart `videoId`.
+pub(super) fn item_has_counterpart_clip(item: &Value) -> bool {
+    item.pointer("/counterpart/0/counterpartRenderer/playlistPanelVideoRenderer/videoId")
+        .or_else(|| {
+            find_key(item, "counterpartRenderer")
+                .and_then(|c| c.pointer("/playlistPanelVideoRenderer/videoId"))
+        })
+        .and_then(Value::as_str)
+        .is_some_and(is_valid_id)
+}
+
+/// What an endpoint opens or plays, with which id, and whether the endpoint itself is a video clip.
+fn classify_with_clip(n: Nav<'_>) -> Option<(Kind, String, bool)> {
     let playlist = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
     match n {
         Nav::Browse { id, page } if !id.is_empty() => {
@@ -167,7 +190,11 @@ fn classify(n: Nav<'_>) -> Option<(Kind, String)> {
                     .strip_prefix("MPED")
                     .is_some_and(|v| !v.is_empty() && is_valid_id(v))
             {
-                return Some((Kind::Episode, id.strip_prefix("MPED").unwrap_or(id).to_owned()));
+                return Some((
+                    Kind::Episode,
+                    id.strip_prefix("MPED").unwrap_or(id).to_owned(),
+                    false,
+                ));
             }
             let kind = if page.ends_with("_ALBUM") || id.starts_with("MPREb_") {
                 Kind::Album
@@ -196,79 +223,98 @@ fn classify(n: Nav<'_>) -> Option<(Kind, String)> {
                 } else {
                     id.to_owned()
                 },
+                false,
             ))
         }
         Nav::Watch {
             video,
             music_video_type,
-        } if !video.is_empty() => Some((
-            if music_video_type.contains("PODCAST_EPISODE")
+        } if !video.is_empty() => {
+            let kind = if music_video_type.contains("PODCAST_EPISODE")
                 || music_video_type.contains("NON_MUSIC_AUDIO")
             {
                 Kind::Episode
             } else {
                 Kind::Track
-            },
-            video.to_owned(),
-        )),
-        Nav::Playlist(id) if !id.is_empty() => Some((Kind::Playlist, playlist(id))),
+            };
+            let is_clip = kind == Kind::Track && is_genuine_music_video_type(music_video_type);
+            Some((kind, video.to_owned(), is_clip))
+        }
+        Nav::Playlist(id) if !id.is_empty() => Some((Kind::Playlist, playlist(id), false)),
         _ => None,
     }
 }
 
-fn target(endpoint: &Value) -> Option<(Kind, String)> {
-    classify(nav(endpoint))
+fn target_with_clip(endpoint: &Value) -> Option<(Kind, String, bool)> {
+    classify_with_clip(nav(endpoint))
 }
 
-/// Where an item leads: its title, then the item itself, then its play button, command, or video ID.
-pub(super) fn main_target(item: &Value, title_runs: &[Value]) -> Option<(Kind, String)> {
+/// Where an item leads, along with whether InnerTube metadata marks it as having a video clip.
+pub(super) fn main_target_with_clip(
+    item: &Value,
+    title_runs: &[Value],
+) -> Option<(Kind, String, bool)> {
     let title_t = title_runs
         .iter()
-        .find_map(|r| r.get("navigationEndpoint").and_then(target))
-        .or_else(|| item.get("navigationEndpoint").and_then(target));
+        .find_map(|r| r.get("navigationEndpoint").and_then(target_with_clip))
+        .or_else(|| item.get("navigationEndpoint").and_then(target_with_clip));
 
     let play_t = || {
         item.get("onTap")
-            .and_then(target)
-            .or_else(|| find_key(item, "playNavigationEndpoint").and_then(target))
-            .or_else(|| find_key(item, "watchEndpoint").and_then(target))
-            .or_else(|| find_key(item, "command").and_then(target))
+            .and_then(target_with_clip)
+            .or_else(|| find_key(item, "playNavigationEndpoint").and_then(target_with_clip))
+            .or_else(|| find_key(item, "watchEndpoint").and_then(target_with_clip))
+            .or_else(|| find_key(item, "command").and_then(target_with_clip))
             .or_else(|| {
                 item.pointer("/playlistItemData/videoId")
                     .and_then(Value::as_str)
                     .filter(|v| is_valid_id(v))
-                    .map(|v| (Kind::Track, v.to_owned()))
+                    .map(|v| (Kind::Track, v.to_owned(), false))
             })
             .or_else(|| {
                 find_key(item, "playlistItemData")
                     .and_then(|p| p.get("videoId"))
                     .and_then(Value::as_str)
                     .filter(|v| is_valid_id(v))
-                    .map(|v| (Kind::Track, v.to_owned()))
+                    .map(|v| (Kind::Track, v.to_owned(), false))
             })
             .or_else(|| {
                 find_key(item, "videoId")
                     .and_then(Value::as_str)
                     .filter(|v| is_valid_id(v))
-                    .map(|v| (Kind::Track, v.to_owned()))
+                    .map(|v| (Kind::Track, v.to_owned(), false))
             })
     };
 
-    match title_t {
-        Some((Kind::Other, _)) => play_t().or(title_t),
-        Some((Kind::Episode, ref ep_id)) => {
-            // Prefer the direct watchEndpoint videoId if present while preserving Kind::Episode.
-            if let Some((_, vid)) =
-                play_t().filter(|(k, _)| matches!(k, Kind::Track | Kind::Episode))
+    let resolved = match title_t {
+        Some((Kind::Other, _, _)) => play_t().or(title_t),
+        Some((Kind::Episode, ref ep_id, _)) => {
+            if let Some((_, vid, _)) =
+                play_t().filter(|(k, _, _)| matches!(k, Kind::Track | Kind::Episode))
             {
-                Some((Kind::Episode, vid))
+                Some((Kind::Episode, vid, false))
             } else {
-                Some((Kind::Episode, ep_id.clone()))
+                Some((Kind::Episode, ep_id.clone(), false))
             }
+        }
+        Some((Kind::Track, vid, clip)) => {
+            let play_clip = play_t()
+                .filter(|(k, id, _)| *k == Kind::Track && id == &vid)
+                .is_some_and(|(_, _, c)| c);
+            Some((Kind::Track, vid, clip || play_clip))
         }
         Some(valid) => Some(valid),
         None => play_t(),
-    }
+    }?;
+
+    let has_clip =
+        resolved.0 == Kind::Track && (resolved.2 || item_has_counterpart_clip(item));
+    Some((resolved.0, resolved.1, has_clip))
+}
+
+/// Where an item leads: its title, then the item itself, then its play button, command, or video ID.
+pub(super) fn main_target(item: &Value, title_runs: &[Value]) -> Option<(Kind, String)> {
+    main_target_with_clip(item, title_runs).map(|(k, id, _)| (k, id))
 }
 
 pub fn fix_comma_spacing(s: &str) -> String {

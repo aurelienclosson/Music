@@ -439,7 +439,7 @@
 				if (e.relatedTarget !== input && !(e.relatedTarget instanceof Node && dropdownEl?.contains(e.relatedTarget))) focused = false;
 			}}
 			transition:scale={{ start: 0.98, duration: 150, easing: cubicOut }}
-			class="max-md:fixed max-md:inset-x-2.5 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-w-none max-md:max-h-[calc(100dvh-9rem)] overflow-y-auto overflow-x-hidden md:absolute md:top-full md:left-0 z-50 mt-2 w-[max(100%,26rem)] max-w-[calc(100vw-24px)] overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 p-2 [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity] origin-top"
+			class="max-md:fixed max-md:inset-x-2.5 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-w-none max-md:max-h-[calc(100dvh-9rem)] overflow-y-auto overflow-x-hidden md:absolute md:top-full md:left-0 z-50 mt-2 w-[max(100%,26rem)] max-w-[calc(100vw-24px)] overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 p-2 [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity] origin-top"
 		>
 			{#if typed}
 				{#each results as s, i (s.kind + s.title + s.subtitle)}

@@ -1,6 +1,7 @@
 package com.seaow.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,25 +9,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,13 +43,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.seaow.music.AndroidArtworkPolicy
 import com.seaow.music.bridge.FfiItemKind
 import com.seaow.music.bridge.FfiTrack
-import com.seaow.music.theme.SeaowTheme
+import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTypography
-import com.seaow.music.theme.toComposeColor
 import com.seaow.music.ui.LibraryUiState
 import com.seaow.music.ui.components.SeaowArtworkImage
 import com.seaow.music.ui.components.SeaowIcons
@@ -59,25 +61,26 @@ import com.seaow.music.ui.components.SeaowTrackRow
 import com.seaow.music.ui.components.SeaowTrackRowItem
 import com.seaow.music.ui.components.stableHueForId
 import com.seaow.music.ui.toTrackRowItem
-import java.util.Locale
 
 /**
- * Live Mobile Library screen (`Bibliothèque`, Espresso × Material 3 Expressive).
+ * Mobile Library screen (`Bibliothèque` — Espresso × Material 3 Expressive).
  *
- * Uses M3 [FilledTonalButton] header actions, M3 [FilterChip] (`secondaryContainer`),
- * M3 [ElevatedCard] pinned collections, M3 [Card] entries, and M3 [AlertDialog] with
- * [OutlinedTextField] for inline playlist creation.
+ * Canonical 5-tab layout (`Playlists · Titres · Albums · Artistes · Téléchargés`) with
+ * responsive 2-column rounded grids (`16.dp` covers / `CircleShape` artist avatars) and
+ * clean track lists.
  */
-private enum class LibraryFilterTab(val label: String) {
-    ALL("Tout"),
-    PLAYLISTS("Playlists"),
-    LIKED("Titres likés"),
-    OFFLINE("Hors ligne")
+private enum class LibraryFilterTab(val frLabel: String, val enLabel: String) {
+    PLAYLISTS("Playlists", "Playlists"),
+    SONGS("Titres", "Songs"),
+    ALBUMS("Albums", "Albums"),
+    ARTISTS("Artistes", "Artists"),
+    DOWNLOADED("Téléchargés", "Downloaded")
 }
 
 @Composable
 fun LibraryScreen(
     libraryState: LibraryUiState,
+    appLanguage: String,
     likedIds: Set<String>,
     playlistTrackIds: Set<String>,
     currentTrackId: String?,
@@ -93,9 +96,9 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     bottomContentPaddingDp: Int = 164
 ) {
-    val palette = SeaowTheme.palette
+    val isEn = appLanguage == "en"
     val colorScheme = MaterialTheme.colorScheme
-    var selectedTab by rememberSaveable { mutableStateOf(LibraryFilterTab.ALL) }
+    var selectedTab by rememberSaveable { mutableStateOf(LibraryFilterTab.PLAYLISTS) }
     var createDialogOpen by remember { mutableStateOf(false) }
     var createDraft by remember { mutableStateOf("") }
 
@@ -103,10 +106,29 @@ fun LibraryScreen(
     val offlineIds = offlineSnap.downloadedTrackIds
     val offlineTracks = remember(offlineSnap.tracks) { offlineSnap.tracks.map { it.entry } }
     val likedTracks = libraryState.likedTracks
-    val collections = remember(libraryState.entries) {
-        libraryState.entries.filter { it.kind != FfiItemKind.TRACK && it.kind != FfiItemKind.EPISODE }
+
+    val playlists = remember(libraryState.entries) {
+        libraryState.entries.filter { it.kind == FfiItemKind.PLAYLIST || it.kind == FfiItemKind.PODCAST }
     }
-    val offlineMb = String.format(Locale.ROOT, "%.1f Mo", offlineSnap.totalBytes / (1024.0 * 1024.0))
+    val albums = remember(libraryState.entries) {
+        libraryState.entries.filter { it.kind == FfiItemKind.ALBUM }
+    }
+    val artists = remember(libraryState.entries) {
+        libraryState.entries.filter { it.kind == FfiItemKind.ARTIST || it.kind == FfiItemKind.PROFILE }
+    }
+
+    val openGridEntry: (FfiTrack) -> Unit = { entry ->
+        if (entry.kind == FfiItemKind.ARTIST || entry.kind == FfiItemKind.PROFILE) {
+            onOpenArtist(entry.id, entry.title, entry.cover)
+        } else {
+            val kindStr = when (entry.kind) {
+                FfiItemKind.ALBUM -> "album"
+                FfiItemKind.PODCAST -> "podcast"
+                else -> "playlist"
+            }
+            onOpenCollection(kindStr, entry.id, entry.title, entry.subtitle, entry.cover)
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -125,7 +147,7 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Bibliothèque",
+                    text = if (isEn) "Library" else "Bibliothèque",
                     style = MaterialTheme.typography.headlineSmall,
                     color = colorScheme.onSurface
                 )
@@ -155,7 +177,10 @@ fun LibraryScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier.heightIn(min = SeaowTypography.MIN_TOUCH_TARGET_DP.dp)
                     ) {
-                        Text(text = "Paramètres", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (isEn) "Settings" else "Paramètres",
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
@@ -174,7 +199,12 @@ fun LibraryScreen(
                     FilterChip(
                         selected = active,
                         onClick = { selectedTab = tab },
-                        label = { Text(text = tab.label, style = MaterialTheme.typography.labelLarge) },
+                        label = {
+                            Text(
+                                text = if (isEn) tab.enLabel else tab.frLabel,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
                         shape = CircleShape,
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = colorScheme.surfaceContainer,
@@ -194,129 +224,123 @@ fun LibraryScreen(
             }
         }
 
-        item(key = "pinnedCollections") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PinnedLibraryCard(
-                    title = "Titres likés",
-                    subtitle = "${likedTracks.size} titres",
-                    iconContainerColor = colorScheme.primaryContainer,
-                    onClick = { selectedTab = LibraryFilterTab.LIKED }
-                ) {
-                    SeaowIcons.Heart(liked = true, size = 22.dp)
-                }
-
-                PinnedLibraryCard(
-                    title = "Hors ligne (.seao v2)",
-                    subtitle = "${offlineTracks.size} titres · $offlineMb",
-                    iconContainerColor = palette.accentSuccessSoft.toComposeColor(),
-                    onClick = { selectedTab = LibraryFilterTab.OFFLINE }
-                ) {
-                    SeaowIcons.DownloadDone(size = 22.dp)
-                }
-            }
-        }
-
-        if (libraryState.loading && collections.isEmpty() && likedTracks.isEmpty() && offlineTracks.isEmpty()) {
+        if (libraryState.loading && libraryState.entries.isEmpty() && likedTracks.isEmpty() && offlineTracks.isEmpty()) {
             item(key = "libLoading") {
                 Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = colorScheme.primary)
                 }
             }
-        }
-
-        if (selectedTab == LibraryFilterTab.ALL || selectedTab == LibraryFilterTab.PLAYLISTS) {
-            items(items = collections, key = { "lib_col_${it.kind}_${it.id}" }) { entry ->
-                LibraryEntryRow(
-                    entry = entry,
-                    isDownloaded = entry.id in offlineSnap.downloadedCollectionIds,
-                    onClick = {
-                        if (entry.kind == FfiItemKind.ARTIST || entry.kind == FfiItemKind.PROFILE) {
-                            onOpenArtist(entry.id, entry.title, entry.cover)
-                        } else {
-                            val kindStr = when (entry.kind) {
-                                FfiItemKind.ALBUM -> "album"
-                                FfiItemKind.PODCAST -> "podcast"
-                                else -> "playlist"
-                            }
-                            onOpenCollection(kindStr, entry.id, entry.title, entry.subtitle, entry.cover)
+        } else {
+            when (selectedTab) {
+                LibraryFilterTab.PLAYLISTS, LibraryFilterTab.ALBUMS, LibraryFilterTab.ARTISTS -> {
+                    val gridEntries = when (selectedTab) {
+                        LibraryFilterTab.PLAYLISTS -> playlists
+                        LibraryFilterTab.ALBUMS -> albums
+                        else -> artists
+                    }
+                    if (gridEntries.isEmpty()) {
+                        item(key = "libEmptyGrid_${selectedTab.name}") {
+                            Text(
+                                text = if (isEn) "Nothing here yet." else "Rien ici pour le moment.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                            )
                         }
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        if (selectedTab == LibraryFilterTab.OFFLINE && offlineSnap.collections.isNotEmpty()) {
-            items(items = offlineSnap.collections, key = { "off_col_${it.id}" }) { col ->
-                val synth = FfiTrack(
-                    kind = if (col.kind == "album") FfiItemKind.ALBUM else FfiItemKind.PLAYLIST,
-                    id = col.id,
-                    title = col.title,
-                    subtitle = "${col.downloadedCount}/${col.totalCount} titres hors ligne",
-                    cover = col.cover
-                )
-                LibraryEntryRow(
-                    entry = synth,
-                    isDownloaded = true,
-                    onClick = { onOpenCollection(col.kind, col.id, col.title, col.subtitle, col.cover) },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        if (selectedTab != LibraryFilterTab.PLAYLISTS) {
-            val shownTracks = when (selectedTab) {
-                LibraryFilterTab.LIKED -> likedTracks
-                LibraryFilterTab.OFFLINE -> offlineTracks
-                else -> likedTracks.take(15)
-            }
-            item(key = "tracksSectionHeader") {
-                Text(
-                    text = when (selectedTab) {
-                        LibraryFilterTab.LIKED -> "Vos coups de cœur (${likedTracks.size})"
-                        LibraryFilterTab.OFFLINE -> "Téléchargés sur cet appareil (${offlineTracks.size})"
-                        else -> "Titres récents"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
-            }
-
-            if (shownTracks.isEmpty()) {
-                item(key = "emptyTracksHint") {
-                    Text(
-                        text = if (selectedTab == LibraryFilterTab.OFFLINE) {
-                            "Aucun titre téléchargé hors ligne pour le moment."
-                        } else {
-                            "Aucun titre dans cette section."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    } else {
+                        val rows = gridEntries.chunked(2)
+                        itemsIndexed(
+                            items = rows,
+                            key = { idx, pair -> "lib_grid_${selectedTab.name}_${idx}_${pair.first().id}" }
+                        ) { _, pair ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                pair.forEach { entry ->
+                                    LibraryGridTile(
+                                        entry = entry,
+                                        isDownloaded = entry.id in offlineSnap.downloadedCollectionIds,
+                                        onClick = { openGridEntry(entry) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
-            } else {
-                itemsIndexed(
-                    items = shownTracks,
-                    key = { idx, tr -> "lib_tr_${selectedTab.name}_${idx}_${tr.id}" }
-                ) { index, track ->
-                    val row = track.toTrackRowItem(likedIds, playlistTrackIds, offlineIds)
-                    SeaowTrackRow(
-                        track = row,
-                        isCurrentTrack = row.id == currentTrackId,
-                        isPlaying = isPlaying,
-                        onPlayTrack = { onPlayTracks(shownTracks, index, false) },
-                        onToggleLike = onToggleLike,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onOpenOverflow = onOpenTrackOverflow,
-                        modifier = Modifier.padding(horizontal = 10.dp)
-                    )
+                LibraryFilterTab.SONGS, LibraryFilterTab.DOWNLOADED -> {
+                    val shownTracks = if (selectedTab == LibraryFilterTab.DOWNLOADED) offlineTracks else likedTracks
+                    if (selectedTab == LibraryFilterTab.DOWNLOADED && offlineSnap.collections.isNotEmpty()) {
+                        val colRows = offlineSnap.collections.chunked(2)
+                        itemsIndexed(
+                            items = colRows,
+                            key = { idx, pair -> "off_grid_${idx}_${pair.first().id}" }
+                        ) { _, pair ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                pair.forEach { col ->
+                                    val synth = FfiTrack(
+                                        kind = if (col.kind == "album") FfiItemKind.ALBUM else FfiItemKind.PLAYLIST,
+                                        id = col.id,
+                                        title = col.title,
+                                        subtitle = "${col.downloadedCount} ${if (isEn) "tracks" else "titres"}",
+                                        cover = col.cover
+                                    )
+                                    LibraryGridTile(
+                                        entry = synth,
+                                        isDownloaded = true,
+                                        onClick = { onOpenCollection(col.kind, col.id, col.title, col.subtitle, col.cover) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    if (shownTracks.isEmpty()) {
+                        item(key = "emptyTracksHint_${selectedTab.name}") {
+                            Text(
+                                text = if (selectedTab == LibraryFilterTab.DOWNLOADED) {
+                                    if (isEn) "No downloaded songs yet." else "Aucun titre téléchargé pour le moment."
+                                } else {
+                                    if (isEn) "No songs in this section yet." else "Aucun titre dans cette section."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = shownTracks,
+                            key = { idx, tr -> "lib_tr_${selectedTab.name}_${idx}_${tr.id}" }
+                        ) { index, track ->
+                            val row = track.toTrackRowItem(likedIds, playlistTrackIds, offlineIds)
+                            SeaowTrackRow(
+                                track = row,
+                                isCurrentTrack = row.id == currentTrackId,
+                                isPlaying = isPlaying,
+                                onPlayTrack = { onPlayTracks(shownTracks, index, false) },
+                                onToggleLike = onToggleLike,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onOpenOverflow = onOpenTrackOverflow,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -327,7 +351,12 @@ fun LibraryScreen(
             onDismissRequest = { createDialogOpen = false },
             containerColor = colorScheme.surfaceContainerHigh,
             shape = MaterialTheme.shapes.extraLarge,
-            title = { Text("Nouvelle playlist", color = colorScheme.onSurface) },
+            title = {
+                Text(
+                    text = if (isEn) "New playlist" else "Nouvelle playlist",
+                    color = colorScheme.onSurface
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = createDraft,
@@ -336,7 +365,7 @@ fun LibraryScreen(
                     shape = MaterialTheme.shapes.medium,
                     placeholder = {
                         Text(
-                            text = "Titre de la playlist…",
+                            text = if (isEn) "Playlist title…" else "Titre de la playlist…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -361,12 +390,12 @@ fun LibraryScreen(
                     },
                     shape = CircleShape
                 ) {
-                    Text("Créer")
+                    Text(if (isEn) "Create" else "Créer")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { createDialogOpen = false }) {
-                    Text("Annuler", color = colorScheme.onSurfaceVariant)
+                    Text(if (isEn) "Cancel" else "Annuler", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -374,59 +403,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun PinnedLibraryCard(
-    title: String,
-    subtitle: String,
-    iconContainerColor: Color,
-    onClick: () -> Unit,
-    leadingIcon: @Composable () -> Unit
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    ElevatedCard(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(containerColor = colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(iconContainerColor),
-                contentAlignment = Alignment.Center
-            ) {
-                leadingIcon()
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryEntryRow(
+private fun LibraryGridTile(
     entry: FfiTrack,
     isDownloaded: Boolean,
     onClick: () -> Unit,
@@ -434,52 +411,76 @@ private fun LibraryEntryRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isArtist = entry.kind == FfiItemKind.ARTIST || entry.kind == FfiItemKind.PROFILE
-    Card(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow),
-        modifier = modifier.fillMaxWidth()
+    val coverCornerDp = if (isArtist) 999 else 16
+    val coverShape = if (isArtist) CircleShape else RoundedCornerShape(16.dp)
+    val sub = entry.subtitle.ifBlank { entry.artist }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 62.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .aspectRatio(1f)
+                .clip(coverShape)
         ) {
             SeaowArtworkImage(
                 coverUrl = entry.cover,
                 hue = stableHueForId(entry.id),
                 contentDescription = entry.title,
-                cornerRadiusDp = if (isArtist) 999 else 12,
-                modifier = Modifier.size(46.dp)
+                cornerRadiusDp = coverCornerDp,
+                targetPx = AndroidArtworkPolicy.HIRES_ARTWORK_DIMENSION,
+                modifier = Modifier.fillMaxSize()
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            if (isDownloaded && !isArtist) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.background.copy(alpha = 0.90f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (isDownloaded) {
-                        SeaowIcons.DownloadDone(size = 14.dp)
-                    }
-                    Text(
-                        text = entry.subtitle.ifBlank { entry.artist.ifBlank { "Collection" } },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    SeaowIcons.DownloadDone(size = 15.dp)
                 }
             }
-            Text("›", style = MaterialTheme.typography.headlineSmall, color = colorScheme.onSurfaceVariant)
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = entry.title,
+                fontFamily = SeaowFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
+            )
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    fontFamily = SeaowFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (isArtist) TextAlign.Center else TextAlign.Start
+                )
+            }
         }
     }
 }

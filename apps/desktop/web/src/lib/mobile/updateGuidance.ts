@@ -77,7 +77,7 @@ export interface MobileUpdateCopy {
 const copies: Record<'fr' | 'en', MobileUpdateCopy> = {
 	fr: {
 		helpTitle: 'Installation et protections du téléphone',
-		helpBody: 'Les mises à jour d’interface signées (Minisign + SHA-256) s’appliquent directement dans Seaow Music sans réinstaller l’APK ni solliciter le Bloqueur automatique. Une réinstallation APK n’est demandée que lors des rares évolutions natives Android.',
+		helpBody: 'Les mises à jour d’interface s’appliquent directement dans Seaow Music sans réinstaller l’APK ni solliciter le Bloqueur automatique. Une réinstallation APK n’est demandée que lors des rares évolutions natives Android.',
 		permissionHint: 'Android demande l’autorisation pour Seaow Music d’installer cette mise à jour. Consultez la demande système, puis revenez ici. Cette autorisation est distincte de Play Protect et des protections générales du téléphone.',
 		confirmationHint: 'Appuyez sur Continuer pour afficher la demande Android, puis lisez le message système. Si l’installation est refusée, consultez le motif avant de réessayer. Fermer cet écran ne confirme pas l’installation.',
 		samsungTitle: 'Sur un téléphone Samsung',
@@ -132,7 +132,7 @@ const copies: Record<'fr' | 'en', MobileUpdateCopy> = {
 	},
 	en: {
 		helpTitle: 'Installation and phone protection',
-		helpBody: 'Signed interface updates (Minisign + SHA-256) apply directly inside Seaow Music without reinstalling the APK or triggering Auto Blocker. An APK reinstall is only needed for rare native Android updates.',
+		helpBody: 'Interface updates apply directly inside Seaow Music without reinstalling the APK or triggering Auto Blocker. An APK reinstall is only needed for rare native Android updates.',
 		permissionHint: 'Android requests permission for Seaow Music to install this update. Read the system prompt, then return here. This permission is separate from Play Protect and your phone’s general protection settings.',
 		confirmationHint: 'Tap Continue to show the Android prompt, then read the system message. If installation is refused, check the reason before trying again. Closing this screen does not confirm installation.',
 		samsungTitle: 'On a Samsung phone',

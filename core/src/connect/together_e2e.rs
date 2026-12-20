@@ -1,9 +1,9 @@
 //! End-to-end `AES-256-GCM` room encryption, room-bound AAD framing, and strictly monotonic
 //! `ReplayWindow` (`seq: u64`) anti-replay protection for Seaow Music Listen Together.
 //!
-//! Re-exports [`super::together_keys`] so callers importing `seaowcore::connect::together_e2e::*`
-//! access key derivation (`HKDF-SHA256` + 210,000-iteration `PBKDF2-HMAC-SHA256`), AEAD framing,
-//! and anti-replay session state from a single boundary while keeping every file `<= 700` lines.
+//! Re-exports [`super::together_keys`] and [`super::together_state`] so callers importing
+//! `seaowcore::connect::together_e2e::*` access key derivation, AEAD framing, and synchronized
+//! session state from a single boundary while keeping every file `<= 700` lines.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -15,10 +15,15 @@ use serde::{Deserialize, Serialize};
 
 pub use super::together_keys::{
     decode_base64url, derive_from_short_room_code, derive_high_entropy_room_key,
-    derive_room_key_hkdf, encode_base64url, generate_random_token, generate_short_room_code,
-    is_valid_member_id, is_valid_room_id, normalize_short_room_code, resolve_allowed_relay,
-    DerivedShortCodeRoom, TogetherRoomKey, TOGETHER_ALLOWED_PROD_HOST, TOGETHER_PBKDF2_ITERATIONS,
-    TOGETHER_RELAY_ORIGIN, TOGETHER_URI_SCHEME,
+    derive_room_key_hkdf, derive_together_short_code, encode_base64url, generate_random_token,
+    generate_short_room_code, generate_together_short_code, is_valid_member_id, is_valid_room_id,
+    normalize_short_room_code, resolve_allowed_relay, DerivedShortCodeRoom, TogetherRoomKey,
+    TOGETHER_ALLOWED_PROD_HOST, TOGETHER_PBKDF2_ITERATIONS, TOGETHER_RELAY_ORIGIN,
+    TOGETHER_URI_SCHEME,
+};
+pub use super::together_state::{
+    build_together_queue_window, TogetherMessage, TogetherMessagePayload, TogetherRoomSession,
+    TogetherRoomSnapshot, TogetherTrack,
 };
 
 /// Wire protocol version bound into every room AAD envelope.
@@ -42,34 +47,34 @@ pub const TOGETHER_QUEUE_BEHIND: usize = 10;
 
 const WIRE_MAGIC: [u8; 4] = *b"STG2";
 
-/// Errors returned by Listen Together E2E key derivation, framing, AEAD, and anti-replay checks.
+/// Errors returned by Listen Together key derivation, framing, room verification, and anti-replay checks.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TogetherCryptoError {
-    #[error("invalid room identifier: {0}")]
+    #[error("Invalid Listen Together room identifier.")]
     InvalidRoomId(String),
-    #[error("invalid sender identifier: {0}")]
+    #[error("Invalid participant identifier.")]
     InvalidSenderId(String),
-    #[error("invalid short room code (expected 9 alphanumeric characters)")]
+    #[error("Invalid invite code. Check the 9-character code and try again.")]
     InvalidRoomCode,
-    #[error("disallowed Listen Together relay host: {0}")]
+    #[error("This Listen Together server is not trusted.")]
     InvalidRelayOrigin(String),
-    #[error("invalid room key material: {0}")]
+    #[error("Unable to verify the Listen Together room credentials.")]
     InvalidKeyMaterial(&'static str),
-    #[error("replay or non-monotonic sequence rejected for '{sender_id}': seq={seq}, last={last_seen:?}")]
+    #[error("Out-of-order room update ignored.")]
     InvalidSequence {
         sender_id: String,
         seq: u64,
         last_seen: Option<u64>,
     },
-    #[error("malformed Listen Together wire envelope: {0}")]
+    #[error("Received an unreadable Listen Together update.")]
     MalformedEnvelope(&'static str),
-    #[error("envelope size {len} exceeds relay ceiling {max}")]
+    #[error("This queue update is too large to share at once.")]
     FrameTooLarge { len: usize, max: usize },
-    #[error("AES-256-GCM authentication failed (tampered ciphertext, tag, or room AAD)")]
+    #[error("Unable to verify room update.")]
     AuthenticationFailed,
-    #[error("invalid decrypted Listen Together message payload: {0}")]
+    #[error("Unable to process Listen Together update.")]
     InvalidPayload(String),
-    #[error("operating system CSPRNG unavailable")]
+    #[error("Unable to generate an invite code right now.")]
     RngFailure,
 }
 
@@ -397,160 +402,5 @@ impl ReplayWindow {
     pub fn clear(&mut self) {
         self.last_seen_by_sender.clear();
         self.insertion_order.clear();
-    }
-}
-
-/// Minimal track payload shared inside Listen Together E2E `queue` sync messages.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TogetherTrack {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    #[serde(default)]
-    pub duration: f64,
-    #[serde(default)]
-    pub hue: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cover: Option<String>,
-}
-
-/// Strongly typed Listen Together inner JSON payload matching `together.ts` (`MessageBody`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "lowercase")]
-pub enum TogetherMessagePayload {
-    Hello { name: String },
-    Here { name: String },
-    Bye,
-    Need,
-    Queue {
-        tracks: Vec<TogetherTrack>,
-        index: usize,
-        playing: bool,
-        position: f64,
-    },
-    Transport { playing: bool, position: f64 },
-    Seek { position: f64 },
-    Beat { id: String, playing: bool, position: f64 },
-}
-
-/// Authenticated inner Listen Together JSON message carrying sender identity and monotonic `seq`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TogetherMessage {
-    pub from: String,
-    pub seq: u64,
-    #[serde(flatten)]
-    pub payload: TogetherMessagePayload,
-}
-
-/// Stateful E2E room session pairing an outgoing monotonic sequence generator with an incoming
-/// [`ReplayWindow`] and room-bound `AES-256-GCM` key.
-#[derive(Debug, Clone)]
-pub struct TogetherRoomSession {
-    room_id: String,
-    key: TogetherRoomKey,
-    local_sender_id: String,
-    local_role: TogetherSenderRole,
-    outgoing_seq: u64,
-    replay_window: ReplayWindow,
-}
-
-impl TogetherRoomSession {
-    pub fn new(
-        room_id: String,
-        key: TogetherRoomKey,
-        local_sender_id: String,
-        local_role: TogetherSenderRole,
-    ) -> Result<Self, TogetherCryptoError> {
-        if !is_valid_room_id(&room_id) {
-            return Err(TogetherCryptoError::InvalidRoomId(room_id));
-        }
-        if !is_valid_member_id(&local_sender_id) {
-            return Err(TogetherCryptoError::InvalidSenderId(local_sender_id));
-        }
-        Ok(Self {
-            room_id,
-            key,
-            local_sender_id,
-            local_role,
-            outgoing_seq: 0,
-            replay_window: ReplayWindow::default(),
-        })
-    }
-
-    pub fn room_id(&self) -> &str {
-        &self.room_id
-    }
-
-    pub fn local_sender_id(&self) -> &str {
-        &self.local_sender_id
-    }
-
-    pub const fn local_role(&self) -> TogetherSenderRole {
-        self.local_role
-    }
-
-    pub fn set_local_role(&mut self, role: TogetherSenderRole) {
-        self.local_role = role;
-    }
-
-    pub const fn outgoing_seq(&self) -> u64 {
-        self.outgoing_seq
-    }
-
-    pub fn seal_bytes(&mut self, plaintext: &[u8]) -> Result<TogetherEnvelope, TogetherCryptoError> {
-        let next_seq = self
-            .outgoing_seq
-            .checked_add(1)
-            .ok_or(TogetherCryptoError::InvalidKeyMaterial("sequence counter exhausted"))?;
-        let aad = TogetherAad {
-            room_id: self.room_id.clone(),
-            protocol_version: TOGETHER_PROTOCOL_VERSION,
-            sender_role: self.local_role,
-            sender_id: self.local_sender_id.clone(),
-            seq: next_seq,
-        };
-        let env = seal_envelope(&self.key, &aad, plaintext)?;
-        self.outgoing_seq = next_seq;
-        Ok(env)
-    }
-
-    pub fn open_bytes(&mut self, envelope: &TogetherEnvelope) -> Result<Vec<u8>, TogetherCryptoError> {
-        open_envelope(&self.key, &self.room_id, envelope, &mut self.replay_window)
-    }
-
-    pub fn seal_message(
-        &mut self,
-        payload: TogetherMessagePayload,
-    ) -> Result<TogetherEnvelope, TogetherCryptoError> {
-        let preview_seq = self
-            .outgoing_seq
-            .checked_add(1)
-            .ok_or(TogetherCryptoError::InvalidKeyMaterial("sequence counter exhausted"))?;
-        let msg = TogetherMessage {
-            from: self.local_sender_id.clone(),
-            seq: preview_seq,
-            payload,
-        };
-        let encoded = serde_json::to_vec(&msg)
-            .map_err(|e| TogetherCryptoError::InvalidPayload(e.to_string()))?;
-        self.seal_bytes(&encoded)
-    }
-
-    pub fn open_message(
-        &mut self,
-        envelope: &TogetherEnvelope,
-    ) -> Result<TogetherMessage, TogetherCryptoError> {
-        let plain = self.open_bytes(envelope)?;
-        let msg: TogetherMessage = serde_json::from_slice(&plain)
-            .map_err(|e| TogetherCryptoError::InvalidPayload(e.to_string()))?;
-        if msg.from != envelope.sender_id || msg.seq != envelope.seq {
-            return Err(TogetherCryptoError::AuthenticationFailed);
-        }
-        if matches!(msg.payload, TogetherMessagePayload::Bye) {
-            self.replay_window.remove_sender(&msg.from);
-        }
-        Ok(msg)
     }
 }

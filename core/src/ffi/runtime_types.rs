@@ -1,15 +1,12 @@
 //! Strongly typed UniFFI records, enums, error boundary, and domain mapping helpers for
 //! [`super::runtime::FfiSeaowRuntime`].
-//!
-//! Keeps hot-path playback, authentication, lyrics, and cover payloads strongly typed across
-//! Kotlin/Swift while preserving canonical serde JSON serialization for rich recursive catalog
-//! and offline snapshot trees.
 
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::auth::{AuthError, AuthSnapshot};
 use crate::catalog::model::Lyrics;
-use crate::connect::{ConnectTransportError, DevicePlatform};
+use crate::connect::{ConnectTransportError, DevicePlatform, TogetherCryptoError};
+use crate::error::CoreError;
 use crate::resolver::ResolvedVideoStream;
 use crate::runtime::ResolvedPlaybackSource;
 use crate::sync::account_guard::{AccountGuardError, SignOutOutcome, SubscriptionPlan};
@@ -22,37 +19,54 @@ use super::connect::FfiSignOutResult;
 /// High-level runtime error boundary surfaced as `FfiCoreException` in generated Kotlin bindings.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiCoreError {
-    /// Active Google/YouTube Music session is missing.
-    #[error("Sign-in required: {reason}")]
+    /// Active Google/YouTube Music or third-party session is missing.
+    #[error("{reason}")]
     SignInRequired { reason: String },
 
     /// Active account is on YouTube Music Free tier where playback/offline is blocked.
-    #[error("Premium required: {reason}")]
+    #[error("{reason}")]
     PremiumRequired { reason: String },
 
-    /// Upstream YouTube Music or Connect rejected credentials (`401`/`403`).
-    #[error("Authentication rejected: {reason}")]
+    /// Session or credentials were rejected (`401`/`403` or wrong username/password).
+    #[error("{reason}")]
     AuthRejected { reason: String },
 
     /// Caller passed an empty, malformed, or policy-disallowed parameter.
-    #[error("Invalid argument: {reason}")]
+    #[error("{reason}")]
     InvalidArgument { reason: String },
 
-    /// Caller supplied malformed JSON or serialization failed.
-    #[error("Invalid JSON payload: {reason}")]
+    /// Caller supplied unreadable data or serialization failed.
+    #[error("{reason}")]
     InvalidJson { reason: String },
 
-    /// Upstream HTTPS / WebSocket transport or API failure.
-    #[error("Network error: {reason}")]
+    /// Upstream HTTPS / live connection failure.
+    #[error("{reason}")]
     Network { reason: String },
 
-    /// Cryptographic authentication, `.seao` decryption, or E2E verification failure.
-    #[error("Cryptography failure: {reason}")]
+    /// Room or offline container verification failure.
+    #[error("{reason}")]
     Crypto { reason: String },
 
-    /// Filesystem, runtime initialization, or internal state error.
-    #[error("Runtime error: {reason}")]
+    /// Local storage, runtime initialization, or service unavailability error.
+    #[error("{reason}")]
     Runtime { reason: String },
+}
+
+impl From<CoreError> for FfiCoreError {
+    fn from(err: CoreError) -> Self {
+        match err {
+            CoreError::SignInRequired(reason) => Self::SignInRequired { reason },
+            CoreError::PremiumRequired(reason) => Self::PremiumRequired { reason },
+            CoreError::AuthRejected(reason) | CoreError::InvalidCredentials(reason) => {
+                Self::AuthRejected { reason }
+            }
+            CoreError::InvalidInput(reason) => Self::InvalidArgument { reason },
+            CoreError::Network(reason) => Self::Network { reason },
+            CoreError::ServiceUnavailable(reason)
+            | CoreError::PlaybackUnavailable(reason)
+            | CoreError::Storage(reason) => Self::Runtime { reason },
+        }
+    }
 }
 
 /// Subscription plan classification matching [`crate::sync::account_guard::SubscriptionPlan`].
@@ -105,7 +119,7 @@ impl From<AuthSnapshot> for FfiAuthSnapshot {
     }
 }
 
-/// Resolved audio source for native playback (`is_offline == true` => local `.seao` v2 path).
+/// Resolved audio source for native playback (`is_offline == true` => local offline file).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiResolvedStream {
     pub track_id: String,
@@ -219,101 +233,85 @@ pub(crate) fn map_sign_out(outcome: SignOutOutcome) -> FfiSignOutResult {
 
 pub(crate) fn map_auth_err(err: AuthError) -> FfiCoreError {
     match err {
-        AuthError::SignInRequired => FfiCoreError::SignInRequired {
-            reason: err.to_string(),
-        },
-        AuthError::PremiumRequired => FfiCoreError::PremiumRequired {
-            reason: err.to_string(),
-        },
-        AuthError::AuthRejected => FfiCoreError::AuthRejected {
-            reason: err.to_string(),
-        },
-        AuthError::InvalidCredentials(reason) => FfiCoreError::InvalidArgument { reason },
-        AuthError::Network(reason) => FfiCoreError::Network { reason },
-        AuthError::Guard(AccountGuardError::InvalidCredentials(reason)) => {
-            FfiCoreError::InvalidArgument { reason }
+        AuthError::InvalidCredentials(_)
+        | AuthError::Guard(AccountGuardError::InvalidCredentials(_)) => {
+            FfiCoreError::InvalidArgument {
+                reason: err.to_string(),
+            }
         }
-        AuthError::Guard(AccountGuardError::VerificationFailed(reason)) => {
-            FfiCoreError::Crypto { reason }
+        AuthError::Guard(ref g @ AccountGuardError::VerificationFailed(_)) => {
+            FfiCoreError::Crypto {
+                reason: g.to_string(),
+            }
         }
         AuthError::Guard(other) => FfiCoreError::Runtime {
             reason: other.to_string(),
         },
+        other => FfiCoreError::from(CoreError::from(other)),
     }
 }
 
 pub(crate) fn map_string_err(reason: String) -> FfiCoreError {
-    let lower = reason.to_ascii_lowercase();
-    if lower.contains("sign-in required") || lower == "signed out" || lower == "signin_required" {
-        FfiCoreError::SignInRequired { reason }
-    } else if lower.contains("premium required") {
-        FfiCoreError::PremiumRequired { reason }
-    } else if lower == "auth_required" || lower.contains("unauthorized") {
-        FfiCoreError::AuthRejected { reason }
-    } else if lower.starts_with("invalid")
-        || lower.contains("blocked_")
-        || lower.contains("rejected")
-    {
-        FfiCoreError::InvalidArgument { reason }
-    } else if lower.contains("network")
-        || lower.contains("http")
-        || lower.contains("timeout")
-        || lower.contains("timed out")
-        || lower.contains("status ")
-    {
-        FfiCoreError::Network { reason }
-    } else if lower.contains("decrypt") || lower.contains("auth tag") || lower.contains("aead") {
-        FfiCoreError::Crypto { reason }
-    } else {
-        FfiCoreError::Runtime { reason }
+    FfiCoreError::from(CoreError::from_raw_message(&reason))
+}
+
+pub(crate) fn map_together_core_err(err: TogetherCryptoError) -> FfiCoreError {
+    match err {
+        TogetherCryptoError::InvalidRoomCode
+        | TogetherCryptoError::InvalidRoomId(_)
+        | TogetherCryptoError::InvalidSenderId(_)
+        | TogetherCryptoError::InvalidRelayOrigin(_)
+        | TogetherCryptoError::FrameTooLarge { .. } => FfiCoreError::InvalidArgument {
+            reason: err.to_string(),
+        },
+        TogetherCryptoError::InvalidPayload(_) => FfiCoreError::InvalidJson {
+            reason: err.to_string(),
+        },
+        TogetherCryptoError::InvalidKeyMaterial(_)
+        | TogetherCryptoError::InvalidSequence { .. }
+        | TogetherCryptoError::MalformedEnvelope(_)
+        | TogetherCryptoError::AuthenticationFailed => FfiCoreError::Crypto {
+            reason: err.to_string(),
+        },
+        TogetherCryptoError::RngFailure => FfiCoreError::Runtime {
+            reason: err.to_string(),
+        },
     }
 }
 
 pub(crate) fn map_connect_err(err: ConnectTransportError) -> FfiCoreError {
     match err {
-        ConnectTransportError::InvalidInput(reason) => FfiCoreError::InvalidArgument { reason },
-        ConnectTransportError::Unauthorized => FfiCoreError::AuthRejected {
+        ConnectTransportError::Json(_) => FfiCoreError::InvalidJson {
             reason: err.to_string(),
         },
+        ConnectTransportError::Crypto(crypto) => map_together_core_err(crypto),
         ConnectTransportError::RateLimited { .. }
         | ConnectTransportError::HttpStatus { .. }
         | ConnectTransportError::Network(_) => FfiCoreError::Network {
             reason: err.to_string(),
         },
-        ConnectTransportError::Json(reason) => FfiCoreError::InvalidJson { reason },
-        ConnectTransportError::Protocol(proto) => FfiCoreError::InvalidArgument {
-            reason: proto.to_string(),
-        },
-        ConnectTransportError::Crypto(crypto) => FfiCoreError::Crypto {
-            reason: crypto.to_string(),
-        },
+        other => FfiCoreError::from(CoreError::from(other)),
     }
 }
 
 pub(crate) fn map_lastfm_err(err: LastFmError) -> FfiCoreError {
     match err {
-        LastFmError::InvalidParams(reason) => FfiCoreError::InvalidArgument { reason },
-        LastFmError::MissingCredentials(field) => FfiCoreError::InvalidArgument {
-            reason: format!("missing Last.fm credential: {field}"),
+        LastFmError::InvalidResponse(_) => FfiCoreError::InvalidJson {
+            reason: err.to_string(),
         },
-        LastFmError::InvalidResponse(reason) => FfiCoreError::InvalidJson { reason },
-        LastFmError::Api { .. } | LastFmError::HttpStatus(_) | LastFmError::Network(_) => {
-            FfiCoreError::Network {
-                reason: err.to_string(),
-            }
-        }
+        other => FfiCoreError::from(CoreError::from(other)),
     }
 }
 
 pub(crate) fn to_json_string<T: Serialize>(value: &T) -> Result<String, FfiCoreError> {
-    serde_json::to_string(value).map_err(|e| FfiCoreError::InvalidJson {
-        reason: e.to_string(),
+    serde_json::to_string(value).map_err(|_| FfiCoreError::InvalidJson {
+        reason: "Unable to prepare the requested data.".into(),
     })
 }
 
 pub(crate) fn from_json_str<T: DeserializeOwned>(raw: &str) -> Result<T, FfiCoreError> {
-    serde_json::from_str(raw).map_err(|e| FfiCoreError::InvalidJson {
-        reason: e.to_string(),
+    serde_json::from_str(raw).map_err(|_| FfiCoreError::InvalidJson {
+        reason: "Unable to read the requested data.".into(),
     })
 }
 
@@ -324,8 +322,8 @@ pub(crate) fn parse_like_status(raw: &str) -> Result<LikeStatus, FfiCoreError> {
             Ok(LikeStatus::RemoveLike)
         }
         "dislike" | "disliked" => Ok(LikeStatus::Dislike),
-        other => Err(FfiCoreError::InvalidArgument {
-            reason: format!("unsupported like status '{other}'"),
+        _ => Err(FfiCoreError::InvalidArgument {
+            reason: "Unsupported rating action.".into(),
         }),
     }
 }
@@ -337,8 +335,8 @@ pub(crate) fn parse_device_platform(raw: &str) -> Result<DevicePlatform, FfiCore
         "linux" => Ok(DevicePlatform::Linux),
         "macos" | "mac" => Ok(DevicePlatform::Macos),
         "web" => Ok(DevicePlatform::Web),
-        other => Err(FfiCoreError::InvalidArgument {
-            reason: format!("unsupported device platform '{other}'"),
+        _ => Err(FfiCoreError::InvalidArgument {
+            reason: "Unsupported device type.".into(),
         }),
     }
 }

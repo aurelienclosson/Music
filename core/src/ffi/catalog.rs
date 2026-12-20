@@ -74,6 +74,7 @@ pub struct FfiTrack {
     pub cover: Option<String>,
     pub duration_seconds: u32,
     pub explicit: bool,
+    pub has_video_clip: bool,
     pub set_video_id: Option<String>,
 }
 
@@ -92,6 +93,7 @@ impl From<Entry> for FfiTrack {
             cover: entry.cover,
             duration_seconds: entry.duration,
             explicit: entry.explicit,
+            has_video_clip: entry.has_video_clip,
             set_video_id: entry.set_video_id,
         }
     }
@@ -220,8 +222,8 @@ impl From<Lyrics> for FfiLyrics {
 }
 
 fn parse_json_value(raw_json: &str) -> Result<Value, FfiError> {
-    serde_json::from_str(raw_json).map_err(|e| FfiError::InvalidJson {
-        reason: e.to_string(),
+    serde_json::from_str(raw_json).map_err(|_| FfiError::InvalidJson {
+        reason: "Unable to read catalog data.".into(),
     })
 }
 

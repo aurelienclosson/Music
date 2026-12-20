@@ -20,6 +20,7 @@ pub mod connect;
 pub mod offline;
 pub mod platform;
 pub mod runtime;
+mod runtime_social;
 mod runtime_taste;
 pub mod runtime_types;
 mod runtime_ws;
@@ -40,24 +41,24 @@ pub use runtime_types::*;
 /// Unified FFI error boundary surfaced as `FfiException` in generated Kotlin bindings.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
-    /// Malformed or unexpected JSON input passed across the FFI boundary.
-    #[error("Invalid JSON payload: {reason}")]
+    /// Unreadable or unexpected data passed across the FFI boundary.
+    #[error("{reason}")]
     InvalidJson { reason: String },
 
     /// Caller supplied an out-of-range, empty, or unsafe parameter.
-    #[error("Invalid parameter: {reason}")]
+    #[error("{reason}")]
     InvalidArgument { reason: String },
 
-    /// AEAD authentication, HKDF derivation, or CSPRNG failure.
-    #[error("Cryptography failure: {reason}")]
+    /// Verification or security check failure.
+    #[error("{reason}")]
     Crypto { reason: String },
 
-    /// Requested byte slice or HTTP `Range` header lies outside the payload bounds.
-    #[error("Byte range not satisfiable: {reason}")]
+    /// Requested byte slice lies outside the media bounds.
+    #[error("{reason}")]
     RangeNotSatisfiable { reason: String },
 
-    /// Underlying filesystem read/write error.
-    #[error("I/O error: {reason}")]
+    /// Local storage read/write error.
+    #[error("{reason}")]
     Io { reason: String },
 }
 

@@ -85,14 +85,37 @@ async fn runtime_migrates_v1_identity_resolves_offline_first_and_purges_on_sign_
             album: "Whenever You Need Somebody".into(),
             duration_secs: 213,
             cover_url: None,
+            has_video_clip: false,
         },
-        context: crate::taste::ListeningContext::new(10, false),
+        context: crate::taste::ListeningContext::new(10),
         listened_secs: Some(213),
         timestamp_secs: Some(1_760_000_000),
     })
     .unwrap();
     assert!(local_dir.join("taste.json").exists());
     assert_eq!(rt.taste().summary().total_signals, 1);
+
+    // Explicit reset_taste_profile clears signals and removes taste.json; re-record to test sign_out wipe too.
+    rt.reset_taste_profile().expect("reset taste profile");
+    assert!(!local_dir.join("taste.json").exists());
+    assert_eq!(rt.taste().summary().total_signals, 0);
+    rt.taste_record_signal(crate::taste::TasteSignal {
+        kind: crate::taste::TasteSignalKind::Liked,
+        track: crate::taste::TasteTrackCandidate {
+            id: "dQw4w9WgXcQ".into(),
+            title: "Never Gonna Give You Up".into(),
+            artist: "Rick Astley".into(),
+            album: "Whenever You Need Somebody".into(),
+            duration_secs: 213,
+            cover_url: None,
+            has_video_clip: false,
+        },
+        context: crate::taste::ListeningContext::new(10),
+        listened_secs: None,
+        timestamp_secs: Some(1_760_000_010),
+    })
+    .unwrap();
+    assert!(local_dir.join("taste.json").exists());
 
     let resolved = rt
         .resolve_audio("dQw4w9WgXcQ", Quality::High)
@@ -178,8 +201,9 @@ async fn runtime_account_switch_flushes_cache_resets_resolver_and_purges_old_vau
             album: String::new(),
             duration_secs: 180,
             cover_url: None,
+            has_video_clip: false,
         },
-        context: crate::taste::ListeningContext::new(20, false),
+        context: crate::taste::ListeningContext::new(20),
         listened_secs: None,
         timestamp_secs: Some(1_760_000_000),
     })

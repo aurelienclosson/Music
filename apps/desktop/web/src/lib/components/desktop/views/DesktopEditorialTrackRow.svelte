@@ -72,7 +72,7 @@
 		'group flex items-center gap-3.5 rounded-[14px] px-3 transition-colors duration-150',
 		coverSize === 44 ? 'h-[60px]' : 'h-[64px]',
 		current
-			? 'bg-[#D6002F]/[0.07] dark:bg-[#E11D48]/[0.13]'
+			? 'bg-[#784922]/[0.10] dark:bg-[#F2B880]/[0.14]'
 			: 'hover:bg-on-surface/[0.04]'
 	]}
 >

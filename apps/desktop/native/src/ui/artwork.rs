@@ -17,13 +17,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use iced::widget::canvas::Canvas;
-use iced::widget::{container, image as iced_image};
-use iced::{Border, Color, ContentFit, Element, Length};
+use iced::widget::image as iced_image;
+use iced::{ContentFit, Element, Length};
 use image::imageops::FilterType;
 use seaowcore::library::fs_secure;
 use seaowcore::offline::seao::{is_allowed_cover_url, is_allowed_media_redirect};
 use seaowcore::runtime::SeaowRuntime;
 
+use super::artwork_blur::{box_blur_rgba_3pass, smooth_aura};
+use super::rounded::{round_corners_rgba, square_crop, square_variant};
 use super::widgets::{artwork_swatch, ArtworkSwatchCanvas};
 use crate::state::{AppState, Message};
 use crate::theme::{CoverPaletteSamples, Rgb};
@@ -34,6 +36,11 @@ const MAX_COVER_DOWNLOAD_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_SHARP_EDGE: u32 = 1080;
 const AURA_SIZE: u32 = 64;
 const AURA_BLUR_RADIUS: usize = 6;
+/// The blurred aura is smoothly upscaled on the CPU so the GPU never magnifies a tiny texture
+/// (which showed a visible grid / banding on large screens).
+const AURA_OUT: u32 = 256;
+const CARD_EDGE: u32 = 400;
+const THUMB_EDGE: u32 = 128;
 const MAX_RAM_COVERS: usize = 128;
 
 fn is_google_artwork_host(host: &str) -> bool {
@@ -172,6 +179,9 @@ pub struct DecodedCover {
     pub sharp_width: u32,
     pub sharp_height: u32,
     pub sharp_rgba: Vec<u8>,
+    pub card_rgba: Vec<u8>,
+    pub thumb_rgba: Vec<u8>,
+    pub circle_rgba: Vec<u8>,
     pub aura_rgba: Vec<u8>,
     pub palette: CoverPaletteSamples,
 }
@@ -179,17 +189,41 @@ pub struct DecodedCover {
 /// GPU-ready `iced` artwork handles and real 4-zone WCAG palette cached per URL.
 #[derive(Debug, Clone)]
 pub struct LoadedCover {
+    /// Square HD cover with large rounded corners (Expanded Player, banners).
     pub sharp: iced_image::Handle,
+    /// Rounded square for cards (`CARD_EDGE` px).
+    pub card: iced_image::Handle,
+    /// Rounded square for list rows (`THUMB_EDGE` px).
+    pub thumb: iced_image::Handle,
+    /// Circle for avatars and artists (`THUMB_EDGE` px).
+    pub circle: iced_image::Handle,
     pub aura: iced_image::Handle,
     pub palette: CoverPaletteSamples,
 }
 
 impl LoadedCover {
     pub fn from_decoded(d: DecodedCover) -> Self {
+        let handle = |edge: u32, rgba: Vec<u8>| iced_image::Handle::from_rgba(edge, edge, rgba);
         Self {
             sharp: iced_image::Handle::from_rgba(d.sharp_width, d.sharp_height, d.sharp_rgba),
-            aura: iced_image::Handle::from_rgba(AURA_SIZE, AURA_SIZE, d.aura_rgba),
+            card: handle(CARD_EDGE, d.card_rgba),
+            thumb: handle(THUMB_EDGE, d.thumb_rgba),
+            circle: handle(THUMB_EDGE, d.circle_rgba),
+            aura: iced_image::Handle::from_rgba(AURA_OUT, AURA_OUT, d.aura_rgba),
             palette: d.palette,
+        }
+    }
+
+    /// Picks the best pre-rounded variant for a `width`-wide slot (`circle` for avatars).
+    pub fn variant(&self, width: f32, circle: bool) -> iced_image::Handle {
+        if circle {
+            self.circle.clone()
+        } else if width <= 72.0 {
+            self.thumb.clone()
+        } else if width <= 240.0 {
+            self.card.clone()
+        } else {
+            self.sharp.clone()
         }
     }
 }
@@ -345,25 +379,34 @@ fn save_cover_cache_atomic(covers_dir: &Path, disk_path: &Path, bytes: &[u8]) {
 pub fn decode_cover_bytes(bytes: &[u8]) -> Result<DecodedCover, String> {
     let img = image::load_from_memory(bytes).map_err(|e| format!("cover decode failed: {e}"))?;
 
-    let sharp_img = if img.width() > MAX_SHARP_EDGE || img.height() > MAX_SHARP_EDGE {
-        img.resize(MAX_SHARP_EDGE, MAX_SHARP_EDGE, FilterType::Triangle)
+    let squared = square_crop(&img);
+    let sharp_img = if squared.width() > MAX_SHARP_EDGE {
+        squared.resize(MAX_SHARP_EDGE, MAX_SHARP_EDGE, FilterType::Triangle)
     } else {
-        img.clone()
+        squared.clone()
     };
-    let sharp_rgba = sharp_img.to_rgba8();
+    let mut sharp_rgba = sharp_img.to_rgba8();
     let (sharp_width, sharp_height) = sharp_rgba.dimensions();
+    round_corners_rgba(&mut sharp_rgba, sharp_width, sharp_height, sharp_width as f32 * 0.06);
+    let card_rgba = square_variant(&squared, CARD_EDGE, 0.09, false);
+    let thumb_rgba = square_variant(&squared, THUMB_EDGE, 0.17, false);
+    let circle_rgba = square_variant(&squared, THUMB_EDGE, 0.0, true);
 
     let small = img
         .resize_exact(AURA_SIZE, AURA_SIZE, FilterType::Triangle)
         .to_rgba8();
     let small_raw = small.into_raw();
     let palette = sample_four_zone_palette(&small_raw, AURA_SIZE as usize, AURA_SIZE as usize);
-    let aura_rgba = box_blur_rgba_3pass(&small_raw, AURA_SIZE as usize, AURA_SIZE as usize, AURA_BLUR_RADIUS);
+    let aura_small = box_blur_rgba_3pass(&small_raw, AURA_SIZE as usize, AURA_SIZE as usize, AURA_BLUR_RADIUS);
+    let aura_rgba = smooth_aura(aura_small, AURA_SIZE, AURA_OUT);
 
     Ok(DecodedCover {
         sharp_width,
         sharp_height,
         sharp_rgba: sharp_rgba.into_raw(),
+        card_rgba,
+        thumb_rgba,
+        circle_rgba,
         aura_rgba,
         palette,
     })
@@ -448,82 +491,6 @@ pub fn sample_four_zone_palette(rgba: &[u8], width: usize, height: usize) -> Cov
     }
 }
 
-/// Fast 3-pass separable box blur approximating a Gaussian soft aura on a `64x64` RGBA buffer.
-pub fn box_blur_rgba_3pass(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
-    if width == 0 || height == 0 || radius == 0 || src.len() < width * height * 4 {
-        return src.to_vec();
-    }
-    let mut cur = src.to_vec();
-    let mut tmp = vec![0u8; width * height * 4];
-    for _ in 0..3 {
-        box_blur_horizontal(&cur, &mut tmp, width, height, radius);
-        box_blur_vertical(&tmp, &mut cur, width, height, radius);
-    }
-    for px in cur.as_chunks_mut::<4>().0 {
-        px[3] = 255;
-    }
-    cur
-}
-
-fn box_blur_horizontal(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let win = (r * 2 + 1) as u32;
-    for y in 0..h {
-        let row_off = y * w * 4;
-        let mut sums = [0u32; 3];
-        for dx in -(r as isize)..=(r as isize) {
-            let sx = dx.clamp(0, (w - 1) as isize) as usize;
-            let i = row_off + sx * 4;
-            sums[0] += u32::from(src[i]);
-            sums[1] += u32::from(src[i + 1]);
-            sums[2] += u32::from(src[i + 2]);
-        }
-        for x in 0..w {
-            let out = row_off + x * 4;
-            dst[out] = (sums[0] / win) as u8;
-            dst[out + 1] = (sums[1] / win) as u8;
-            dst[out + 2] = (sums[2] / win) as u8;
-            dst[out + 3] = 255;
-
-            let rem_x = (x as isize - r as isize).clamp(0, (w - 1) as isize) as usize;
-            let add_x = (x as isize + r as isize + 1).clamp(0, (w - 1) as isize) as usize;
-            let ri = row_off + rem_x * 4;
-            let ai = row_off + add_x * 4;
-            for c in 0..3 {
-                sums[c] = sums[c] + u32::from(src[ai + c]) - u32::from(src[ri + c]);
-            }
-        }
-    }
-}
-
-fn box_blur_vertical(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize) {
-    let win = (r * 2 + 1) as u32;
-    for x in 0..w {
-        let mut sums = [0u32; 3];
-        for dy in -(r as isize)..=(r as isize) {
-            let sy = dy.clamp(0, (h - 1) as isize) as usize;
-            let i = (sy * w + x) * 4;
-            sums[0] += u32::from(src[i]);
-            sums[1] += u32::from(src[i + 1]);
-            sums[2] += u32::from(src[i + 2]);
-        }
-        for y in 0..h {
-            let out = (y * w + x) * 4;
-            dst[out] = (sums[0] / win) as u8;
-            dst[out + 1] = (sums[1] / win) as u8;
-            dst[out + 2] = (sums[2] / win) as u8;
-            dst[out + 3] = 255;
-
-            let rem_y = (y as isize - r as isize).clamp(0, (h - 1) as isize) as usize;
-            let add_y = (y as isize + r as isize + 1).clamp(0, (h - 1) as isize) as usize;
-            let ri = (rem_y * w + x) * 4;
-            let ai = (add_y * w + x) * 4;
-            for c in 0..3 {
-                sums[c] = sums[c] + u32::from(src[ai + c]) - u32::from(src[ri + c]);
-            }
-        }
-    }
-}
-
 /// Renders real GPU-uploaded cover art when cached, falling back cleanly to a subtle gradient swatch.
 pub fn cover_art<'a>(
     state: &'a AppState,
@@ -534,24 +501,12 @@ pub fn cover_art<'a>(
     radius: f32,
 ) -> Element<'a, Message> {
     if let Some(loaded) = cover_url.and_then(|u| state.artwork.get(u)) {
-        return container(
-            iced_image::Image::new(loaded.sharp.clone())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .content_fit(ContentFit::Cover),
-        )
-        .width(Length::Fixed(width))
-        .height(Length::Fixed(height))
-        .clip(true)
-        .style(move |_| container::Style {
-            border: Border {
-                radius: radius.into(),
-                width: 1.0,
-                color: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
-            },
-            ..container::Style::default()
-        })
-        .into();
+        let circle = radius >= width.min(height) * 0.5 - 0.5;
+        return iced_image::Image::new(loaded.variant(width.max(height), circle))
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(height))
+            .content_fit(ContentFit::Cover)
+            .into();
     }
     artwork_swatch(fallback, width, height, radius)
 }
@@ -646,32 +601,12 @@ mod tests {
     }
 
     #[test]
-    fn three_pass_box_blur_preserves_dimensions_and_smooths_edges() {
-        let mut rgba = vec![0u8; 64 * 64 * 4];
-        for y in 0..64 {
-            for x in 0..64 {
-                let i = (y * 64 + x) * 4;
-                let v = if x < 32 { 240 } else { 20 };
-                rgba[i] = v;
-                rgba[i + 1] = v;
-                rgba[i + 2] = v;
-                rgba[i + 3] = 255;
-            }
-        }
-        let blurred = box_blur_rgba_3pass(&rgba, 64, 64, 6);
-        assert_eq!(blurred.len(), 64 * 64 * 4);
-        let mid_idx = (32 * 64 + 32) * 4;
-        assert!((80..=180).contains(&blurred[mid_idx]));
-        assert_eq!(blurred[mid_idx + 3], 255);
-    }
-
-    #[test]
     fn decode_cover_bytes_decodes_embedded_png_icon_cleanly() {
         const ICON_PNG: &[u8] = include_bytes!("../../../shell/icons/64x64.png");
         let decoded = decode_cover_bytes(ICON_PNG).expect("valid PNG should decode cleanly");
         assert_eq!(decoded.sharp_width, 64);
         assert_eq!(decoded.sharp_height, 64);
         assert_eq!(decoded.sharp_rgba.len(), 64 * 64 * 4);
-        assert_eq!(decoded.aura_rgba.len(), 64 * 64 * 4);
+        assert_eq!(decoded.aura_rgba.len(), (AURA_OUT * AURA_OUT * 4) as usize);
     }
 }

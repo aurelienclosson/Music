@@ -84,15 +84,6 @@ pub enum MediaBackendKind {
     InMemory,
 }
 
-impl MediaBackendKind {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::NativeOs => "Native SMTC/MPRIS2",
-            Self::InMemory => "Headless In-Memory",
-        }
-    }
-}
-
 /// Raw track state submitted by `AppState` for publication to the OS media panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaMetadataInput {
@@ -264,7 +255,7 @@ fn has_live_linux_gui_bus() -> bool {
 
 /// Thread-safe OS media transport bridge backed by `souvlaki` (SMTC/MPRIS2) or deterministic in-memory state.
 pub struct MediaTransportBridge {
-    identity: OsMediaIdentity,
+    #[cfg_attr(not(test), allow(dead_code))]
     backend_kind: MediaBackendKind,
     #[cfg(any(windows, target_os = "linux"))]
     os_controls: Option<souvlaki::MediaControls>,
@@ -315,7 +306,6 @@ impl MediaTransportBridge {
         drop(tx);
 
         Self {
-            identity,
             backend_kind,
             #[cfg(any(windows, target_os = "linux"))]
             os_controls,
@@ -362,10 +352,7 @@ impl MediaTransportBridge {
         Some(controls)
     }
 
-    pub const fn identity(&self) -> OsMediaIdentity {
-        self.identity
-    }
-
+    #[cfg(test)]
     pub const fn backend_kind(&self) -> MediaBackendKind {
         self.backend_kind
     }

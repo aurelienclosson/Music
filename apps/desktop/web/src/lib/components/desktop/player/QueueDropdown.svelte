@@ -83,7 +83,7 @@
 			aria-labelledby={`${id}-title`}
 			onkeydown={key}
 			transition:fly={{ y: 8, duration: 150 }}
-			class="absolute right-0 bottom-[calc(100%+24px)] z-50 flex max-h-[min(60vh,460px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 [box-shadow:var(--seaow-shadow-floating,0_16px_42px_-8px_rgb(15_23_42/0.22)),var(--seaow-glass-inset,inset_0_1px_0_0_rgb(255_255_255/0.12))] backdrop-blur-2xl"
+			class="absolute right-0 bottom-[calc(100%+24px)] z-50 flex max-h-[min(60vh,460px)] w-[360px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 [box-shadow:var(--seaow-shadow-floating,0_16px_42px_-8px_rgb(33_26_22/0.22)),var(--seaow-glass-inset,inset_0_1px_0_0_rgb(255_255_255/0.12))] backdrop-blur-2xl"
 		>
 			<div class="flex shrink-0 items-center justify-between gap-2 pl-5 pr-3 pt-3 pb-2">
 				<div class="flex min-w-0 items-center gap-2">

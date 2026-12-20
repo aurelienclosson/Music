@@ -1,142 +1,17 @@
-//! Expanded Sanctuary GPU dissolve veil, live-output dot, WCAG AA capsule pills, and queue row
+//! Expanded Player live-output dot, WCAG AA capsule pills, and queue row
 //! primitives (`src/ui/sanctuary_stage.rs`).
 
 use iced::mouse;
-use iced::widget::canvas::{self, gradient::Linear, Event, Frame, Geometry, Path, Program};
+use iced::widget::canvas::{Frame, Geometry, Path, Program};
 use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Size, Theme};
+use iced::{Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Theme};
 
 use super::artwork::cover_art;
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL, M3_SHAPE_MD};
 use crate::state::player::{format_duration, TrackItem};
 use crate::state::{AppState, Message};
-use crate::theme::{mix_rgb, rgb_to_iced, AdaptiveStagePalette, CoverPaletteSamples, Rgb};
-
-/// Plane 2 full-window seamless horizontal GPU dissolve & multi-zone WCAG AA veil (`zero vertical seam`).
-#[derive(Debug, Clone, Copy)]
-pub struct SanctuaryDissolveCanvas {
-    pub samples: CoverPaletteSamples,
-    pub stage: AdaptiveStagePalette,
-    pub has_left_sharp_cover: bool,
-}
-
-impl Program<Message> for SanctuaryDissolveCanvas {
-    type State = ();
-
-    fn update(
-        &self,
-        _state: &mut Self::State,
-        event: Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> (canvas::event::Status, Option<Message>) {
-        match event {
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                if let Some(pos) = cursor.position_in(bounds) {
-                    if bounds.width > 1.0 && bounds.height > 1.0 {
-                        let nx = ((pos.x / bounds.width) - 0.5) * 2.0;
-                        let ny = ((pos.y / bounds.height) - 0.5) * 2.0;
-                        return (
-                            canvas::event::Status::Ignored,
-                            Some(Message::SanctuaryPointerMoved(nx, ny)),
-                        );
-                    }
-                }
-            }
-            Event::Mouse(mouse::Event::CursorLeft) => {
-                return (
-                    canvas::event::Status::Ignored,
-                    Some(Message::SanctuaryPointerLeft),
-                );
-            }
-            _ => {}
-        }
-        (canvas::event::Status::Ignored, None)
-    }
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &iced::Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let w = bounds.width.max(16.0);
-        let h = bounds.height.max(16.0);
-
-        let scrim_rgb = self.stage.scrim.rgb;
-        let seam_rgb = mix_rgb(
-            self.samples.right,
-            scrim_rgb,
-            self.stage.scrim.alpha.clamp(0.38, 0.76),
-        );
-        let right_veil_alpha = self
-            .stage
-            .scrim
-            .alpha
-            .max(if self.stage.uses_dark_ink { 0.52 } else { 0.42 });
-
-        // 1. Horizontal GPU dissolve (`35% -> 50% -> 68%`) peaking at exact `alpha = 1.0` at
-        //    `x = 50%` so the sharp left-half cover melts with mathematically ZERO vertical seam.
-        if self.has_left_sharp_cover {
-            let x_start = w * 0.35;
-            let x_mid = w * 0.50;
-            let x_end = w * 0.68;
-
-            let left_dissolve = Linear::new(Point::new(x_start, 0.0), Point::new(x_mid, 0.0))
-                .add_stop(0.00, rgb_to_iced(seam_rgb, 0.0))
-                .add_stop(0.35, rgb_to_iced(seam_rgb, 0.28))
-                .add_stop(0.70, rgb_to_iced(seam_rgb, 0.78))
-                .add_stop(1.00, rgb_to_iced(seam_rgb, 1.0));
-            frame.fill_rectangle(
-                Point::new(x_start, 0.0),
-                Size::new((x_mid - x_start) + 0.5, h),
-                left_dissolve,
-            );
-
-            let right_dissolve = Linear::new(Point::new(x_mid, 0.0), Point::new(x_end, 0.0))
-                .add_stop(0.00, rgb_to_iced(seam_rgb, 1.0))
-                .add_stop(0.45, rgb_to_iced(seam_rgb, 1.0 - (1.0 - right_veil_alpha) * 0.42))
-                .add_stop(1.00, rgb_to_iced(seam_rgb, right_veil_alpha));
-            frame.fill_rectangle(
-                Point::new(x_mid, 0.0),
-                Size::new((x_end - x_mid) + 0.5, h),
-                right_dissolve,
-            );
-
-            frame.fill_rectangle(
-                Point::new(x_end, 0.0),
-                Size::new((w - x_end).max(0.0), h),
-                rgb_to_iced(seam_rgb, right_veil_alpha),
-            );
-        }
-
-        // 2. Top header WCAG AA GPU veil (`0% -> 18%`).
-        let top_h = h * 0.18;
-        let top_peak = if self.stage.uses_dark_ink { 0.52 } else { 0.44 };
-        let top_grad = Linear::new(Point::ORIGIN, Point::new(0.0, top_h))
-            .add_stop(0.00, rgb_to_iced(scrim_rgb, top_peak))
-            .add_stop(0.50, rgb_to_iced(scrim_rgb, top_peak * 0.45))
-            .add_stop(1.00, rgb_to_iced(scrim_rgb, 0.0));
-        frame.fill_rectangle(Point::ORIGIN, Size::new(w, top_h), top_grad);
-
-        // 3. Bottom stage WCAG AA GPU veil (`50% -> 100%`).
-        let bot_y0 = h * 0.50;
-        let bot_h = h - bot_y0;
-        let bot_peak = if self.stage.uses_dark_ink { 0.88 } else { 0.84 };
-        let bot_grad = Linear::new(Point::new(0.0, bot_y0), Point::new(0.0, h))
-            .add_stop(0.00, rgb_to_iced(scrim_rgb, 0.0))
-            .add_stop(0.40, rgb_to_iced(scrim_rgb, bot_peak * 0.36))
-            .add_stop(0.75, rgb_to_iced(scrim_rgb, bot_peak * 0.78))
-            .add_stop(1.00, rgb_to_iced(scrim_rgb, bot_peak));
-        frame.fill_rectangle(Point::new(0.0, bot_y0), Size::new(w, bot_h), bot_grad);
-
-        vec![frame.into_geometry()]
-    }
-}
+use crate::theme::{rgb_to_iced, AdaptiveStagePalette, Rgb};
 
 /// Crisp `6x6` green live-output dot inside the `[Hostname]` Sanctuary pill.
 #[derive(Debug, Clone, Copy)]

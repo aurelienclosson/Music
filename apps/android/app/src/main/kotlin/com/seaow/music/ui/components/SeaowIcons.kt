@@ -492,7 +492,7 @@ object SeaowIcons {
     }
 
     @Composable
-    fun Car(
+    fun Share(
         modifier: Modifier = Modifier,
         size: Dp = 19.dp,
         tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -500,22 +500,44 @@ object SeaowIcons {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension / 24f
             val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val body = Path().apply {
-                moveTo(5.2f * s, 11.2f * s)
-                lineTo(7.2f * s, 6.4f * s)
-                lineTo(16.8f * s, 6.4f * s)
-                lineTo(18.8f * s, 11.2f * s)
-                lineTo(20.2f * s, 12.2f * s)
-                lineTo(20.2f * s, 17.2f * s)
-                lineTo(3.8f * s, 17.2f * s)
-                lineTo(3.8f * s, 12.2f * s)
-                close()
+            drawCircle(tint, radius = 2.6f * s, center = Offset(17.5f * s, 5.5f * s), style = stroke)
+            drawCircle(tint, radius = 2.6f * s, center = Offset(6.5f * s, 12.0f * s), style = stroke)
+            drawCircle(tint, radius = 2.6f * s, center = Offset(17.5f * s, 18.5f * s), style = stroke)
+            drawLine(tint, Offset(8.8f * s, 10.7f * s), Offset(15.2f * s, 6.8f * s), 1.9f * s, StrokeCap.Round)
+            drawLine(tint, Offset(8.8f * s, 13.3f * s), Offset(15.2f * s, 17.2f * s), 1.9f * s, StrokeCap.Round)
+        }
+    }
+
+    @Composable
+    fun AlbumDisc(
+        modifier: Modifier = Modifier,
+        size: Dp = 19.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawCircle(tint, radius = 8.4f * s, center = Offset(12f * s, 12f * s), style = stroke)
+            drawCircle(tint, radius = 2.4f * s, center = Offset(12f * s, 12f * s), style = stroke)
+        }
+    }
+
+    @Composable
+    fun ArtistPerson(
+        modifier: Modifier = Modifier,
+        size: Dp = 19.dp,
+        tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension / 24f
+            val stroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawCircle(tint, radius = 3.8f * s, center = Offset(12f * s, 8.2f * s), style = stroke)
+            val shoulders = Path().apply {
+                moveTo(5.2f * s, 19.4f * s)
+                cubicTo(5.6f * s, 15.2f * s, 8.6f * s, 14.0f * s, 12f * s, 14.0f * s)
+                cubicTo(15.4f * s, 14.0f * s, 18.4f * s, 15.2f * s, 18.8f * s, 19.4f * s)
             }
-            drawPath(body, tint, style = stroke)
-            drawCircle(tint, radius = 1.4f * s, center = Offset(7.4f * s, 14.2f * s))
-            drawCircle(tint, radius = 1.4f * s, center = Offset(16.6f * s, 14.2f * s))
-            drawLine(tint, Offset(5.8f * s, 17.4f * s), Offset(5.8f * s, 19.2f * s), 2.1f * s, StrokeCap.Round)
-            drawLine(tint, Offset(18.2f * s, 17.4f * s), Offset(18.2f * s, 19.2f * s), 2.1f * s, StrokeCap.Round)
+            drawPath(shoulders, tint, style = stroke)
         }
     }
 

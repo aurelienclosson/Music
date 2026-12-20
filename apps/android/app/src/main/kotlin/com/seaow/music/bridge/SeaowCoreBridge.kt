@@ -129,6 +129,7 @@ data class FfiTrack(
     val cover: String? = null,
     val durationSeconds: UInt = 0u,
     val explicit: Boolean = false,
+    val hasVideoClip: Boolean = false,
     val setVideoId: String? = null
 )
 

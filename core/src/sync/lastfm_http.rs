@@ -24,11 +24,14 @@ const LASTFM_USER_AGENT: &str = "SeaowMusic/1.1.0 (https://music.seaow.com)";
 const MAX_FIELD_BYTES: usize = 512;
 
 /// Last.fm credentials required for signed `track.updateNowPlaying` and `track.scrobble` calls.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct LastFmCredentials {
+    #[serde(default)]
     pub api_key: String,
+    #[serde(default)]
     pub api_secret: String,
+    #[serde(default)]
     pub session_key: String,
 }
 
@@ -74,21 +77,21 @@ impl fmt::Debug for LastFmMobileSession {
 /// Errors produced by [`LastFmHttpClient`] during signing, validation, or HTTPS transport.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LastFmError {
-    #[error("invalid Last.fm parameter: {0}")]
+    #[error("Please check your Last.fm details and try again.")]
     InvalidParams(String),
-    #[error("missing Last.fm credential: {0}")]
+    #[error("Last.fm connection is not configured.")]
     MissingCredentials(&'static str),
-    #[error("Last.fm API error {code}: {message}")]
+    #[error("Last.fm request could not be completed.")]
     Api {
         code: u32,
         message: String,
         transient: bool,
     },
-    #[error("Last.fm HTTP status {0}")]
+    #[error("Last.fm is temporarily unavailable.")]
     HttpStatus(u16),
-    #[error("Last.fm network error: {0}")]
+    #[error("Unable to reach Last.fm. Check your internet connection.")]
     Network(String),
-    #[error("Last.fm invalid JSON response: {0}")]
+    #[error("Unexpected response from Last.fm.")]
     InvalidResponse(String),
 }
 
@@ -278,6 +281,23 @@ impl LastFmHttpClient {
         Self {
             http,
             endpoint: LASTFM_API_URL.to_owned(),
+        }
+    }
+
+    /// Creates a client bound to a custom loopback endpoint for deterministic integration tests.
+    #[cfg(test)]
+    pub(crate) fn with_endpoint(endpoint: impl Into<String>) -> Self {
+        let http = Client::builder()
+            .user_agent(LASTFM_USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(10))
+            .tcp_nodelay(true)
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            http,
+            endpoint: endpoint.into(),
         }
     }
 

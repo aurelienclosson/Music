@@ -118,8 +118,47 @@ fn list_item_extracts_video_entries_and_clips_correctly() {
     assert_eq!(e1.id, "clip123");
     assert_eq!(e1.artist, "Artist Name");
     assert_eq!(e1.artist_id.as_deref(), Some("UCchannel1"));
+    assert!(e1.has_video_clip);
 
-    // 2. watchPlaylistEndpoint with videoId
+    // 1b. Audio-only Art Track (ATV) and uploaded locker track (PRIVATELY_OWNED_TRACK) MUST have has_video_clip == false
+    for non_clip_mvt in [
+        "MUSIC_VIDEO_TYPE_ATV",
+        "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK",
+    ] {
+        let atv = json!({
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Studio Song", "navigationEndpoint": {
+                    "watchEndpoint": {
+                        "videoId": "atv123",
+                        "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": non_clip_mvt}}
+                    }
+                }}]}}}
+            ]
+        });
+        let parsed = list_item(&atv, false).unwrap();
+        assert_eq!(parsed.kind, Kind::Track);
+        assert!(!parsed.has_video_clip, "{non_clip_mvt} must not set has_video_clip");
+    }
+
+    // 1c. UGC and OFFICIAL_SOURCE_MUSIC set has_video_clip == true
+    for clip_mvt in [
+        "MUSIC_VIDEO_TYPE_UGC",
+        "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC",
+    ] {
+        let ugc = json!({
+            "title": {"runs": [{"text": "Video Tile", "navigationEndpoint": {
+                "watchEndpoint": {
+                    "videoId": "ugc123",
+                    "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": clip_mvt}}
+                }
+            }}]}
+        });
+        let parsed = two_row(&ugc).unwrap();
+        assert_eq!(parsed.kind, Kind::Track);
+        assert!(parsed.has_video_clip, "{clip_mvt} must set has_video_clip");
+    }
+
+    // 2. watchPlaylistEndpoint with bare videoId -> has_video_clip == false
     let pl_video = json!({
         "flexColumns": [
             {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song In Mix", "navigationEndpoint": {
@@ -130,6 +169,7 @@ fn list_item_extracts_video_entries_and_clips_correctly() {
     let e2 = list_item(&pl_video, false).unwrap();
     assert_eq!(e2.kind, Kind::Track);
     assert_eq!(e2.id, "mixVideo1");
+    assert!(!e2.has_video_clip);
 
     // 3. Title has no navigationEndpoint, but thumbnail play button has command watchEndpoint
     let play_btn = json!({
@@ -149,8 +189,9 @@ fn list_item_extracts_video_entries_and_clips_correctly() {
     let e3 = list_item(&play_btn, false).unwrap();
     assert_eq!(e3.kind, Kind::Track);
     assert_eq!(e3.id, "btnVideo1");
+    assert!(!e3.has_video_clip);
 
-    // 4. playlistItemData videoId
+    // 4. playlistItemData videoId -> has_video_clip == false
     let item_data = json!({
         "flexColumns": [
             {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Item Data Song"}]}}}
@@ -160,6 +201,7 @@ fn list_item_extracts_video_entries_and_clips_correctly() {
     let e4 = list_item(&item_data, false).unwrap();
     assert_eq!(e4.kind, Kind::Track);
     assert_eq!(e4.id, "dataVideo1");
+    assert!(!e4.has_video_clip);
 }
 
 #[test]
@@ -313,6 +355,8 @@ fn a_song_leads_to_its_clip_and_a_clip_to_itself() {
     assert_eq!(video_counterpart(&alone), None);
     let clip = json!({"playlistPanelRenderer": {"contents": [{"playlistPanelVideoRenderer": {"videoId": "clipBBBBBBB", "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}}}}}}]}});
     assert_eq!(video_counterpart(&clip).as_deref(), Some("clipBBBBBBB"));
+    let locker = json!({"playlistPanelRenderer": {"contents": [{"playlistPanelVideoRenderer": {"videoId": "locker11111", "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"}}}}}}]}});
+    assert_eq!(video_counterpart(&locker), None);
     assert_eq!(video_counterpart(&json!({})), None);
 }
 

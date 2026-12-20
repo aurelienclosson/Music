@@ -1,5 +1,5 @@
-//! Minimalist 1-Click Ephemeral Browser Google Sign-In Onboarding, Connect QR / 6-character
-//! pairing, and collapsible advanced manual cookie import (`src/ui/onboarding.rs`).
+//! Minimalist one-click Google sign-in onboarding and Connect QR / 6-character device pairing
+//! (`src/ui/onboarding.rs`).
 //!
 //! Enforces strict design and security invariants:
 //! - ZERO WebView2 or embedded Chromium ever spawned permanently.
@@ -10,8 +10,7 @@ use iced::alignment::Horizontal;
 use iced::mouse;
 use iced::widget::canvas::{Canvas, Frame, Geometry, Program};
 use iced::widget::{
-    button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text,
-    text_input, Space,
+    button, column, container, mouse_area, row, stack, text, text_input, Space,
 };
 use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme,
@@ -24,8 +23,8 @@ use super::glow::onboarding_ambient_glow;
 use super::icons::{icon_rgb, Icon};
 use super::topbar::frameless_window_controls;
 use super::widgets::{
-    m3_card_style, m3_filled_button_style, m3_icon_button_style, m3_outlined_button_style,
-    m3_text_button_style, m3_tonal_button_style, search_input_style, waveform_bars_emblem,
+    m3_filled_button_style, m3_icon_button_style, m3_tonal_button_style, search_input_style,
+    waveform_bars_emblem,
     waveform_emblem, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM, GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL,
     M3_SHAPE_MD,
 };
@@ -117,92 +116,6 @@ pub fn qr_code_widget<'a>(uri: &str, size: f32) -> Element<'a, Message> {
     } else {
         Space::with_height(0).into()
     }
-}
-
-/// Reusable advanced manual Cookie import form (hidden by default; expanded on explicit click or fallback).
-pub fn browser_cookie_form<'a>(state: &'a AppState) -> Element<'a, Message> {
-    let tokens = state.tokens();
-    let tr = state.tr();
-    let ob = &state.onboarding;
-
-    let open_browser_btn = button(
-        row![
-            icon_rgb(Icon::ArrowRight, 13.0, tokens.primary),
-            text(tr.auth_open_browser).size(12).font(GOOGLE_SANS_SEMIBOLD),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .on_press(Message::OpenBrowserSignIn)
-    .padding([8, 14])
-    .style(move |_, status| m3_outlined_button_style(tokens, status));
-
-    let cookie_input = text_input(tr.auth_cookie_placeholder, &ob.cookie_input)
-        .on_input(Message::AuthCookieInputChanged)
-        .on_submit(Message::SubmitBrowserCookies)
-        .secure(!ob.cookie_visible)
-        .size(12.5)
-        .font(GOOGLE_SANS_MEDIUM)
-        .padding([8, 14])
-        .width(Length::Fill)
-        .style(move |_, status| search_input_style(tokens, status));
-
-    let toggle_vis = button(
-        text(if ob.cookie_visible {
-            tr.auth_hide
-        } else {
-            tr.auth_show
-        })
-        .size(11.5)
-        .font(GOOGLE_SANS_MEDIUM),
-    )
-    .on_press(Message::ToggleAuthCookieVisibility)
-    .padding([8, 12])
-    .style(move |_, status| m3_text_button_style(tokens, status));
-
-    let authuser_input = text_input("0", &ob.authuser_input)
-        .on_input(Message::AuthUserInputChanged)
-        .size(12)
-        .font(GOOGLE_SANS_MEDIUM)
-        .padding([7, 12])
-        .width(Length::Fixed(56.0))
-        .style(move |_, status| search_input_style(tokens, status));
-
-    let submit_label = if ob.auth_busy {
-        tr.auth_verifying
-    } else {
-        tr.auth_verify_signin
-    };
-    let mut submit_btn = button(text(submit_label).size(12).font(GOOGLE_SANS_BOLD))
-        .padding([9, 18])
-        .style(move |_, status| m3_filled_button_style(tokens, status));
-    if !ob.auth_busy && !ob.cookie_input.trim().is_empty() {
-        submit_btn = submit_btn.on_press(Message::SubmitBrowserCookies);
-    }
-
-    column![
-        text(tr.auth_manual_hint)
-            .size(11.5)
-            .font(GOOGLE_SANS_REGULAR)
-            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-        open_browser_btn,
-        row![cookie_input, toggle_vis]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        row![
-            text(tr.auth_user_index)
-                .size(11.5)
-                .font(GOOGLE_SANS_MEDIUM)
-                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            authuser_input,
-            horizontal_space(),
-            submit_btn,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(10)
-    .into()
 }
 
 /// Reusable Connect QR + 6-char device pairing card (shared by Onboarding and `Settings -> Connections`).
@@ -300,11 +213,11 @@ pub fn connect_pairing_card<'a>(state: &'a AppState) -> Element<'a, Message> {
             .align_y(Alignment::Center),
     );
 
-    if let Some(creds) = state.network.connect_credentials() {
+    if state.network.connect_credentials().is_some() {
         let status = if state.network.connect_ws_connected {
-            format!("{} ({})", tr.pair_linked_live, creds.device_id)
+            tr.pair_linked_live
         } else {
-            format!("{} ({})", tr.pair_linked, creds.device_id)
+            tr.pair_linked
         };
         col = col.push(
             text(status)
@@ -497,55 +410,17 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
             ..container::Style::default()
         });
         stack_col = stack_col.push(Space::with_height(8.0)).push(err_banner);
-        if !ob.show_manual_import {
-            let fallback_btn = button(
-                row![
-                    text(tr.onboarding_manual_link)
-                        .size(11.5)
-                        .font(GOOGLE_SANS_MEDIUM)
-                        .color(rgb_to_iced(tokens.on_surface_variant, 0.88)),
-                    icon_rgb(Icon::ChevronDown, 12.0, tokens.on_surface_variant),
-                ]
-                .spacing(4)
-                .align_y(Alignment::Center),
-            )
-            .on_press(Message::ToggleOnboardingManualImport)
-            .padding([4, 12])
-            .style(move |_, status| m3_text_button_style(tokens, status));
-            stack_col = stack_col.push(fallback_btn);
-        }
     }
 
     stack_col = stack_col.push(Space::with_height(22.0)).push(google_cta);
 
-    if ob.show_manual_import {
-        let manual_card = container(browser_cookie_form(state))
-            .padding(18)
-            .width(Length::Fill)
-            .max_width(440.0)
-            .style(move |_| m3_card_style(tokens, false));
-        stack_col = stack_col.push(Space::with_height(10.0)).push(manual_card);
-    }
-
-    let stage_body: Element<'a, Message> = if ob.show_manual_import {
-        scrollable(
-            container(stack_col)
-                .width(Length::Fill)
-                .padding([24, 24])
-                .center_x(Length::Fill),
-        )
+    let stage_body: Element<'a, Message> = container(stack_col)
         .width(Length::Fill)
         .height(Length::Fill)
-        .into()
-    } else {
-        container(stack_col)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .padding([0, 24])
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .into()
-    };
+        .padding([0, 24])
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into();
 
     let glow_layer = onboarding_ambient_glow(tokens);
 

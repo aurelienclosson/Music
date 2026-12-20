@@ -52,7 +52,7 @@ pub struct MarkovEdge {
 
 /// Persistent affinity, context buckets, cached metadata, and outgoing Markov edges for one track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct TrackStats {
     #[serde(default)]
     pub title: String,
@@ -64,6 +64,8 @@ pub struct TrackStats {
     pub duration_secs: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_video_clip: bool,
 
     /// Cumulative positive engagement score (`>= 0.0`).
     #[serde(default)]
@@ -91,12 +93,6 @@ pub struct TrackStats {
     /// Per-daypart negative accumulators: `[Morning, Day, Evening, Night]`.
     #[serde(default)]
     pub daypart_neg: [f32; 4],
-    /// Positive engagement recorded during car/Bluetooth listening.
-    #[serde(default)]
-    pub car_pos: f32,
-    /// Negative engagement recorded during car/Bluetooth listening.
-    #[serde(default)]
-    pub car_neg: f32,
 
     #[serde(default)]
     pub last_event_ts: u64,
@@ -142,6 +138,9 @@ impl TrackStats {
         {
             self.cover_url = track.cover_url.clone();
         }
+        if track.has_video_clip {
+            self.has_video_clip = true;
+        }
     }
 
     /// Builds a [`TasteTrackCandidate`] from cached local metadata.
@@ -153,6 +152,7 @@ impl TrackStats {
             album: self.album.clone(),
             duration_secs: self.duration_secs,
             cover_url: self.cover_url.clone(),
+            has_video_clip: self.has_video_clip,
         }
     }
 
@@ -178,7 +178,7 @@ impl TrackStats {
 
 /// Persistent affinity, context buckets, and related-artist graph for one normalized artist.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct ArtistStats {
     #[serde(default)]
     pub display_name: String,
@@ -194,10 +194,6 @@ pub struct ArtistStats {
     pub daypart_pos: [f32; 4],
     #[serde(default)]
     pub daypart_neg: [f32; 4],
-    #[serde(default)]
-    pub car_pos: f32,
-    #[serde(default)]
-    pub car_neg: f32,
     #[serde(default)]
     pub last_event_ts: u64,
     #[serde(default)]
@@ -235,7 +231,7 @@ impl ArtistStats {
 
 /// Complete serializable on-device taste profile stored in `taste.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct TasteProfile {
     #[serde(default = "default_schema_version")]
     pub version: u32,

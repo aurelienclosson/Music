@@ -11,7 +11,7 @@ use seaowcore::connect::{
 use seaowcore::runtime::ResolvedPlaybackSource;
 
 use super::navigation::{ExploreSection, HomeMood, LibraryFilterTab, SettingsSection, ViewRoute};
-use super::player::{DensityMode, DesktopPlayerTab, SanctuaryMediaMode, TrackItem};
+use super::player::{DensityMode, DesktopPlayerTab, TrackItem};
 use crate::theme::ThemePreference;
 use crate::ui::artwork::DecodedCover;
 use crate::updater::RemoteUpdateOutcome;
@@ -27,6 +27,10 @@ pub enum Message {
     SelectHeroSlide(usize),
     SelectExploreSection(ExploreSection),
     SelectLibraryTab(LibraryFilterTab),
+    CardEnter(String),
+    CardExit(String),
+    RowEnter(String),
+    RowExit(String),
     ToggleSidebarCollapse,
     SidebarResizeStart,
     SidebarResizeDrag(f32),
@@ -41,15 +45,8 @@ pub enum Message {
     StartGoogleSignIn,
     CancelGoogleSignIn,
     GoogleSignInFinished(Result<CdpCapturedSession, String>),
-    ToggleOnboardingManualImport,
-    OpenBrowserSignIn,
-    AuthCookieInputChanged(String),
-    ToggleAuthCookieVisibility,
-    AuthUserInputChanged(String),
-    SubmitBrowserCookies,
     AuthCommitCompleted(Result<AuthSnapshot, String>),
     AuthSessionRefreshed(Result<AuthSnapshot, String>),
-    ToggleSwitchAccountForm,
     SignOutAccount,
     // Seaow Connect & Listen Together
     ConnectCreatePairCode,
@@ -77,9 +74,10 @@ pub enum Message {
     WindowDragStart,
     ToggleMiniPlayer,
     ToggleMiniAlwaysOnTop,
-    ToggleFloatingVideoStage,
     BindNativeWindowHandle(u64),
     RestoreFromTray,
+    /// 250 ms housekeeping: relaunch wake-ups, tray clicks, media keys and remote control.
+    BackgroundPoll,
     QuitApplication,
     // Playback & Queue
     TogglePlayPause,
@@ -94,7 +92,6 @@ pub enum Message {
     AddTrackToQueue(String),
     SeekTo(f64),
     VolumeChanged(u8),
-    BoostVolume,
     ToggleMute,
     ToggleShuffle,
     CycleRepeat,
@@ -104,7 +101,6 @@ pub enum Message {
     SelectDesktopTab(DesktopPlayerTab),
     ToggleExpandedSanctuary,
     SetExpandedSanctuary(bool),
-    SelectSanctuaryMediaMode(SanctuaryMediaMode),
     SanctuaryPointerMoved(f32, f32),
     SanctuaryPointerLeft,
     // Async Playback, Lyrics & Artwork
@@ -113,10 +109,6 @@ pub enum Message {
         track_id: String,
         result: Result<ResolvedPlaybackSource, String>,
         is_retry: bool,
-    },
-    VideoResolved {
-        epoch: u64,
-        result: Result<String, String>,
     },
     LyricsResolved {
         track_id: String,
@@ -213,6 +205,14 @@ pub enum Message {
     ToggleDiscordPresence(bool),
     ToggleLastFmScrobbling(bool),
     LastFmUsernameChanged(String),
+    LastFmPasswordChanged(String),
+    LastFmSignIn,
+    /// `Ok(username)` or `Err(())` (wrong credentials or no connection).
+    LastFmSignInFinished(Result<String, ()>),
+    LastFmSignOut,
+    ResetRecommendations,
+    RequestPurgeDownloads,
+    CancelPurgeDownloads,
     ToggleCloseToTray(bool),
     ToggleLaunchAtStartup(bool),
     PurgeOfflineCache,

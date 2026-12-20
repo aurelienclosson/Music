@@ -406,28 +406,9 @@ fun SeaowCatalogCoverTile(
                 }
             }
 
-            if (!isArtist && onQuickPlay != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xD6161210))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClick = onQuickPlay
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    SeaowIcons.PlayPause(
-                        playing = false,
-                        size = 14.dp,
-                        tint = Color.White
-                    )
-                }
-            }
+            // Clean artwork without permanent play circle overlay (tap opens/plays directly).
+            @Suppress("UNUSED_EXPRESSION")
+            onQuickPlay
         }
 
         Column(

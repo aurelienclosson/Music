@@ -24,6 +24,9 @@ pub const PAGE_CACHE_TTL: Duration = Duration::from_secs(4 * 60);
 /// Maximum number of cached pages kept in memory to bound total RAM usage.
 pub const MAX_CACHE_ENTRIES: usize = 50;
 
+/// Maximum number of cached track -> video clip counterpart lookups kept in memory.
+pub const MAX_CLIP_CACHE_ENTRIES: usize = 512;
+
 #[derive(Clone)]
 pub(super) struct PageCacheEntry {
     pub(super) inserted_at: Instant,
@@ -34,6 +37,7 @@ pub(super) struct PageCacheEntry {
 pub(super) struct PageCacheState {
     pub(super) account_epoch: u64,
     pub(super) entries: HashMap<String, PageCacheEntry>,
+    pub(super) clip_counterparts: HashMap<String, Option<String>>,
 }
 
 impl PageCacheState {
@@ -41,6 +45,7 @@ impl PageCacheState {
         Self {
             account_epoch,
             entries: HashMap::new(),
+            clip_counterparts: HashMap::new(),
         }
     }
 }
@@ -64,6 +69,8 @@ impl YtmClient {
         let dropped = state.entries.len();
         state.entries.clear();
         state.entries.shrink_to_fit();
+        state.clip_counterparts.clear();
+        state.clip_counterparts.shrink_to_fit();
         self.playlist_snapshot_epoch.fetch_add(1, Ordering::AcqRel);
         if dropped > 0 {
             log::info!(
@@ -71,6 +78,28 @@ impl YtmClient {
             );
         }
         true
+    }
+
+    pub(super) fn get_cached_clip_counterpart(&self, id: &str) -> Option<Option<String>> {
+        let current_account = self.auth.account_epoch();
+        let mut state = self.page_cache.lock().ok()?;
+        if self.sync_epoch_locked(&mut state, current_account) {
+            return None;
+        }
+        state.clip_counterparts.get(id).cloned()
+    }
+
+    pub(super) fn set_cached_clip_counterpart(&self, id: String, clip_id: Option<String>) {
+        let current_account = self.auth.account_epoch();
+        if let Ok(mut state) = self.page_cache.lock() {
+            self.sync_epoch_locked(&mut state, current_account);
+            if state.clip_counterparts.len() >= MAX_CLIP_CACHE_ENTRIES
+                && !state.clip_counterparts.contains_key(&id)
+            {
+                state.clip_counterparts.clear();
+            }
+            state.clip_counterparts.insert(id, clip_id);
+        }
     }
 
     /// Returns the current `playlist_snapshot_epoch` after synchronizing account-epoch changes.
@@ -208,6 +237,8 @@ impl YtmClient {
             let count = state.entries.len();
             state.entries.clear();
             state.entries.shrink_to_fit();
+            state.clip_counterparts.clear();
+            state.clip_counterparts.shrink_to_fit();
             log::info!("cleared page cache ({count} entries dropped, memory reclaimed)");
         }
     }

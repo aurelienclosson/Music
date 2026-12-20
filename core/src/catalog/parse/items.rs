@@ -9,9 +9,9 @@ use serde_json::Value;
 use crate::catalog::model::{Entry, Kind};
 
 use super::navigation::{
-    contains_str, cover, credits, find_key, join_runs, main_target, metadata_duration,
-    parse_duration, parse_episode_duration, plain_credit, run_text, runs, strip_label, text,
-    EXPLICIT, SEPARATOR,
+    contains_str, cover, credits, find_key, join_runs, main_target, main_target_with_clip,
+    metadata_duration, parse_duration, parse_episode_duration, plain_credit, run_text, runs,
+    strip_label, text, EXPLICIT, SEPARATOR,
 };
 
 fn valid_set_video_id(s: &str) -> bool {
@@ -66,7 +66,7 @@ pub fn list_item(item: &Value, labelled: bool) -> Option<Entry> {
         .iter()
         .filter_map(|c| c.pointer("/musicResponsiveListItemFlexColumnRenderer/text"));
     let title = col_iter.next()?;
-    let (kind, id) = main_target(item, runs(title))?;
+    let (kind, id, has_video_clip) = main_target_with_clip(item, runs(title))?;
     let mut e = Entry {
         kind,
         id,
@@ -79,6 +79,7 @@ pub fn list_item(item: &Value, labelled: bool) -> Option<Entry> {
             .get("badges")
             .or_else(|| item.get("subtitleBadges"))
             .is_some_and(|b| contains_str(b, EXPLICIT)),
+        has_video_clip,
         set_video_id: extract_set_video_id(item),
         ..Entry::default()
     };
@@ -211,7 +212,7 @@ pub(super) fn any_list_item(r: &Value, labelled: bool) -> Option<Entry> {
 pub fn two_row(item: &Value) -> Option<Entry> {
     let item = item.get("musicTwoRowItemRenderer").unwrap_or(item);
     let title = item.get("title")?;
-    let (kind, id) = main_target(item, runs(title))?;
+    let (kind, id, has_video_clip) = main_target_with_clip(item, runs(title))?;
     let mut e = Entry {
         kind,
         id,
@@ -224,6 +225,7 @@ pub fn two_row(item: &Value) -> Option<Entry> {
             .get("subtitleBadges")
             .or_else(|| item.get("badges"))
             .is_some_and(|b| contains_str(b, EXPLICIT)),
+        has_video_clip,
         ..Entry::default()
     };
     let sub = item.get("subtitle").map(runs).unwrap_or(&[]);
@@ -239,7 +241,7 @@ pub fn two_row(item: &Value) -> Option<Entry> {
 /// The highlighted "top result" card of a search.
 pub(super) fn card(card: &Value) -> Option<Entry> {
     let title = card.get("title")?;
-    let (kind, id) = main_target(card, runs(title))?;
+    let (kind, id, has_video_clip) = main_target_with_clip(card, runs(title))?;
     let mut e = Entry {
         kind,
         id,
@@ -249,6 +251,7 @@ pub(super) fn card(card: &Value) -> Option<Entry> {
             .get("subtitleBadges")
             .or_else(|| card.get("badges"))
             .is_some_and(|b| contains_str(b, EXPLICIT)),
+        has_video_clip,
         ..Entry::default()
     };
     let sub = strip_label(card.get("subtitle").map(runs).unwrap_or(&[]));

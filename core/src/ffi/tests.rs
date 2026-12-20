@@ -196,6 +196,7 @@ fn catalog_parsers_cover_home_explore_playlist_album_artist_search_and_lyrics() 
     assert_eq!(home_shelves.len(), 2);
     assert_eq!(home_shelves[0].items[0].id, "FGBhQbmPwH8");
     assert_eq!(home_shelves[0].items[0].kind, FfiItemKind::Track);
+    assert!(!home_shelves[0].items[0].has_video_clip);
     assert_eq!(home_shelves[1].title, "Quick picks");
     assert_eq!(home_shelves[1].items[0].kind, FfiItemKind::Album);
 
@@ -501,8 +502,16 @@ fn ffi_together_e2e_connect_sanitization_and_account_guard_roundtrip() {
         "Pixel 9 Pro"
     );
 
-    let derived = ffi_together_derive_short_code("bn2g xfruk".into(), None, false).unwrap();
-    assert_eq!(derived.canonical_code, "BN2G-XFRUK");
+    let generated_code = ffi_together_generate_short_code().unwrap();
+    let derived_gen = ffi_together_derive_short_code(generated_code.clone(), None, false).unwrap();
+    assert_eq!(derived_gen.canonical_code, generated_code);
+
+    let derived = ffi_together_derive_short_code("bn2g xfrun".into(), None, false).unwrap();
+    assert_eq!(derived.canonical_code, "BN2G-XFRUN");
+    assert!(matches!(
+        ffi_together_derive_short_code("bn2g xfruk".into(), None, false),
+        Err(FfiError::InvalidArgument { .. })
+    ));
     let hkdf_key = ffi_together_derive_hkdf_key(
         derived.room_key_base64url.clone(),
         derived.room_id.clone(),
@@ -530,6 +539,21 @@ fn ffi_together_e2e_connect_sanitization_and_account_guard_roundtrip() {
     assert_eq!(peer.open_wire_frame(wire.clone()).unwrap(), b"sync-payload");
     // Replay of identical wire frame must fail with FfiError::Crypto
     assert!(matches!(peer.open_wire_frame(wire), Err(FfiError::Crypto { .. })));
+
+    let track_frame = leader
+        .seal_message_json(
+            json!({
+                "t": "track",
+                "track": { "id": "FGBhQbmPwH8", "title": "One More Time", "artist": "Daft Punk", "duration": 320.0 },
+                "playing": true,
+                "position": 15.0
+            })
+            .to_string(),
+        )
+        .unwrap();
+    let opened_json = peer.open_message_json(track_frame).unwrap();
+    assert!(opened_json.contains("\"t\":\"track\""));
+    assert!(peer.snapshot_json().unwrap().contains("\"FGBhQbmPwH8\""));
 
     let guard = FfiAccountSessionGuard::in_memory();
     assert_eq!(guard.session_epoch(), 0);

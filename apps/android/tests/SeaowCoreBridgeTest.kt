@@ -246,6 +246,38 @@ class SeaowCoreBridgeTest {
         val search = SeaowCoreBridge.ffiParseSearchJson(searchJson)
         assertEquals(1, search.items.size)
         assertEquals("4whD6uAryMs", search.items[0].id)
+        assertFalse(search.items[0].hasVideoClip)
+
+        val omvSearchJson = """
+            {
+              "contents": {
+                "musicResponsiveListItemRenderer": {
+                  "flexColumns": [
+                    {
+                      "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": {
+                          "runs": [{
+                            "text": "One More Time (Official Video)",
+                            "navigationEndpoint": {
+                              "watchEndpoint": {
+                                "videoId": "FGBhQbmPwH8",
+                                "watchEndpointMusicSupportedConfigs": {
+                                  "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                }
+                              }
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val omvSearch = SeaowCoreBridge.ffiParseSearchJson(omvSearchJson)
+        assertEquals(1, omvSearch.items.size)
+        assertTrue(omvSearch.items[0].hasVideoClip)
 
         val suggestionsJson = """
             {

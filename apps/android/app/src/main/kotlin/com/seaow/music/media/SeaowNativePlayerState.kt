@@ -89,7 +89,8 @@ data class NativePlayerTrack(
     val isInPlaylist: Boolean = false,
     val artistId: String? = null,
     val albumId: String? = null,
-    val setVideoId: String? = null
+    val setVideoId: String? = null,
+    val hasVideoClip: Boolean = false
 ) {
     val isDownloadedOffline: Boolean get() = !offlineSeaoPath.isNullOrBlank()
 }

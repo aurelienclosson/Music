@@ -1,5 +1,5 @@
-//! Desktop Settings Modal (`Appearance`, `Audio & Playback`, `Connections`, `System & Updates`,
-//! `Offline`, `About`) (`src/ui/settings.rs`).
+//! Desktop Settings Modal (`Appearance`, `Sound`, `Account`, `App`, `Downloads`, `About`)
+//! (`src/ui/settings.rs`). Plain words only: no paths, units, formats or diagnostics.
 //!
 //! Enforces three non-negotiable product invariants:
 //! 1. `Settings -> About` is the **sole** surface in the application displaying `"Seaow Music"` text.
@@ -8,7 +8,7 @@
 
 use iced::widget::{
     button, column, container, horizontal_space, mouse_area, row, scrollable, slider, text,
-    Column, Row, Space,
+    vertical_slider, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
 use seaowcore::audio::{BANDS, QUALITIES};
@@ -18,12 +18,13 @@ use super::settings_panes::{about_pane, connections_pane};
 #[cfg(test)]
 pub use super::settings_panes::ABOUT_BRAND_TITLE;
 use super::widgets::{
-    m3_card_style, m3_dialog_style, m3_icon_button_style, m3_nav_item_style,
+    m3_card_style, m3_dialog_style, m3_error_button_style, m3_icon_button_style, m3_nav_item_style,
     m3_outlined_button_style, m3_segmented_group_style, m3_segmented_item_style, m3_slider_style,
     m3_switch_row, m3_switch_widget, m3_tonal_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_MEDIUM,
     GOOGLE_SANS_REGULAR, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_XL,
 };
-use crate::catalog::solver_status_label;
+use super::i18n::UiLang;
+use crate::platform::system_tray;
 use crate::state::navigation::SettingsSection;
 use crate::state::player::DensityMode;
 use crate::state::{AppState, Message};
@@ -109,16 +110,16 @@ fn appearance_pane<'a>(state: &AppState) -> Element<'a, Message> {
         .map(|mode| (mode.label_for(tr), state.density == mode, Message::SetDensity(mode)))
         .collect();
 
+    let current_lang = state.ui_lang();
     let lang_items = [
-        ("auto", tr.lang_auto),
-        ("fr", tr.lang_fr),
-        ("en", tr.lang_en),
+        (UiLang::Fr, "fr", tr.lang_fr),
+        (UiLang::En, "en", tr.lang_en),
     ]
     .into_iter()
-    .map(|(code, label)| {
+    .map(|(lang, code, label)| {
         (
             label,
-            state.settings.language.eq_ignore_ascii_case(code),
+            current_lang == lang,
             Message::SetLanguage(code.to_owned()),
         )
     })
@@ -167,26 +168,14 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         })
         .collect();
 
-    let mut eq_list = Column::new().spacing(6);
-    for (idx, hz) in BANDS.iter().enumerate() {
+    let mut eq_sliders = Row::new().spacing(6).align_y(Alignment::End);
+    for idx in 0..BANDS.len() {
         let gain = audio.bands.get(idx).copied().unwrap_or(0.0);
-        let freq_lbl = if *hz >= 1000 {
-            format!("{} kHz", hz / 1000)
-        } else {
-            format!("{hz} Hz")
-        };
-        eq_list = eq_list.push(
-            row![
-                container(
-                    text(freq_lbl)
-                        .size(11.5)
-                        .font(GOOGLE_SANS_MEDIUM)
-                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
-                )
-                .width(Length::Fixed(64.0)),
-                slider(-12.0..=12.0, gain, move |v| Message::SetEqBandGain(idx, v))
+        eq_sliders = eq_sliders.push(
+            container(
+                vertical_slider(-12.0..=12.0, gain, move |v| Message::SetEqBandGain(idx, v))
                     .step(0.5)
-                    .width(Length::Fill)
+                    .height(Length::Fixed(112.0))
                     .style(move |_, status| {
                         m3_slider_style(
                             tokens.primary,
@@ -195,18 +184,28 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
                             status,
                         )
                     }),
-                container(
-                    text(format!("{gain:+.1} dB"))
-                        .size(11.5)
-                        .font(GOOGLE_SANS_MEDIUM)
-                        .color(rgb_to_iced(tokens.on_surface, 1.0))
-                )
-                .width(Length::Fixed(62.0)),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
+            )
+            .width(Length::FillPortion(1))
+            .center_x(Length::FillPortion(1)),
         );
     }
+    let eq_caption = |label: &'static str| {
+        text(label)
+            .size(11.5)
+            .font(GOOGLE_SANS_MEDIUM)
+            .color(rgb_to_iced(tokens.on_surface_variant, 1.0))
+    };
+    let eq_list = column![
+        eq_sliders,
+        row![
+            eq_caption(tr.eq_bass),
+            horizontal_space(),
+            eq_caption(tr.eq_mid),
+            horizontal_space(),
+            eq_caption(tr.eq_treble),
+        ],
+    ]
+    .spacing(8);
 
     column![
         section_heading(state, tr.sec_sound, tr.sound_sub),
@@ -258,17 +257,6 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
         ]
         .align_y(Alignment::Center),
         eq_list,
-        text(if state.audio_engine.active_filter_chain().is_empty() {
-            tr.sound_dsp_flat.to_owned()
-        } else {
-            format!(
-                "{}: {}",
-                tr.sound_dsp_prefix,
-                state.audio_engine.active_filter_chain()
-            )
-        })
-        .size(11)
-        .color(rgb_to_iced(tokens.on_surface_variant, 0.85)),
     ]
     .spacing(12)
     .into()
@@ -277,22 +265,25 @@ fn sound_pane<'a>(state: &AppState) -> Element<'a, Message> {
 fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
-    let media_id = state.os_runtime.media_transport.identity();
-    let video_cfg = state.audio_engine.video_surface();
-    column![
+    let mut col = column![
         section_heading(state, tr.sec_system, tr.sys_sub),
-        m3_switch_row(
-            tokens,
-            tr.sys_close_tray,
-            state.settings.close_to_tray,
-            Message::ToggleCloseToTray,
-        ),
         m3_switch_row(
             tokens,
             tr.sys_autostart,
             state.settings.launch_at_startup,
             Message::ToggleLaunchAtStartup,
         ),
+    ]
+    .spacing(14);
+    if system_tray::is_supported() {
+        col = col.push(m3_switch_row(
+            tokens,
+            tr.sys_close_tray,
+            state.settings.close_to_tray,
+            Message::ToggleCloseToTray,
+        ));
+    }
+    col.push(
         row![
             button(text(tr.sys_mini_player).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
                 .on_press(Message::ToggleMiniPlayer)
@@ -304,56 +295,13 @@ fn window_system_pane<'a>(state: &AppState) -> Element<'a, Message> {
                 .style(move |_, status| m3_outlined_button_style(tokens, status)),
         ]
         .spacing(10),
+    )
+    .push(
         text(tr.sys_shortcuts_hint)
             .size(11.5)
             .font(GOOGLE_SANS_MEDIUM)
             .color(rgb_to_iced(tokens.on_surface_variant, 0.92)),
-        container(
-            column![
-                text(format!(
-                    "{}: {} ({})",
-                    tr.sys_device_host,
-                    state.os_hostname,
-                    state.network.local_device_id()
-                ))
-                .size(12.5)
-                .font(GOOGLE_SANS_SEMIBOLD)
-                .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                text(format!(
-                    "{}: {} ({} \u{2022} DesktopEntry: {})",
-                    tr.sys_media_session,
-                    media_id.mpris_bus_name,
-                    state.os_runtime.media_transport.backend_kind().label(),
-                    media_id.desktop_entry
-                ))
-                .size(12)
-                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(format!(
-                    "{}: {} \u{2022} vo={} (wid={})",
-                    tr.sys_pipeline,
-                    state.audio_engine.backend_kind().label(),
-                    video_cfg.vo,
-                    video_cfg
-                        .wid
-                        .map(|w| format!("0x{w:x}"))
-                        .unwrap_or_else(|| tr.sys_detached.to_owned())
-                ))
-                .size(12)
-                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(format!("{}: {}", tr.sys_resolver, solver_status_label()))
-                    .size(12)
-                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(tr.sys_runtime_profile)
-                    .size(12)
-                    .color(rgb_to_iced(tokens.success, 1.0)),
-            ]
-            .spacing(5),
-        )
-        .padding(14)
-        .width(Length::Fill)
-        .style(move |_| m3_card_style(tokens, false)),
-    ]
-    .spacing(14)
+    )
     .into()
 }
 
@@ -361,37 +309,47 @@ fn offline_pane<'a>(state: &AppState) -> Element<'a, Message> {
     let tokens = state.tokens();
     let tr = state.tr();
     let count = state.library.downloaded_ids.len();
+    let actions: Element<'a, Message> = if state.settings_ui.confirm_purge_downloads {
+        column![
+            text(tr.offline_purge_confirm)
+                .size(13)
+                .font(GOOGLE_SANS_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
+            row![
+                button(text(tr.common_cancel).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
+                    .on_press(Message::CancelPurgeDownloads)
+                    .padding([9, 18])
+                    .style(move |_, status| m3_outlined_button_style(tokens, status)),
+                button(text(tr.offline_purge_confirm_cta).size(12.5).font(GOOGLE_SANS_BOLD))
+                    .on_press(Message::PurgeOfflineCache)
+                    .padding([9, 18])
+                    .style(move |_, status| m3_error_button_style(tokens, status)),
+            ]
+            .spacing(10),
+        ]
+        .spacing(10)
+        .into()
+    } else {
+        let mut purge = button(text(tr.offline_purge).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
+            .padding([9, 18])
+            .style(move |_, status| m3_outlined_button_style(tokens, status));
+        if count > 0 {
+            purge = purge.on_press(Message::RequestPurgeDownloads);
+        }
+        purge.into()
+    };
     column![
         section_heading(state, tr.sec_offline, tr.offline_sub),
         container(
-            column![
-                text(format!("{count} {}", tr.offline_stored_suffix))
-                    .size(13.5)
-                    .font(GOOGLE_SANS_BOLD)
-                    .color(rgb_to_iced(tokens.on_surface, 1.0)),
-                text(format!(
-                    "{}: {}",
-                    tr.offline_vault_path,
-                    state.banner.offline_dir().display()
-                ))
-                .size(11.5)
-                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                text(format!(
-                    "{}: {} MiB ({})",
-                    tr.offline_ceiling, state.settings.offline_storage_limit_mib, tr.offline_perms_note
-                ))
-                .size(11.5)
-                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-            ]
-            .spacing(5),
+            text(format!("{count} {}", tr.offline_stored_suffix))
+                .size(13.5)
+                .font(GOOGLE_SANS_BOLD)
+                .color(rgb_to_iced(tokens.on_surface, 1.0)),
         )
-        .padding(14)
+        .padding(16)
         .width(Length::Fill)
         .style(move |_| m3_card_style(tokens, false)),
-        button(text(tr.offline_purge).size(12.5).font(GOOGLE_SANS_SEMIBOLD))
-            .on_press(Message::PurgeOfflineCache)
-            .padding([9, 18])
-            .style(move |_, status| m3_outlined_button_style(tokens, status)),
+        actions,
     ]
     .spacing(14)
     .into()

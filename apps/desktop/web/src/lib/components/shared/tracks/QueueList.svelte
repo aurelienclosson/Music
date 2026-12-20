@@ -512,7 +512,7 @@
 						: [
 							'flex items-center text-[10.5px] font-bold uppercase tracking-[0.08em]',
 							item.key === '__header_priority__'
-								? 'text-[#b80028] dark:text-[#ff8596]'
+								? 'text-[#784922] dark:text-[#f2b880]'
 								: 'text-on-surface/80 dark:text-on-surface/82',
 							look.next || 'px-3 pt-2 pb-1'
 						]
@@ -537,7 +537,7 @@
 					current &&
 						(mobileLook
 							? 'bg-primary/14 border border-primary/30'
-							: 'bg-white/88 border border-primary/32 shadow-2xs backdrop-blur-md dark:bg-[#181116]/84 dark:border-primary/42'),
+							: 'bg-white/88 border border-primary/32 shadow-2xs backdrop-blur-md dark:bg-[#1d1815]/84 dark:border-primary/42'),
 					movable && 'cursor-grab',
 					dragFrom === i && 'opacity-30'
 				]}
@@ -584,7 +584,7 @@
 								'block truncate',
 								mobileLook
 									? ['text-[14px] font-semibold', current ? 'text-[var(--mob-accent-crimson)]' : 'text-[var(--mob-ink-primary)]']
-									: ['text-body-lg', current ? 'font-semibold text-[#b80028] dark:text-[#ff8596]' : 'text-on-surface']
+									: ['text-body-lg', current ? 'font-semibold text-[#784922] dark:text-[#f2b880]' : 'text-on-surface']
 							]}
 						>{tr.title}</span>
 						<span

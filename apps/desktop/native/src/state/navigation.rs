@@ -86,38 +86,32 @@ impl ExploreSection {
     }
 }
 
-/// Seven canonical filter tabs in the Desktop `Library` view.
+/// Five canonical filter tabs in the Desktop `Library` view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LibraryFilterTab {
     #[default]
-    All,
     Playlists,
-    Albums,
     Songs,
+    Albums,
     Artists,
-    Podcasts,
     Downloaded,
 }
 
 impl LibraryFilterTab {
-    pub const ALL: [Self; 7] = [
-        Self::All,
+    pub const ALL: [Self; 5] = [
         Self::Playlists,
-        Self::Albums,
         Self::Songs,
+        Self::Albums,
         Self::Artists,
-        Self::Podcasts,
         Self::Downloaded,
     ];
 
     pub const fn label_for(self, tr: &UiStrings) -> &'static str {
         match self {
-            Self::All => tr.lib_tab_all,
             Self::Playlists => tr.lib_tab_playlists,
-            Self::Albums => tr.lib_tab_albums,
             Self::Songs => tr.lib_tab_songs,
+            Self::Albums => tr.lib_tab_albums,
             Self::Artists => tr.lib_tab_artists,
-            Self::Podcasts => tr.lib_tab_podcasts,
             Self::Downloaded => tr.lib_tab_downloaded,
         }
     }

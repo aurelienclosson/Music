@@ -554,7 +554,8 @@ test('build_native_windows_nsis.sh and native_installer.nsi build a clean NSIS s
   assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"English"/);
   assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"French"/);
   assert.match(nsi, /\$LOCALAPPDATA\\Programs\\\$\{PRODUCT_NAME\}/);
-  assert.match(nsi, /taskkill\.exe"\s+\/F\s+\/IM\s+\$\{APP_EXE\}/);
+  assert.match(nsi, /taskkill\.exe"\s+\/F(?:\s+\/T)?\s+\/IM\s+\$\{APP_EXE\}/);
+  assert.match(nsi, /taskkill\.exe"\s+\/F(?:\s+\/T)?\s+\/IM\s+SeaowMusic\.exe/);
   assert.match(nsi, /MUI_FINISHPAGE_RUN\s+"\$INSTDIR\\\$\{APP_EXE\}"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/\$\{APP_EXE\}"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-2\.dll"/);

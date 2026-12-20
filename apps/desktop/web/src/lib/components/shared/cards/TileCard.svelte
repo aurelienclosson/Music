@@ -103,7 +103,7 @@
 				onclick={() => void playTile(tile)}
 				aria-label={t('common.playTitle', { title: tile.title })}
 				title={t('common.playTitle', { title: tile.title })}
-				class="grid size-9 place-items-center rounded-full border border-white/18 bg-[#111116]/78 text-white backdrop-blur-md shadow-lg transition-[transform,background-color] duration-200 hover:scale-110 hover:bg-[#111116]/92 active:scale-92 cursor-pointer"
+				class="grid size-9 place-items-center rounded-full border border-white/18 bg-[#161210]/82 text-white backdrop-blur-md shadow-lg transition-[transform,background-color] duration-200 hover:scale-110 hover:bg-[#161210]/92 active:scale-92 cursor-pointer"
 			>
 				<Play size={15} fill="currentColor" class="translate-x-[1px]" />
 			</button>
@@ -129,7 +129,7 @@
 	}
 
 	.tile-link:focus-visible::after {
-		outline: 2px solid var(--color-primary, #fa2d48);
+		outline: 2px solid var(--color-primary, #f2b880);
 		outline-offset: 2px;
 	}
 </style>

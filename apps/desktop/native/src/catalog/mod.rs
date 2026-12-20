@@ -4,10 +4,8 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use seaowcore::auth::is_trusted_auth_navigation;
 use seaowcore::catalog::model::{Entry, Kind, Lyrics, Page, SearchResults, Shelf};
 use seaowcore::offline::manager::OfflineSnapshot;
-use seaowcore::resolver::{self, JsChallengeSolver};
 use seaowcore::runtime::SeaowRuntime;
 use seaowcore::taste::{ListeningContext, TasteTrackCandidate};
 use seaowcore::ytm::LikeStatus;
@@ -21,22 +19,6 @@ use crate::storage::StorageBanner;
 /// `banner.config_dir`.
 pub fn open_seaow_runtime(banner: &StorageBanner) -> Result<Arc<SeaowRuntime>, String> {
     SeaowRuntime::open(banner.local_dir.clone(), banner.config_dir.clone())
-}
-
-/// Human-readable in-process stream solver status displayed in `Settings -> Window & System`.
-pub fn solver_status_label() -> String {
-    let available = JsChallengeSolver::is_available();
-    let order = resolver::choose_client_order(available, None);
-    let engine = if available {
-        "rquickjs + oxc (In-Process)"
-    } else {
-        "AndroidVr Direct"
-    };
-    format!(
-        "{engine} \u{2022} {} -> {}",
-        order[0].log_name(),
-        order[1].log_name()
-    )
 }
 
 /// Deterministically derives an atmospheric fallback hue `[0..360)` from a track/collection ID.
@@ -82,7 +64,7 @@ pub fn entry_to_track(entry: &Entry) -> TrackItem {
         cover_url: entry.cover.clone(),
         cover_override: None,
         explicit: entry.explicit,
-        has_video_clip: entry.kind == Kind::Track,
+        has_video_clip: entry.has_video_clip,
         set_video_id: entry.set_video_id.clone(),
         like_status: LikeStatus::RemoveLike,
         stream_url: None,
@@ -106,7 +88,7 @@ pub fn taste_candidate_to_track(cand: &TasteTrackCandidate) -> TrackItem {
         cover_url: cand.cover_url.clone(),
         cover_override: None,
         explicit: false,
-        has_video_clip: true,
+        has_video_clip: cand.has_video_clip,
         set_video_id: None,
         like_status: LikeStatus::RemoveLike,
         stream_url: None,
@@ -434,7 +416,7 @@ pub fn current_local_hour() -> u8 {
 
 /// Builds the active local [`ListeningContext`] for `TasteEngine` signals and queue ranking.
 pub fn current_listening_context() -> ListeningContext {
-    ListeningContext::new(current_local_hour(), false)
+    ListeningContext::new(current_local_hour())
 }
 
 /// Current Unix epoch seconds.
@@ -442,67 +424,6 @@ pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-/// Opens a strictly allowlisted Google / YouTube Music sign-in URL in the OS default browser
-/// (zero WebView2 process ever spawned).
-pub fn open_trusted_auth_url(url: &str) -> Result<(), String> {
-    let trimmed = url.trim();
-    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "invalid sign-in URL".to_owned())?;
-    if !is_trusted_auth_navigation(&parsed) {
-        return Err("refused untrusted sign-in URL".into());
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use std::ffi::c_void;
-        use std::os::windows::ffi::OsStrExt;
-        #[link(name = "shell32")]
-        extern "system" {
-            fn ShellExecuteW(
-                hwnd: *mut c_void,
-                lp_operation: *const u16,
-                lp_file: *const u16,
-                lp_parameters: *const u16,
-                lp_directory: *const u16,
-                n_show_cmd: i32,
-            ) -> isize;
-        }
-        let op: Vec<u16> = std::ffi::OsStr::new("open")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let target: Vec<u16> = std::ffi::OsStr::new(trimmed)
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        // SAFETY: Both `op` and `target` are valid NUL-terminated UTF-16 buffers.
-        let rc = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                op.as_ptr(),
-                target.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            )
-        };
-        if rc <= 32 {
-            return Err(format!("ShellExecuteW failed ({rc})"));
-        }
-        Ok(())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("failed to launch system browser: {e}"))?;
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    {
-        Err("unsupported OS browser launcher".into())
-    }
 }
 
 #[cfg(test)]
@@ -522,14 +443,7 @@ mod tests {
         assert_eq!(runtime.config_dir(), banner.config_dir.as_path());
         assert!(!runtime.auth_snapshot().signed_in);
         assert!(current_local_hour() < 24);
-        assert!(solver_status_label().contains("WEB_REMIX"));
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn trusted_auth_url_guard_rejects_untrusted_origins() {
-        assert!(open_trusted_auth_url("https://evil.example/login").is_err());
-        assert!(open_trusted_auth_url("javascript:alert(1)").is_err());
     }
 }

@@ -1,13 +1,14 @@
 package com.seaow.music.bridge
 
 /**
- * Pure-Kotlin gateway interface exposing all 54 stateful `FfiSeaowRuntime` operations from
- * `core/src/ffi/{runtime,runtime_taste}.rs` (Auth, YouTube Music Catalog & Mutations, Lyrics/LRCLIB,
- * Pure-Rust Resolver, Offline `.seao` v2, Connect/Together WebSockets, Last.fm, and `TasteEngine`).
+ * Pure-Kotlin gateway interface exposing all stateful `FfiSeaowRuntime` operations from
+ * `core/src/ffi/{runtime,runtime_social,runtime_taste}.rs` (Auth, YouTube Music Catalog &
+ * Mutations, Lyrics/LRCLIB, Pure-Rust Resolver, Authoritative Video Clips, Offline Storage,
+ * Connect/Together WebSockets, Last.fm Session Auth, and `TasteEngine`).
  *
  * Kept free of generated `uniffi.seaowcore.*` types so standalone JVM tests (`run_native_tests.sh`)
  * can mock or test business logic cleanly while Android production builds bind directly to
- * `uniffi.seaowcore.FfiSeaowRuntime` via [SeaowRuntimeUniffi].
+ * `uniffi.seaowcore.FfiSeaowRuntime` via [UniffiSeaowRuntimeGateway].
  */
 interface SeaowRuntimeGateway : AutoCloseable {
     val isLiveNativeRuntime: Boolean
@@ -58,9 +59,11 @@ interface SeaowRuntimeGateway : AutoCloseable {
     )
     fun playlistUpdate(playlistId: String, title: String? = null, description: String? = null, lang: String = "fr")
 
-    // --- Playback & Offline `.seao` v2 ---
+    // --- Playback, Authoritative Video Clips & Offline Storage ---
     fun warmResolver()
     fun resolveAudioStream(id: String, quality: FfiStreamQuality = FfiStreamQuality.HIGH): RuntimeResolvedStream
+    fun videoClipId(id: String): String? = null
+    fun hasVideoClip(id: String): Boolean = false
     fun resolveVideoStream(id: String, maxHeight: Long? = 720L): RuntimeResolvedVideoStream
     fun notePlaybackFailure(id: String)
     fun registerPlayback(pingUrl: String)
@@ -81,25 +84,30 @@ interface SeaowRuntimeGateway : AutoCloseable {
     fun connectWsSend(messageJson: String)
     fun connectWsPollEvents(): List<String>
     fun connectWsStop()
+    fun generateTogetherShortCode(): String = ""
+    fun deriveTogetherRoom(rawCode: String): RuntimeTogetherDerivedRoom? = null
+    fun deriveTogetherShortCode(rawCode: String): Pair<String, String>? =
+        deriveTogetherRoom(rawCode)?.let { it.roomId to it.roomKeyBase64Url }
     fun togetherWsStart(roomSessionJson: String)
     fun togetherWsSend(payloadJson: String)
     fun togetherWsPollEvents(): List<String>
     fun togetherWsStop()
-    fun deriveTogetherShortCode(rawCode: String): Pair<String, String>? = null
-    fun lastfmUpdateNowPlaying(credsJson: String, trackJson: String)
-    fun lastfmScrobble(credsJson: String, trackJson: String, timestampSecs: Long)
+    fun lastfmLogin(username: String, password: String): String = ""
+    fun lastfmLogout() {}
+    fun lastfmStatusJson(): String = """{"connected":false,"username":null,"configured":false,"pendingScrobbles":0}"""
+    fun lastfmUpdateNowPlaying(credsJson: String = "", trackJson: String)
+    fun lastfmScrobble(credsJson: String = "", trackJson: String, timestampSecs: Long)
 
-    // --- TasteEngine (`Smart Flow`) ---
+    // --- TasteEngine ---
     fun tasteRecordSignal(signalJson: String)
     fun tasteRankQueueJson(
         candidatesJson: String,
         currentTrackId: String?,
         recentIds: List<String>,
-        hourOfDay: Int,
-        carMode: Boolean
+        hourOfDay: Int
     ): String
-    fun tasteRerankSearchJson(searchJson: String, hourOfDay: Int, carMode: Boolean): String
-    fun tasteForYouNowJson(limit: Int, hourOfDay: Int, carMode: Boolean): String
+    fun tasteRerankSearchJson(searchJson: String, hourOfDay: Int): String
+    fun tasteForYouNowJson(limit: Int, hourOfDay: Int): String
     fun tasteReset()
 
     override fun close() {}

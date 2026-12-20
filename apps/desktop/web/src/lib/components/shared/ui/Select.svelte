@@ -249,7 +249,7 @@
 			style:width={mobileWidth !== null ? `${mobileWidth}px` : undefined}
 			style:min-width={mobileWidth !== null ? '0' : undefined}
 			class={[
-				'fixed z-[120] min-w-[200px] w-max max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#12121c]/96 p-1.5 [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
+				'fixed z-[120] min-w-[200px] w-max max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl border border-on-surface/12 bg-surface-container-high/96 dark:bg-[#221c19]/96 p-1.5 [box-shadow:var(--seaow-shadow-dialog),var(--seaow-glass-inset)] backdrop-blur-2xl will-change-[transform,opacity]',
 				alignRight
 					? openUp
 						? 'origin-bottom-right'

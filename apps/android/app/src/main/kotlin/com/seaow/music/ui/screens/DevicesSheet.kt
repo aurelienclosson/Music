@@ -287,7 +287,7 @@ fun DevicesSheet(
 
             // Section 3: ÉCOUTE PARTAGÉE (Listen Together E2E)
             Text(
-                text = "ÉCOUTE PARTAGÉE (CHIF. E2E)",
+                text = "ÉCOUTE PARTAGÉE",
                 style = MaterialTheme.typography.labelMedium,
                 color = colorScheme.outline,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
@@ -315,7 +315,7 @@ fun DevicesSheet(
                                     color = palette.accentSuccess.toComposeColor()
                                 )
                                 Text(
-                                    text = "AES-256-GCM · ${connectState.togetherPeers.size + 1} participants",
+                                    text = "${connectState.togetherPeers.size + 1} participants",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colorScheme.onSurfaceVariant
                                 )

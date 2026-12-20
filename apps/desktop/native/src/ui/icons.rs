@@ -19,14 +19,14 @@ use crate::theme::{rgb_to_iced, Rgb};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Minimize, Maximize, Restore, Close,
-    ChevronLeft, ChevronRight, ChevronDown,
+    ChevronLeft, ChevronRight,
     Settings, Home, Explore, Library,
     HeartOutline, HeartFilled, Download, Check,
     SparkFlow, Devices, SidebarToggle, ListenTogether, MiniPlayer,
     Play, Pause, SkipPrev, SkipNext, Shuffle, Repeat, RepeatOne,
     VolumeHigh, VolumeMuted, Expand, Collapse, Lyrics, Queue,
     MoreVert, PlaylistAdd, PlaylistDone, Search, User,
-    ArrowRight, Refresh, Plus, Podcasts, Album, PlayNext, Pin,
+    Refresh, Plus, Podcasts, Album, PlayNext, Pin,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,6 +46,71 @@ pub fn icon<'a>(kind: Icon, size: f32, color: Color) -> Element<'a, Message> {
 /// Renders a crisp anti-aliased vector icon using an opaque design-token `Rgb` triplet.
 pub fn icon_rgb<'a>(kind: Icon, size: f32, rgb: Rgb) -> Element<'a, Message> {
     icon(kind, size, rgb_to_iced(rgb, 1.0))
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PlayingBarsCanvas {
+    phase: f32,
+    playing: bool,
+    color: Color,
+}
+
+impl Program<Message> for PlayingBarsCanvas {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let side = bounds.width.min(bounds.height);
+        let ox = (bounds.width - side) * 0.5;
+        let oy = (bounds.height - side) * 0.5;
+        let bar_w = (side * 0.20).clamp(2.0, 3.4);
+        let gap = side * 0.14;
+        let total_w = bar_w * 3.0 + gap * 2.0;
+        let start_x = ox + (side - total_w) * 0.5 + bar_w * 0.5;
+        let bottom = oy + side * 0.86;
+        let max_h = side * 0.70;
+        let stroke = Stroke::default()
+            .with_width(bar_w)
+            .with_color(self.color)
+            .with_line_cap(LineCap::Round);
+
+        let heights = if self.playing {
+            [
+                0.35 + 0.65 * ((self.phase * 1.9).sin() * 0.5 + 0.5),
+                0.35 + 0.65 * ((self.phase * 2.4 + 1.7).sin() * 0.5 + 0.5),
+                0.35 + 0.65 * ((self.phase * 1.6 + 3.4).sin() * 0.5 + 0.5),
+            ]
+        } else {
+            [0.34, 0.56, 0.28]
+        };
+
+        for (idx, frac) in heights.iter().enumerate() {
+            let x = start_x + idx as f32 * (bar_w + gap);
+            let h = (max_h * frac).max(bar_w);
+            let line = Path::line(Point::new(x, bottom), Point::new(x, bottom - h));
+            frame.stroke(&line, stroke);
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Animated 3-bar playing indicator rendered for the currently playing track row.
+pub fn playing_bars_icon<'a>(phase: f32, playing: bool, size: f32, rgb: Rgb) -> Element<'a, Message> {
+    Canvas::new(PlayingBarsCanvas {
+        phase,
+        playing,
+        color: rgb_to_iced(rgb, 1.0),
+    })
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .into()
 }
 
 struct Grid {
@@ -168,7 +233,6 @@ impl Program<Message> for IconCanvas {
             }
             Icon::ChevronLeft => g.poly(&mut frame, &[(15.0, 6.0), (9.0, 12.0), (15.0, 18.0)], false, st),
             Icon::ChevronRight => g.poly(&mut frame, &[(9.0, 6.0), (15.0, 12.0), (9.0, 18.0)], false, st),
-            Icon::ChevronDown => g.poly(&mut frame, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)], false, st),
             Icon::Settings => {
                 frame.stroke(&Path::circle(g.pt(12.0, 12.0), 6.2 * g.s), st_thin);
                 frame.stroke(&Path::circle(g.pt(12.0, 12.0), 2.7 * g.s), st_thin);
@@ -317,10 +381,6 @@ impl Program<Message> for IconCanvas {
             Icon::User => {
                 frame.stroke(&Path::circle(g.pt(12.0, 8.2), 3.7 * g.s), st);
                 g.arc(&mut frame, (12.0, 21.0), 6.8, (PI + 0.32, 2.0 * PI - 0.32), st);
-            }
-            Icon::ArrowRight => {
-                g.line(&mut frame, 5.0, 12.0, 19.0, 12.0, st);
-                g.poly(&mut frame, &[(13.2, 6.4), (19.0, 12.0), (13.2, 17.6)], false, st);
             }
             Icon::Refresh => {
                 g.arc(&mut frame, (12.0, 12.0), 7.6, (0.35, 2.0 * PI - 0.55), st);

@@ -56,6 +56,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
     private var checkingManifest = false
     private var upToDateFlag = false
     private var latestManifest: UpdateManifestInfo? = null
+    private var autoInstallAfterDownload = false
     @Volatile private var foreground: WeakReference<Activity>? = null
     @Volatile private var connection: HttpURLConnection? = null
 
@@ -149,6 +150,14 @@ internal class AndroidUpdateController private constructor(context: Context) {
 
     fun downloadAvailableUpdate() {
         val manifest = synchronized(lock) { latestManifest } ?: return
+        val alreadyReady = synchronized(lock) {
+            stage() in setOf("ready", "permission") && expectedSha == manifest.sha256.trim().lowercase()
+        }
+        if (alreadyReady) {
+            installPrepared()
+            return
+        }
+        synchronized(lock) { autoInstallAfterDownload = true }
         prepare(manifest.apkUrl, manifest.sha256)
     }
 
@@ -161,10 +170,16 @@ internal class AndroidUpdateController private constructor(context: Context) {
             }
         }
         worker.execute {
+            var shouldInstall = false
             synchronized(lock) {
-                if (stage() == "permission" && canInstall()) publish("ready", 100)
-                else if (committed) recover()
+                if (stage() == "permission" && canInstall()) {
+                    publish("ready", 100)
+                    shouldInstall = true
+                } else if (committed) {
+                    recover()
+                }
             }
+            if (shouldInstall) installPrepared()
         }
     }
 
@@ -433,11 +448,17 @@ internal class AndroidUpdateController private constructor(context: Context) {
             if (size > 0 && got != size) throw UpdateFailure("incomplete_download")
             if (hex(digest.digest()) != sha) throw UpdateFailure("checksum_mismatch")
             val info = validateApk(part)
-            synchronized(lock) {
+            val shouldAutoInstall = synchronized(lock) {
                 checkCurrent(token)
                 if (!part.renameTo(apk(token))) throw UpdateFailure("storage_unavailable")
                 state.put("got", got).put("total", got).put("versionName", info.versionName ?: "")
                 publish("ready", 100)
+                val auto = autoInstallAfterDownload
+                autoInstallAfterDownload = false
+                auto
+            }
+            if (shouldAutoInstall) {
+                installPrepared()
             }
         } finally {
             active?.disconnect()

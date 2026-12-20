@@ -279,6 +279,22 @@ class SeaowExoPlayerEngine(
         controller.updateLocalAudioOutputs(discovered)
     }
 
+    fun stopForTaskRemoved() {
+        resolveJob?.cancel()
+        resolveJob = null
+        stopProgressTicker()
+        cancelPlaybackPing()
+        activeTrackIdLoadingOrLoaded = null
+        activePingUrl = null
+        pingSentForTrackId = null
+        controller.setQueue(emptyList(), 0, autoPlay = false)
+        runCatching {
+            exoPlayer?.playWhenReady = false
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
+        }
+    }
+
     fun release() {
         resolveJob?.cancel()
         progressTickerJob?.cancel()

@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::connect::{
-    derive_from_short_room_code, derive_high_entropy_room_key, sanitize_device_name,
-    TogetherCryptoError, TogetherEnvelope, TogetherRoomKey, TogetherRoomSession,
-    TogetherSenderRole,
+    derive_from_short_room_code, derive_high_entropy_room_key, generate_together_short_code,
+    sanitize_device_name, TogetherCryptoError, TogetherEnvelope, TogetherMessagePayload,
+    TogetherRoomKey, TogetherRoomSession, TogetherSenderRole,
 };
 use crate::sync::{
     parse_innertube_account_menu, AccountGuardError, AccountSessionGuard, AccountTransitionKind,
@@ -40,15 +40,17 @@ fn map_together_err(err: TogetherCryptoError) -> FfiError {
 
 fn map_guard_err(err: AccountGuardError) -> FfiError {
     match err {
-        AccountGuardError::InvalidCredentials(reason) => FfiError::InvalidArgument { reason },
-        AccountGuardError::VerificationFailed(reason) => FfiError::Crypto { reason },
-        AccountGuardError::InvalidVerifiedProfile(field) => FfiError::InvalidArgument {
-            reason: format!("missing verified profile field: {field}"),
+        AccountGuardError::InvalidCredentials(_)
+        | AccountGuardError::InvalidVerifiedProfile(_)
+        | AccountGuardError::StaleEpoch { .. } => FfiError::InvalidArgument {
+            reason: err.to_string(),
         },
-        AccountGuardError::StaleEpoch { expected, actual } => FfiError::InvalidArgument {
-            reason: format!("stale session epoch (expected {expected}, actual {actual})"),
+        AccountGuardError::VerificationFailed(_) => FfiError::Crypto {
+            reason: err.to_string(),
         },
-        AccountGuardError::Io(reason) => FfiError::Io { reason },
+        AccountGuardError::Io(_) => FfiError::Io {
+            reason: err.to_string(),
+        },
     }
 }
 
@@ -81,6 +83,12 @@ pub struct FfiTogetherDerivedRoom {
 #[uniffi::export]
 pub fn ffi_connect_sanitize_device_name(raw_name: String) -> String {
     sanitize_device_name(&raw_name)
+}
+
+/// Generates a checksummed 9-character Listen Together invite code (`XXXX-XXXXX`) in 1 tap.
+#[uniffi::export]
+pub fn ffi_together_generate_short_code() -> Result<String, FfiError> {
+    generate_together_short_code().map_err(map_together_err)
 }
 
 /// Stretches a short Listen Together room code (`XXXX-XXXXX`) via `PBKDF2-HMAC-SHA256` (210k).
@@ -149,6 +157,32 @@ impl FfiTogetherRoomSession {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.open_bytes(&env).map_err(map_together_err)
     }
+
+    pub fn seal_message_json(&self, payload_json: String) -> Result<Vec<u8>, FfiError> {
+        let payload: TogetherMessagePayload =
+            serde_json::from_str(&payload_json).map_err(|_| FfiError::InvalidJson {
+                reason: "Unable to prepare Listen Together update.".into(),
+            })?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let env = guard.seal_message(payload).map_err(map_together_err)?;
+        env.to_wire_bytes().map_err(map_together_err)
+    }
+
+    pub fn open_message_json(&self, wire_frame: Vec<u8>) -> Result<String, FfiError> {
+        let env = TogetherEnvelope::from_wire_bytes(&wire_frame).map_err(map_together_err)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let msg = guard.open_message(&env).map_err(map_together_err)?;
+        serde_json::to_string(&msg).map_err(|_| FfiError::InvalidJson {
+            reason: "Unable to read Listen Together update.".into(),
+        })
+    }
+
+    pub fn snapshot_json(&self) -> Result<String, FfiError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        serde_json::to_string(guard.snapshot()).map_err(|_| FfiError::InvalidJson {
+            reason: "Unable to read Listen Together room state.".into(),
+        })
+    }
 }
 
 /// Outcome of an atomic verified account commit across UniFFI.
@@ -184,7 +218,7 @@ impl FfiAccountSessionGuard {
         let trimmed = data_dir.trim();
         if trimmed.is_empty() {
             return Err(FfiError::InvalidArgument {
-                reason: "data_dir must not be empty".into(),
+                reason: "Storage folder path cannot be empty.".into(),
             });
         }
         let inner = AccountSessionGuard::open(Path::new(trimmed)).map_err(map_guard_err)?;
@@ -218,9 +252,9 @@ impl FfiAccountSessionGuard {
         cookie_scope_version: u32,
         account_menu_json: String,
     ) -> Result<FfiAccountCommitResult, FfiError> {
-        let menu: Value = serde_json::from_str(&account_menu_json).map_err(|e| {
+        let menu: Value = serde_json::from_str(&account_menu_json).map_err(|_| {
             FfiError::InvalidJson {
-                reason: e.to_string(),
+                reason: "Unable to read account verification response.".into(),
             }
         })?;
         let candidate = CandidateCredentials {

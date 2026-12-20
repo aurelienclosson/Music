@@ -31,10 +31,10 @@ RequestExecutionLevel user
   !define PUBLISHER "Seaow"
 !endif
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "2.2.2"
+  !define PRODUCT_VERSION "2.3.0"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "2.2.2.0"
+  !define VI_VERSION "2.3.0.0"
 !endif
 !ifndef HOMEPAGE
   !define HOMEPAGE "https://music.seaow.com"
@@ -112,12 +112,27 @@ Function un.onInit
   !insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
 
-Section "Install" SecInstall
-  DetailPrint "$(CLOSING_APP)"
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM ${APP_EXE}'
+!macro CLOSE_ALL_APP_PROCESSES
+  ; Every executable name ever shipped, including the self-update copy kept in the user profile.
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ${APP_EXE}'
   Pop $0
   Pop $1
-  Sleep 400
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM SeaowMusic.exe'
+  Pop $0
+  Pop $1
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM seaowmusic.exe'
+  Pop $0
+  Pop $1
+  Sleep 600
+!macroend
+
+Section "Install" SecInstall
+  DetailPrint "$(CLOSING_APP)"
+  !insertmacro CLOSE_ALL_APP_PROCESSES
+  ; The freshly installed version supersedes any older self-update copy.
+  RMDir /r "$LOCALAPPDATA\Seaow\Music\bin"
+  Delete "$LOCALAPPDATA\Seaow\Music\instance.lock"
+  Delete "$LOCALAPPDATA\Seaow\Music\wakeup.signal"
 
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}/${APP_EXE}"
@@ -159,10 +174,8 @@ SectionEnd
 
 Section "Uninstall"
   DetailPrint "$(CLOSING_APP)"
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM ${APP_EXE}'
-  Pop $0
-  Pop $1
-  Sleep 400
+  !insertmacro CLOSE_ALL_APP_PROCESSES
+  RMDir /r "$LOCALAPPDATA\Seaow\Music\bin"
 
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\libmpv-2.dll"

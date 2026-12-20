@@ -230,6 +230,7 @@ internal fun NowPlayingFullBleedCoverStage(
 @Composable
 internal fun NowPlayingFloatingHeader(
     track: NativePlayerTrack,
+    showClipToggle: Boolean,
     clipSelected: Boolean,
     aura: AdaptiveNowPlayingPalette,
     isDark: Boolean,
@@ -268,14 +269,16 @@ internal fun NowPlayingFloatingHeader(
         }
 
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            NowPlayingGlassModeCapsule(
-                clipSelected = clipSelected,
-                isDark = isDark,
-                pillBg = pillBg,
-                pillBorder = pillBorder,
-                pillInk = pillInk,
-                onSelectClip = onSelectClip
-            )
+            if (showClipToggle) {
+                NowPlayingGlassModeCapsule(
+                    clipSelected = clipSelected,
+                    isDark = isDark,
+                    pillBg = pillBg,
+                    pillBorder = pillBorder,
+                    pillInk = pillInk,
+                    onSelectClip = onSelectClip
+                )
+            }
         }
 
         Row(

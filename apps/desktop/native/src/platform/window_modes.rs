@@ -82,7 +82,7 @@ pub struct WindowModeController {
 }
 
 impl WindowModeController {
-    pub fn new(start_minimized: bool, start_mini_player: bool) -> Self {
+    pub fn new(_start_minimized: bool, start_mini_player: bool) -> Self {
         Self {
             mode: if start_mini_player {
                 WindowMode::MiniPlayer {
@@ -91,7 +91,8 @@ impl WindowModeController {
             } else {
                 WindowMode::Standard
             },
-            hidden_to_tray: start_minimized,
+            // Starting minimized keeps a taskbar button; the window is never hidden at launch.
+            hidden_to_tray: false,
             saved_sanctuary_before_mini: false,
         }
     }
@@ -152,10 +153,6 @@ impl VideoSurfaceBinder {
         Self::default()
     }
 
-    pub const fn is_floating(&self) -> bool {
-        self.floating_mode
-    }
-
     #[cfg(test)]
     pub const fn active_config(&self) -> MpvVideoSurfaceConfig {
         self.active_config
@@ -195,6 +192,7 @@ impl VideoSurfaceBinder {
     }
 
     /// Toggles floating video mode (`true` prefers `floating_wid`, falling back to `host_wid`).
+    #[cfg(test)]
     pub fn set_floating_mode(&mut self, floating: bool) -> MpvVideoSurfaceConfig {
         self.floating_mode = floating && self.clip_stage_requested;
         self.recompute()

@@ -49,15 +49,12 @@ import com.seaow.music.theme.FusedPillTab
 import com.seaow.music.theme.SeaowFontFamily
 import com.seaow.music.theme.SeaowTheme
 import com.seaow.music.ui.LyricsUiState
-import com.seaow.music.ui.SleepTimerUiState
 import com.seaow.music.ui.VideoClipUiState
-import com.seaow.music.ui.components.CarModeOverlay
 import com.seaow.music.ui.components.FusedNowPlayingPill
 import com.seaow.music.ui.components.NowPlayingClipStage
 import com.seaow.music.ui.components.PixelWaveScrubber
 import com.seaow.music.ui.components.SeaowIcons
 import com.seaow.music.ui.components.SeaowTrackRowItem
-import com.seaow.music.ui.components.SleepTimerSheet
 import com.seaow.music.ui.components.rememberAdaptiveNowPlayingPalette
 import com.seaow.music.ui.toTrackRowItem
 
@@ -74,8 +71,7 @@ fun NowPlayingScreen(
     snapshot: SeaowPlayerSnapshot,
     lyricsState: LyricsUiState,
     clipState: VideoClipUiState,
-    sleepTimer: SleepTimerUiState,
-    carMode: Boolean,
+    hasVideoClip: Boolean,
     playbackError: String?,
     onCollapse: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -94,10 +90,6 @@ fun NowPlayingScreen(
     onClearUpcomingQueue: () -> Unit,
     onRequestVideoClip: (String) -> Unit,
     onClearVideoClip: () -> Unit,
-    onSetSleepTimerMinutes: (Int) -> Unit,
-    onSetSleepTimerEndOfTrack: () -> Unit,
-    onCancelSleepTimer: () -> Unit,
-    onSetCarMode: (Boolean) -> Unit,
     onOpenArtist: ((String, String, String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -106,27 +98,19 @@ fun NowPlayingScreen(
     val trackRow = track.toTrackRowItem()
     var activeSideTab by rememberSaveable { mutableStateOf<FusedPillTab?>(null) }
     var clipSelected by rememberSaveable { mutableStateOf(false) }
-    var sleepSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(clipSelected, track.id) {
-        if (clipSelected) {
+    LaunchedEffect(hasVideoClip, track.id) {
+        if (!hasVideoClip && clipSelected) {
+            clipSelected = false
+        }
+    }
+
+    LaunchedEffect(clipSelected, hasVideoClip, track.id) {
+        if (clipSelected && hasVideoClip) {
             onRequestVideoClip(track.id)
         } else {
             onClearVideoClip()
         }
-    }
-
-    if (carMode) {
-        CarModeOverlay(
-            snapshot = snapshot,
-            onTogglePlayPause = onTogglePlayPause,
-            onSkipPrevious = onSkipPrevious,
-            onSkipNext = onSkipNext,
-            onToggleLike = { onToggleLikeTrack(trackRow) },
-            onExitCarMode = { onSetCarMode(false) },
-            modifier = modifier
-        )
-        return
     }
 
     val aura = rememberAdaptiveNowPlayingPalette(
@@ -199,14 +183,11 @@ fun NowPlayingScreen(
                         track = track,
                         snapshot = snapshot,
                         lyricsState = lyricsState,
-                        clipSelected = clipSelected,
+                        clipSelected = clipSelected && hasVideoClip,
                         clipState = clipState,
-                        sleepTimer = sleepTimer,
                         playbackError = playbackError,
                         onToggleLikeCurrent = { onToggleLikeTrack(trackRow) },
                         onOpenPlaylistCurrent = { onOpenPlaylistPicker(trackRow) },
-                        onOpenSleepTimer = { sleepSheetOpen = true },
-                        onEnterCarMode = { onSetCarMode(true) },
                         onSeekSeconds = onSeekSeconds,
                         onOpenDevicesSheet = onOpenDevicesSheet,
                         onTogglePlayPause = onTogglePlayPause,
@@ -242,24 +223,15 @@ fun NowPlayingScreen(
         if (activeSideTab == null) {
             NowPlayingFloatingHeader(
                 track = track,
-                clipSelected = clipSelected,
+                showClipToggle = hasVideoClip,
+                clipSelected = clipSelected && hasVideoClip,
                 aura = aura,
                 isDark = palette.isDark,
                 onCollapse = onCollapse,
-                onSelectClip = { clipSelected = it },
+                onSelectClip = { clipSelected = it && hasVideoClip },
                 onToggleDownload = { onToggleDownloadCurrent(trackRow) },
                 onOpenOverflow = { onOpenOverflowTrack(trackRow) },
                 modifier = Modifier.align(Alignment.TopCenter)
-            )
-        }
-
-        if (sleepSheetOpen) {
-            SleepTimerSheet(
-                sleepTimer = sleepTimer,
-                onSelectMinutes = onSetSleepTimerMinutes,
-                onSelectEndOfTrack = onSetSleepTimerEndOfTrack,
-                onCancelTimer = onCancelSleepTimer,
-                onDismiss = { sleepSheetOpen = false }
             )
         }
     }
@@ -272,12 +244,9 @@ private fun NowPlayingLowerControlsStage(
     lyricsState: LyricsUiState,
     clipSelected: Boolean,
     clipState: VideoClipUiState,
-    sleepTimer: SleepTimerUiState,
     playbackError: String?,
     onToggleLikeCurrent: () -> Unit,
     onOpenPlaylistCurrent: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
-    onEnterCarMode: () -> Unit,
     onSeekSeconds: (Double) -> Unit,
     onOpenDevicesSheet: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -405,15 +374,6 @@ private fun NowPlayingLowerControlsStage(
                     IconButton(onClick = onOpenPlaylistCurrent, modifier = Modifier.size(42.dp)) {
                         if (track.isInPlaylist) SeaowIcons.PlaylistDone(size = 21.dp)
                         else SeaowIcons.ListPlus(size = 21.dp)
-                    }
-                    IconButton(onClick = onOpenSleepTimer, modifier = Modifier.size(40.dp)) {
-                        SeaowIcons.SleepMoon(
-                            size = 18.dp,
-                            tint = if (sleepTimer.active) colorScheme.primary else colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onEnterCarMode, modifier = Modifier.size(40.dp)) {
-                        SeaowIcons.Car(size = 18.dp, tint = colorScheme.onSurfaceVariant)
                     }
                 }
             }

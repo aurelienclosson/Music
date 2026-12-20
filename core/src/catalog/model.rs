@@ -66,6 +66,9 @@ pub struct Entry {
     pub duration: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// True strictly when InnerTube metadata identifies an official/UGC music video or linked video counterpart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_video_clip: bool,
     /// Playlist-item specific identifier (`playlistSetVideoId`), required by YouTube Music's
     /// `ACTION_REMOVE_VIDEO` to reliably delete a track from user playlists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,6 +218,7 @@ mod tests {
         assert!(!json.contains("subtitle"));
         assert!(!json.contains("artists"));
         assert!(!json.contains("explicit"));
+        assert!(!json.contains("hasVideoClip"));
         assert!(json.contains("\"kind\":\"track\""));
         assert!(json.contains("\"id\":\"abc123xyz\""));
         assert!(json.contains("\"title\":\"Test Track\""));

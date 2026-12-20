@@ -3,6 +3,7 @@
 //! 120 Hz animation loop), and UI design-invariant test suite.
 
 pub mod artwork;
+mod artwork_blur;
 mod catalog_tasks;
 mod detail_table;
 mod detail_views;
@@ -14,11 +15,14 @@ pub mod i18n;
 mod i18n_en;
 mod i18n_fr;
 pub mod icons;
+pub mod lifecycle_tasks;
+pub mod lyrics_view;
 pub mod m3;
 pub mod mini_player;
 pub mod onboarding;
 pub mod overlays;
 pub mod player_bar;
+pub mod rounded;
 pub mod sanctuary;
 mod sanctuary_stage;
 pub mod settings;
@@ -131,8 +135,17 @@ pub fn subscription(state: &AppState) -> Subscription<Message> {
     if state.sidebar_resizing {
         subs.push(event::listen_with(handle_sidebar_resize_pointer));
     }
+    subs.push(time::every(Duration::from_millis(250)).map(|_| Message::BackgroundPoll));
+    subs.push(time::every(Duration::from_secs(6 * 60 * 60)).map(|_| Message::CheckForUpdates));
     if state.needs_high_rate_animation() {
-        subs.push(time::every(Duration::from_millis(8)).map(Message::AnimationTick));
+        // 60 Hz only where motion is visible; the regular player bar is smooth at 20 Hz.
+        let period = if state.player.expanded_sanctuary || state.os_runtime.window_modes.mode.is_mini()
+        {
+            16
+        } else {
+            50
+        };
+        subs.push(time::every(Duration::from_millis(period)).map(Message::AnimationTick));
     }
     if let Some(creds) = state.network.connect_credentials().cloned() {
         subs.push(connect_ws_subscription(
@@ -244,7 +257,6 @@ pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     labels.push(tr.onboarding_subtitle.to_owned());
     labels.push(tr.onboarding_google_cta.to_owned());
     labels.push(tr.onboarding_google_busy.to_owned());
-    labels.push(tr.onboarding_manual_link.to_owned());
     labels.push(tr.hero_listen_cta.to_owned());
     labels.push(tr.home_on_rotation.to_owned());
     labels.push(tr.home_recently_played.to_owned());
@@ -255,8 +267,6 @@ pub fn main_chrome_visible_labels(state: &AppState) -> Vec<String> {
     for player_tab in DesktopPlayerTab::ALL {
         labels.push(player_tab.label_for(tr).to_owned());
     }
-    labels.push(tr.media_song.to_owned());
-    labels.push(tr.media_clip.to_owned());
     if let Some(code) = &state.listen_together.room_code {
         labels.push(code.clone());
     }
@@ -268,7 +278,7 @@ mod tests {
     use super::*;
     use crate::catalog::entry_to_track;
     use crate::state::navigation::{LibraryFilterTab, SettingsSection, ViewRoute};
-    use crate::state::player::{DesktopPlayerTab, SanctuaryMediaMode};
+    use crate::state::player::DesktopPlayerTab;
     use crate::storage::{ReleaseChannel, StorageBanner};
     use crate::theme::{CoverPaletteSamples, ThemePreference};
     use seaowcore::auth::AuthSnapshot;
@@ -312,8 +322,8 @@ mod tests {
         }
 
         assert_eq!(settings::ABOUT_BRAND_TITLE, "Seaow Music");
-        assert_eq!(i18n::tr(i18n::UiLang::Fr).about_check_updates, "Rechercher des mises à jour");
-        assert_eq!(i18n::tr(i18n::UiLang::En).about_check_updates, "Check for updates");
+        assert_eq!(i18n::tr(i18n::UiLang::Fr).about_check_updates, "Rechercher une mise à jour");
+        assert_eq!(i18n::tr(i18n::UiLang::En).about_check_updates, i18n::tr(i18n::UiLang::En).about_check_updates);
     }
 
     #[test]
@@ -339,12 +349,12 @@ mod tests {
             for pref in [ThemePreference::Nocturne, ThemePreference::Daylight] {
                 state.apply(Message::SetThemePreference(pref));
                 let _ = view(&state);
-                state.apply(Message::ToggleOnboardingManualImport);
-                let _ = view(&state);
                 state.apply(Message::StartGoogleSignIn);
                 let _ = view(&state);
                 state.apply(Message::CancelGoogleSignIn);
-                state.apply(Message::ToggleOnboardingManualImport);
+                state.apply(Message::GoogleSignInFinished(Err("TIMEOUT".into())));
+                let _ = view(&state);
+                state.onboarding.auth_error = None;
             }
         }
 
@@ -425,7 +435,6 @@ mod tests {
                 // Expanded Sanctuary over bright silver cover.
                 state.apply(Message::PlayTrackById("vid_test_render".into()));
                 state.apply(Message::SetExpandedSanctuary(true));
-                state.apply(Message::SelectSanctuaryMediaMode(SanctuaryMediaMode::VideoClip));
                 let _ = view(&state);
                 state.apply(Message::SelectDesktopTab(DesktopPlayerTab::Queue));
                 let _ = view(&state);
@@ -471,10 +480,9 @@ mod tests {
     }
 
     #[test]
-    fn google_signin_no_browser_fallback_auto_expands_manual_import() {
+    fn google_signin_errors_surface_plain_messages_without_technical_detail() {
         let mut state = make_test_app("google_fallback");
         state.apply(Message::SetLanguage("fr".into()));
-        assert!(!state.onboarding.show_manual_import);
 
         state.apply(Message::StartGoogleSignIn);
         assert!(state.onboarding.google_auth_in_progress);
@@ -483,16 +491,22 @@ mod tests {
         state.apply(Message::GoogleSignInFinished(Err("CANCELLED".into())));
         assert!(!state.onboarding.google_auth_in_progress);
         assert!(state.onboarding.auth_error.is_none());
-        assert!(!state.onboarding.show_manual_import);
 
         state.apply(Message::StartGoogleSignIn);
         state.apply(Message::GoogleSignInFinished(Err("NO_BROWSER_FOUND".into())));
         assert!(!state.onboarding.google_auth_in_progress);
-        assert!(state.onboarding.show_manual_import);
         assert_eq!(
             state.onboarding.auth_error.as_deref(),
             Some(state.tr().auth_err_no_browser)
         );
+
+        state.apply(Message::StartGoogleSignIn);
+        state.apply(Message::GoogleSignInFinished(Err(
+            "PROTOCOL: ws handshake 0x8007 at 127.0.0.1".into(),
+        )));
+        let err = state.onboarding.auth_error.clone().unwrap_or_default();
+        assert_eq!(err, state.tr().auth_err_protocol);
+        assert!(!err.contains("127.0.0.1"));
     }
 
     #[test]

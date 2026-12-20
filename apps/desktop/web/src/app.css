@@ -25,10 +25,10 @@
 @property --glow-h {
 	syntax: '<number>';
 	inherits: true;
-	initial-value: 350;
+	initial-value: 29;
 }
 
-/* Seaow Music core Nocturne & Daylight design tokens. */
+/* Seaow Music core Espresso Dark & Crema Light design tokens. */
 :root {
 	--bg: var(--seaow-color-surface);
 	--chrome: var(--seaow-color-surface-container);
@@ -68,18 +68,18 @@
 	--seaow-motion-duration-medium4: 380ms;
 	--seaow-motion-duration-long2: 480ms;
 
-	/* Daylight slate elevation shadows */
-	--seaow-elevation-1: 0 2px 8px -1px rgb(15 23 42 / 0.08), 0 1px 3px 0 rgb(15 23 42 / 0.05);
-	--seaow-elevation-2: 0 6px 18px -2px rgb(15 23 42 / 0.11), 0 2px 6px -1px rgb(15 23 42 / 0.06);
-	--seaow-elevation-3: 0 12px 28px -4px rgb(15 23 42 / 0.14), 0 4px 10px -2px rgb(15 23 42 / 0.08);
-	--seaow-elevation-4: 0 18px 38px -6px rgb(15 23 42 / 0.18), 0 6px 14px -3px rgb(15 23 42 / 0.1);
-	--seaow-elevation-5: 0 24px 48px -8px rgb(15 23 42 / 0.22), 0 10px 20px -4px rgb(15 23 42 / 0.12);
+	/* Crema warm elevation shadows */
+	--seaow-elevation-1: 0 2px 8px -1px rgb(33 26 22 / 0.08), 0 1px 3px 0 rgb(33 26 22 / 0.05);
+	--seaow-elevation-2: 0 6px 18px -2px rgb(33 26 22 / 0.11), 0 2px 6px -1px rgb(33 26 22 / 0.06);
+	--seaow-elevation-3: 0 12px 28px -4px rgb(33 26 22 / 0.14), 0 4px 10px -2px rgb(33 26 22 / 0.08);
+	--seaow-elevation-4: 0 18px 38px -6px rgb(33 26 22 / 0.18), 0 6px 14px -3px rgb(33 26 22 / 0.1);
+	--seaow-elevation-5: 0 24px 48px -8px rgb(33 26 22 / 0.22), 0 10px 20px -4px rgb(33 26 22 / 0.12);
 }
 
 .dark {
 	--glow-a: 0.14;
 
-	/* Nocturne ambient shadows */
+	/* Espresso ambient shadows */
 	--seaow-elevation-1: 0 2px 8px -1px rgb(0 0 0 / 0.36), 0 1px 3px 0 rgb(0 0 0 / 0.22);
 	--seaow-elevation-2: 0 6px 18px -2px rgb(0 0 0 / 0.42), 0 2px 6px -1px rgb(0 0 0 / 0.26);
 	--seaow-elevation-3: 0 12px 28px -4px rgb(0 0 0 / 0.5), 0 4px 10px -2px rgb(0 0 0 / 0.3);
@@ -274,7 +274,7 @@
 		cursor: default;
 	}
 
-	/* Keyboard focus ring: crisp electric crimson outline */
+	/* Keyboard focus ring: crisp primary accent outline */
 	:focus-visible {
 		outline: 2px solid color-mix(in srgb, var(--accent) 75%, white);
 		outline-offset: 2px;

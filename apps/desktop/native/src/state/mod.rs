@@ -8,6 +8,7 @@ pub mod message;
 pub mod navigation;
 pub mod os_runtime;
 pub mod player;
+pub mod settings_reducers;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -38,7 +39,7 @@ use navigation::{
 };
 pub use navigation::{discover_os_hostname, ListenTogetherState, UpdateStatus};
 use os_runtime::OsShellRuntime;
-use player::{DensityMode, PlayerState, SanctuaryMediaMode};
+use player::{DensityMode, PlayerState};
 
 pub const SIDEBAR_COMPACT_WIDTH: u16 = 72;
 pub const SIDEBAR_DEFAULT_WIDTH: u16 = 244;
@@ -62,6 +63,8 @@ pub struct AppState {
     pub sidebar_resizing: bool,
     pub nav: NavigationHistory,
     pub library_tab: LibraryFilterTab,
+    pub hovered_card: Option<String>,
+    pub hovered_row: Option<String>,
     pub search_query: String,
     pub search_focused: bool,
     pub search_debounce_seq: u64,
@@ -70,7 +73,7 @@ pub struct AppState {
     pub overlay: Option<OverlayModal>,
     pub onboarding: OnboardingState,
     pub update_status: UpdateStatus,
-    pub os_hostname: String,
+    pub settings_ui: settings_reducers::SettingsUiState,
     pub account_initials: String,
     pub window_maximized: bool,
     pub last_scrobble_digest: Option<String>,
@@ -132,7 +135,6 @@ impl AppState {
 
         let raw_hostname = discover_os_hostname();
         let network = NativeNetworkRuntime::new(&banner, &raw_hostname);
-        let os_hostname = network.local_device_name().to_owned();
         let verified_shadow = Self::detect_verified_shadow_binary(&banner);
         let os_runtime = OsShellRuntime::new(
             banner.channel,
@@ -155,7 +157,9 @@ impl AppState {
             sidebar_compact,
             sidebar_resizing: false,
             nav: NavigationHistory::default(),
-            library_tab: LibraryFilterTab::All,
+            library_tab: LibraryFilterTab::Playlists,
+            hovered_card: None,
+            hovered_row: None,
             search_query: String::new(),
             search_focused: false,
             search_debounce_seq: 0,
@@ -163,11 +167,10 @@ impl AppState {
             settings_modal: None,
             overlay: None,
             onboarding: OnboardingState {
-                authuser_input: "0".to_owned(),
                 ..OnboardingState::default()
             },
             update_status: UpdateStatus::Idle,
-            os_hostname,
+            settings_ui: settings_reducers::SettingsUiState::default(),
             account_initials,
             window_maximized: false,
             last_scrobble_digest: None,
@@ -258,7 +261,8 @@ impl AppState {
 
     /// Pure deterministic state reducer testable completely without a windowing backend.
     pub fn apply(&mut self, message: Message) {
-        if self.apply_platform_or_settings_message(&message) {
+        if self.apply_settings_ui_message(&message) || self.apply_platform_or_settings_message(&message)
+        {
             return;
         }
         match message {
@@ -266,22 +270,44 @@ impl AppState {
                 self.player.expanded_sanctuary = false;
                 self.listen_together.popover_open = false;
                 self.overlay = None;
+                self.hovered_card = None;
+                self.hovered_row = None;
                 self.nav.push(route);
             }
             Message::NavigateBack => {
                 self.player.expanded_sanctuary = false;
                 self.overlay = None;
+                self.hovered_card = None;
+                self.hovered_row = None;
                 self.nav.go_back();
             }
             Message::NavigateForward => {
                 self.player.expanded_sanctuary = false;
                 self.overlay = None;
+                self.hovered_card = None;
+                self.hovered_row = None;
                 self.nav.go_forward();
             }
             Message::SelectHomeMood(mood) => self.library.home_mood = mood,
             Message::SelectHeroSlide(idx) => self.library.hero_slide = idx,
             Message::SelectExploreSection(section) => self.library.explore_section = section,
-            Message::SelectLibraryTab(tab) => self.library_tab = tab,
+            Message::SelectLibraryTab(tab) => {
+                self.library_tab = tab;
+                self.hovered_card = None;
+                self.hovered_row = None;
+            }
+            Message::CardEnter(id) => self.hovered_card = Some(id),
+            Message::CardExit(id) => {
+                if self.hovered_card.as_deref() == Some(id.as_str()) {
+                    self.hovered_card = None;
+                }
+            }
+            Message::RowEnter(id) => self.hovered_row = Some(id),
+            Message::RowExit(id) => {
+                if self.hovered_row.as_deref() == Some(id.as_str()) {
+                    self.hovered_row = None;
+                }
+            }
             Message::ToggleSidebarCollapse => {
                 self.sidebar_compact = !self.sidebar_compact;
                 if !self.sidebar_compact && self.sidebar_width < SIDEBAR_MIN_EXPANDED {
@@ -470,13 +496,6 @@ impl AppState {
                     .set_volume(self.player.volume, self.player.muted);
                 self.persist_settings();
             }
-            Message::BoostVolume => {
-                self.player.muted = false;
-                self.player.volume = self.player.volume.saturating_add(10).clamp(70, 100);
-                self.audio_engine
-                    .set_volume(self.player.volume, self.player.muted);
-                self.persist_settings();
-            }
             Message::ToggleMute => {
                 if self.player.muted && self.player.volume == 0 {
                     self.player.volume = 50;
@@ -508,15 +527,6 @@ impl AppState {
                     self.player.parallax_x = 0.0;
                     self.player.parallax_y = 0.0;
                 }
-                self.sync_video_surface_binding();
-            }
-            Message::SelectSanctuaryMediaMode(mode) => {
-                if mode == SanctuaryMediaMode::VideoClip
-                    && !self.player.current_track().is_some_and(|t| t.has_video_clip)
-                {
-                    return;
-                }
-                self.player.media_mode = mode;
                 self.sync_video_surface_binding();
             }
             Message::SanctuaryPointerMoved(nx, ny) => {

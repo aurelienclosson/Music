@@ -353,8 +353,10 @@ pub async fn check_remote_updates(
     current_version: &str,
 ) -> RemoteUpdateOutcome {
     let endpoint = manifest_endpoint_url(banner.channel);
+    // The manifest is tiny, but the new version is tens of MB: a short global timeout made every
+    // download fail silently. Only the connection and the manifest are time-boxed tightly.
     let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
+        .connect_timeout(Duration::from_secs(10))
         .https_only(true)
         .build()
     else {
@@ -364,6 +366,7 @@ pub async fn check_remote_updates(
     let Ok(resp) = client
         .get(&endpoint)
         .header("Cache-Control", "no-cache")
+        .timeout(Duration::from_secs(20))
         .send()
         .await
     else {
@@ -379,7 +382,12 @@ pub async fn check_remote_updates(
     match evaluate_manifest_for_platform(&manifest, current_version, current_platform_key()) {
         Ok(Some(entry)) => {
             let mut staged_ready = false;
-            if let Ok(dl) = client.get(&entry.url).send().await {
+            if let Ok(dl) = client
+                .get(&entry.url)
+                .timeout(Duration::from_secs(15 * 60))
+                .send()
+                .await
+            {
                 if dl.status().is_success() {
                     if let Ok(bytes) = dl.bytes().await {
                         if let Ok(staged) = stage_verified_shadow_update(

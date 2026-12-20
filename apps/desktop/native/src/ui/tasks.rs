@@ -15,13 +15,12 @@ use super::catalog_tasks::{
     handle_mutation_task, load_explore_section, prefetch_visible_covers, route_load_task,
     run_search_and_suggest, schedule_cover_fetch,
 };
-use super::topbar;
-use crate::catalog::open_trusted_auth_url;
+use super::{lifecycle_tasks, topbar};
 use crate::network::current_device_platform;
 use crate::platform::autostart::WindowCloseAction;
 use crate::platform::browser_auth::{run_ephemeral_google_session, BrowserAuthError};
 use crate::state::navigation::{HomeMood, UpdateStatus};
-use crate::state::player::{SanctuaryMediaMode, TrackItem};
+use crate::state::player::TrackItem;
 use crate::state::{AppState, Message};
 use crate::updater::{check_remote_updates, spawn_verified_shadow_update};
 
@@ -91,7 +90,7 @@ fn spawn_playback_and_lyrics(state: &mut AppState, is_retry: bool) -> Task<Messa
     }
 
     if !is_retry && state.settings.lastfm_scrobbling {
-        if let Some(creds) = state.network.lastfm_credentials() {
+        if let Some(creds) = state.runtime.lastfm_credentials() {
             let lfm_track = to_lastfm_track(&track);
             let rt = Arc::clone(&state.runtime);
             tasks.push(Task::perform(
@@ -142,20 +141,30 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             WindowCloseAction::HideToTray => {
                 window::get_latest().and_then(|id| window::change_mode(id, window::Mode::Hidden))
             }
-            WindowCloseAction::ExitProcess => window::get_latest().and_then(window::close),
+            // Quit for real: nothing may linger in the background and block the next launch.
+            WindowCloseAction::ExitProcess => std::process::exit(0),
         },
         Message::QuitApplication => {
             let _ = state.evaluate_window_close(true);
-            window::get_latest().and_then(window::close)
+            std::process::exit(0)
         }
         Message::RestoreFromTray => {
             state.apply(Message::RestoreFromTray);
-            window::get_latest().and_then(|id| {
-                Task::batch([
-                    window::change_mode(id, window::Mode::Windowed),
-                    window::gain_focus(id),
-                ])
-            })
+            lifecycle_tasks::bring_window_to_front()
+        }
+        Message::LastFmSignIn => {
+            state.apply(Message::LastFmSignIn);
+            lifecycle_tasks::lastfm_sign_in(state)
+        }
+        Message::BackgroundPoll => {
+            let wake = lifecycle_tasks::poll_wakeup_and_tray(state);
+            // Media keys, phone remote control and live sessions must respond while paused too.
+            let tick = if state.needs_high_rate_animation() {
+                Task::none()
+            } else {
+                update(state, Message::AnimationTick(std::time::Instant::now()))
+            };
+            Task::batch([wake, tick])
         }
         Message::WindowDragStart => window::get_latest().and_then(window::drag),
         Message::ToggleMiniPlayer => {
@@ -218,32 +227,6 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             } else {
                 Task::none()
             }
-        }
-        Message::OpenBrowserSignIn => {
-            if let Err(err) = open_trusted_auth_url("https://music.youtube.com") {
-                state.onboarding.auth_error = Some(err);
-            }
-            Task::none()
-        }
-        Message::SubmitBrowserCookies => {
-            let cookie = state.onboarding.cookie_input.trim().to_owned();
-            if cookie.is_empty() {
-                state.onboarding.auth_error = Some(state.tr().auth_err_empty_cookie.to_owned());
-                return Task::none();
-            }
-            let authuser = (!state.onboarding.authuser_input.trim().is_empty())
-                .then(|| state.onboarding.authuser_input.trim().to_owned());
-            state.apply(Message::SubmitBrowserCookies);
-            let rt = Arc::clone(&state.runtime);
-            Task::perform(
-                async move {
-                    rt.verify_and_commit_cookies(cookie, authuser, None, 2)
-                        .await
-                        .map(|r| r.snapshot)
-                        .map_err(|e| e.to_string())
-                },
-                Message::AuthCommitCompleted,
-            )
         }
         Message::AuthCommitCompleted(res) => {
             let ok = res.is_ok();
@@ -479,27 +462,6 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 spawn_playback_and_lyrics(state, false)
             }
         }
-        Message::SelectSanctuaryMediaMode(mode) => {
-            state.apply(Message::SelectSanctuaryMediaMode(mode));
-            if mode == SanctuaryMediaMode::VideoClip {
-                if let Some(cur) = state.player.current_track() {
-                    let tid = cur.id.clone();
-                    let epoch = state.player.playback_request_epoch;
-                    let rt = Arc::clone(&state.runtime);
-                    return Task::perform(
-                        async move {
-                            let result = rt
-                                .resolve_video(&tid, Some(1080))
-                                .await
-                                .map(|v| v.video_url);
-                            Message::VideoResolved { epoch, result }
-                        },
-                        |m| m,
-                    );
-                }
-            }
-            Task::none()
-        }
         Message::AudioResolved {
             epoch,
             track_id,
@@ -520,6 +482,16 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::CheckForUpdates => {
+            let already_staged = matches!(
+                state.update_status,
+                UpdateStatus::Available {
+                    staged_ready: true,
+                    ..
+                }
+            );
+            if already_staged || matches!(state.update_status, UpdateStatus::Checking) {
+                return Task::none();
+            }
             state.apply(Message::CheckForUpdates);
             let banner = state.banner.clone();
             Task::perform(
@@ -541,7 +513,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
         }
         Message::AnimationTick(now) => {
             let effects = state.tick_playback(now);
-            let mut tasks = Vec::new();
+            let mut tasks = vec![super::lyrics_view::follow_active_line(state)];
             if let Some(ping) = effects.fire_watch_history_ping {
                 let rt = Arc::clone(&state.runtime);
                 tasks.push(Task::perform(
@@ -553,7 +525,7 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
                 ));
             }
             if let Some((track, start_ts)) = effects.fire_lastfm_scrobble {
-                if let Some(creds) = state.network.lastfm_credentials() {
+                if let Some(creds) = state.runtime.lastfm_credentials() {
                     let lfm_track = to_lastfm_track(&track);
                     let rt = Arc::clone(&state.runtime);
                     tasks.push(Task::perform(

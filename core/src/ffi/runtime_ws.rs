@@ -149,10 +149,10 @@ pub(crate) fn send_connect_frame(
         match tokio::time::timeout(WS_SEND_TIMEOUT, sender.send(frame)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err(FfiCoreError::Network {
-                reason: "connect websocket closed".into(),
+                reason: "Device sync connection closed.".into(),
             }),
             Err(_) => Err(FfiCoreError::Network {
-                reason: "connect websocket send timed out".into(),
+                reason: "Device sync request timed out.".into(),
             }),
         }
     })
@@ -247,10 +247,10 @@ pub(crate) fn send_together_payload(
         match tokio::time::timeout(WS_SEND_TIMEOUT, sender.send(payload)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_)) => Err(FfiCoreError::Network {
-                reason: "together websocket closed".into(),
+                reason: "Listen Together connection closed.".into(),
             }),
             Err(_) => Err(FfiCoreError::Network {
-                reason: "together websocket send timed out".into(),
+                reason: "Listen Together request timed out.".into(),
             }),
         }
     })

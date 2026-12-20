@@ -6,7 +6,7 @@ internal object AndroidUpdatePolicy {
 
     fun isTerminal(stage: String) = stage in setOf("completed", "error", "cancelled")
 
-    fun canStart(stage: String) = stage.isEmpty() || isTerminal(stage)
+    fun canStart(stage: String) = stage.isEmpty() || stage == "idle" || stage == "available" || isTerminal(stage)
 
     fun canCancel(stage: String, committed: Boolean) = !committed &&
         stage in setOf("preparing", "downloading", "ready", "permission", "installing")
@@ -31,7 +31,7 @@ internal object AndroidUpdatePolicy {
 
     fun recovery(stage: String, committed: Boolean, installedMatches: Boolean, sessionExists: Boolean, apkExists: Boolean,
                  missingForMs: Long = 0, unknownResult: Boolean = false): String {
-        if (stage.isEmpty() || (isTerminal(stage) && !unknownResult)) return stage
+        if (stage.isEmpty() || stage == "idle" || stage == "available" || (isTerminal(stage) && !unknownResult)) return stage
         if (installedMatches) return "completed"
         if (committed) {
             if (sessionExists) return if (unknownResult) "installing" else stage

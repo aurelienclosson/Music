@@ -56,10 +56,10 @@ const CDP_COOKIE_URLS: &[&str] = &[
 /// Errors returned while polling a local Chromium CDP endpoint for YouTube Music authentication.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CdpLoginError {
-    #[error("sign-in was cancelled")] Cancelled,
-    #[error("browser window was closed before completing sign-in")] BrowserClosed,
-    #[error("sign-in timed out waiting for YouTube Music authentication")] Timeout,
-    #[error("browser debug protocol error: {0}")] Protocol(String),
+    #[error("Sign-in was cancelled.")] Cancelled,
+    #[error("Browser window was closed before completing sign-in.")] BrowserClosed,
+    #[error("Sign-in timed out. Please try again.")] Timeout,
+    #[error("Unable to complete sign-in with your browser. Please try again.")] Protocol(String),
 }
 
 /// Authenticated YouTube Music session captured from an ephemeral CDP login popup.

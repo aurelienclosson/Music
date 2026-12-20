@@ -538,7 +538,7 @@
 						'state group grid items-center gap-2.5 md:gap-4 rounded-[12px] px-2.5 md:px-3.5 transition-colors duration-150 outline-hidden focus-visible:ring-2 focus-visible:ring-primary cursor-pointer md:cursor-default',
 						cols,
 						current
-							? 'bg-[#D6002F]/[0.07] dark:bg-[#E11D48]/[0.11]'
+							? 'bg-[#784922]/[0.10] dark:bg-[#F2B880]/[0.14]'
 							: 'max-md:border-b max-md:border-outline-variant/25 hover:bg-on-surface/[0.04]'
 					]}
 				>

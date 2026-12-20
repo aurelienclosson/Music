@@ -78,6 +78,9 @@ pub fn search(v: &Value) -> SearchResults {
             if !top_entry.explicit && matching.explicit {
                 top_entry.explicit = true;
             }
+            if !top_entry.has_video_clip && matching.has_video_clip {
+                top_entry.has_video_clip = true;
+            }
         }
     }
 

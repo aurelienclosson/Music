@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -180,10 +181,15 @@ class SeaowMediaService : MediaLibraryService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val snap = engine.controller.snapshot
-        if (!snap.playing && !snap.buffering) {
-            stopSelf()
+        runCatching { engine.stopForTaskRemoved() }
+        if (::locks.isInitialized) {
+            locks.unregisterNoisyReceiver()
+            locks.releaseLocks()
         }
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+        stopSelf()
     }
 
     override fun onDestroy() {

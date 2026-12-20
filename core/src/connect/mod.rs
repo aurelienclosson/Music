@@ -1,16 +1,18 @@
 //! Seaow Connect & Listen Together domain protocol boundary.
 //!
-//! - [`protocol`] & [`session`]: Strongly typed `api.seaow.com` Connect JSON wire frames, device
-//!   hostname control-character & 64-char sanitization, remote transport commands, and deterministic
-//!   [`ConnectSessionState`] playback handoff with monotonic timestamp watermarks.
-//! - [`together_e2e`] & [`together_keys`]: Pure-Rust `AES-256-GCM` room encryption with room-bound
-//!   AAD, `HKDF-SHA256` high-entropy room keys, 210,000-iteration `PBKDF2-HMAC-SHA256` short room
-//!   code derivation, and monotonic [`ReplayWindow`] (`seq: u64`) anti-replay tracking.
+//! - [`protocol`] & [`session`]: Strongly typed `api.seaow.com` Connect wire frames, device
+//!   hostname sanitization, remote transport commands, and deterministic [`ConnectSessionState`]
+//!   playback handoff with monotonic timestamp watermarks.
+//! - [`together_e2e`], [`together_keys`], [`together_state`], & [`together_transport`]: Pure-Rust
+//!   Listen Together room encryption, `GF(32)`-checksummed `XXXX-XXXXX` invite codes, queue
+//!   windowing, leader-authorized playback sync, and supervised WebSocket transport.
 
 pub mod protocol;
 pub mod session;
 pub mod together_e2e;
 pub mod together_keys;
+pub mod together_state;
+pub mod together_transport;
 pub mod transport;
 
 #[cfg(test)]

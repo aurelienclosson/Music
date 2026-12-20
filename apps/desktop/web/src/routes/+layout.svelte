@@ -103,7 +103,7 @@
 		}, 120);
 	}
 
-	const glow = $derived(player.current?.hue ?? 350);
+	const glow = $derived(player.current?.hue ?? 29);
 	const immersiveMobileRoute = $derived(
 		ui.mobile &&
 			(page.url.pathname.startsWith('/playlist/') ||

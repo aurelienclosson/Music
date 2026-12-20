@@ -43,14 +43,6 @@ impl DesktopPlayerTab {
     }
 }
 
-/// Top centered `Titre | Clip` media mode toggle inside the Expanded Sanctuary Player.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SanctuaryMediaMode {
-    #[default]
-    Song,
-    VideoClip,
-}
-
 /// Queue repeat cycle mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RepeatMode {
@@ -163,6 +155,7 @@ impl TrackItem {
             album_id: (!self.album_id.is_empty()).then(|| self.album_id.clone()),
             duration: self.duration_secs,
             explicit: self.explicit,
+            has_video_clip: self.has_video_clip,
             set_video_id: self.set_video_id.clone(),
         };
         entry.trim_metadata();
@@ -177,6 +170,7 @@ impl TrackItem {
             album: self.album.clone(),
             duration_secs: self.duration_secs,
             cover_url: self.cover_url.clone(),
+            has_video_clip: self.has_video_clip,
         }
     }
 }
@@ -213,7 +207,6 @@ pub struct PlayerState {
     pub active_tab: DesktopPlayerTab,
     pub right_dock_open: bool,
     pub expanded_sanctuary: bool,
-    pub media_mode: SanctuaryMediaMode,
     /// Monotonic counter guarding against stale async `resolve_audio` responses.
     pub playback_request_epoch: u64,
     pub playback_retry_used: bool,
@@ -225,6 +218,8 @@ pub struct PlayerState {
     pub scrobbled_current_track: bool,
     pub consecutive_fast_skips: u32,
     pub recent_played_ids: VecDeque<String>,
+    /// Last lyric line the lyrics view auto-scrolled to (`track id`, `line index`).
+    pub lyrics_follow: Option<(String, usize)>,
 }
 
 impl PlayerState {
@@ -245,7 +240,6 @@ impl PlayerState {
             active_tab: DesktopPlayerTab::Lyrics,
             right_dock_open: false,
             expanded_sanctuary: false,
-            media_mode: SanctuaryMediaMode::Song,
             playback_request_epoch: 0,
             playback_retry_used: false,
             accumulated_listen_secs: 0.0,
@@ -255,6 +249,7 @@ impl PlayerState {
             scrobbled_current_track: false,
             consecutive_fast_skips: 0,
             recent_played_ids: VecDeque::with_capacity(MAX_RECENT_PLAYED_IDS),
+            lyrics_follow: None,
         }
     }
 
@@ -354,9 +349,6 @@ impl PlayerState {
         }
         self.position_secs = 0.0;
         self.playing = true;
-        if !self.current_track().is_some_and(|t| t.has_video_clip) {
-            self.media_mode = SanctuaryMediaMode::Song;
-        }
     }
 
     pub fn insert_play_next(&mut self, track: TrackItem) {

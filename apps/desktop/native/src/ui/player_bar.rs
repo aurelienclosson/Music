@@ -3,7 +3,7 @@
 //!
 //! Enforces the Desktop Player Rule:
 //! - Strictly 2 player panel tabs (`Lyrics` and `Queue`) -- zero Focus mode and zero Sleep Timer.
-//! - Real GPU cover art (`cover_art`) + real synced lyrics (4-tier + LRCLIB).
+//! - Rounded cover art (`cover_art`) + synced lyrics that follow the song.
 //! - Material 3 Expressive morphing Play/Pause FAB (circle paused -> rounded square playing).
 //! - 120 Hz Material 3 Expressive wavy Canvas scrubber + round interactive thumb.
 //! - Real OS hostname / Connect peer in the output pill (vector Devices icon + output name).
@@ -15,6 +15,7 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Element, Length};
 
 use super::artwork::cover_art;
+use super::lyrics_view::{invisible_vertical_scrollbar, lyrics_view, LyricsLook};
 use super::icons::{icon_rgb, Icon};
 use super::widgets::{
     floating_dock_style, ghost_button_style, m3_icon_button_style, m3_play_fab_style,
@@ -80,60 +81,17 @@ pub fn docked_right_panel<'a>(state: &'a AppState) -> Element<'a, Message> {
         .align_y(Alignment::Center);
 
     let body: Element<'a, Message> = match active_tab {
-        DesktopPlayerTab::Lyrics => {
-            let active_idx = state.player.active_lyric_index();
-            let mut lyric_col = Column::new().spacing(8);
-            if let Some(track) = state.player.current_track() {
-                if track.lyrics.lines.is_empty() {
-                    let msg = if track.lyrics_loaded {
-                        tr.lyrics_none
-                    } else {
-                        tr.lyrics_loading
-                    };
-                    lyric_col = lyric_col.push(
-                        text(msg)
-                            .size(13)
-                            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                    );
-                } else {
-                    for (idx, line) in track.lyrics.lines.iter().enumerate() {
-                        let is_active = active_idx == Some(idx);
-                        let line_txt = text(line.text.clone())
-                            .size(if is_active { 16.0 } else { 13.5 })
-                            .font(if is_active { GOOGLE_SANS_BOLD } else { GOOGLE_SANS_MEDIUM })
-                            .color(if is_active {
-                                rgb_to_iced(tokens.on_secondary_container, 1.0)
-                            } else {
-                                rgb_to_iced(tokens.on_surface_variant, 0.84)
-                            });
-                        let mut btn = button(line_txt)
-                            .width(Length::Fill)
-                            .padding([8, 12])
-                            .style(move |_, status| {
-                                ghost_button_style(tokens, is_active, M3_SHAPE_MD, status)
-                            });
-                        if let Some(ms) = line.start_ms {
-                            btn = btn.on_press(Message::SeekTo((ms as f64) / 1000.0));
-                        }
-                        lyric_col = lyric_col.push(btn);
-                    }
-                    if let Some(source) = &track.lyrics.source {
-                        lyric_col = lyric_col.push(
-                            text(source.clone())
-                                .size(11)
-                                .color(rgb_to_iced(tokens.outline, 0.9)),
-                        );
-                    }
-                }
-            } else {
-                lyric_col = lyric_col.push(
-                    text(tr.lyrics_empty_prompt)
-                        .size(13)
-                        .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
-                );
-            }
-            scrollable(lyric_col).height(Length::Fill).into()
-        }
+        DesktopPlayerTab::Lyrics => lyrics_view(
+            state,
+            LyricsLook {
+                active_ink: tokens.on_surface,
+                idle_ink: tokens.on_surface_variant,
+                active_size: 17.0,
+                idle_size: 14.0,
+                centered: true,
+                edge_space: 96.0,
+            },
+        ),
         DesktopPlayerTab::Queue => {
             let mut queue_col = Column::new().spacing(4);
             if state.player.queue.is_empty() {
@@ -200,7 +158,10 @@ pub fn docked_right_panel<'a>(state: &'a AppState) -> Element<'a, Message> {
                     );
                 }
             }
-            scrollable(queue_col).height(Length::Fill).into()
+            scrollable(queue_col)
+                .direction(invisible_vertical_scrollbar())
+                .height(Length::Fill)
+                .into()
         }
     };
 

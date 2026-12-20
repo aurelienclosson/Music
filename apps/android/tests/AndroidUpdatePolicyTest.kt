@@ -46,7 +46,9 @@ class AndroidUpdatePolicyTest {
         for (stage in listOf("preparing", "downloading", "ready", "permission", "installing", "confirmation")) {
             assertFalse(AndroidUpdatePolicy.canStart(stage))
         }
-        for (stage in listOf("", "completed", "error", "cancelled")) assertTrue(AndroidUpdatePolicy.canStart(stage))
+        for (stage in listOf("", "idle", "available", "completed", "error", "cancelled")) assertTrue(AndroidUpdatePolicy.canStart(stage))
+        assertEquals("idle", AndroidUpdatePolicy.recovery("idle", false, false, false, false))
+        assertEquals("available", AndroidUpdatePolicy.recovery("available", false, false, false, false))
     }
 
     @Test fun startupRecoveryCannotCancelWorkStartedAfterInitialization() {

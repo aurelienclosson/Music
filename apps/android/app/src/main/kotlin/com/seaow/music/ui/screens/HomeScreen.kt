@@ -122,7 +122,7 @@ fun HomeScreen(
                     slides.add(
                         HomeHeroSlide(
                             key = "hero_fyn_${tr.id}",
-                            eyebrow = "POUR TOI MAINTENANT",
+                            eyebrow = "POUR VOUS",
                             title = tr.title,
                             subtitle = tr.artist.ifBlank { tr.subtitle },
                             coverUrl = tr.cover,
@@ -296,7 +296,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Pour toi maintenant",
+                            text = "Pour vous",
                             style = MaterialTheme.typography.titleMedium,
                             color = colorScheme.onSurface
                         )

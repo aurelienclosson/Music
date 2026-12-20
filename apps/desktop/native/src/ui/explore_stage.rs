@@ -12,6 +12,7 @@ use super::artwork::full_bleed_sharp_cover;
 use super::editorial_cards::collection_card;
 use super::home_hero::{editorial_track_row, CinematicVignetteCanvas};
 use super::icons::{icon, icon_rgb, Icon};
+use super::rounded::corner_mask;
 use super::widgets::{m3_text_button_style, GOOGLE_SANS_BOLD, GOOGLE_SANS_SEMIBOLD, M3_SHAPE_FULL};
 use crate::state::library::{CatalogShelf, CatalogShelfEntry};
 use crate::state::navigation::{ExploreSection, HomeMood};
@@ -254,13 +255,22 @@ pub fn explore_editorial_banners<'a>(state: &'a AppState) -> Element<'a, Message
             button::Style {
                 background: hovered
                     .then(|| Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.05))),
+                border: Border {
+                    radius: 24.0.into(),
+                    ..Border::default()
+                },
                 text_color: Color::WHITE,
                 ..button::Style::default()
             }
         });
 
         let card = container(
-            stack![cover_el, vignette_el, fg_btn]
+            stack![
+                cover_el,
+                vignette_el,
+                corner_mask(24.0, rgb_to_iced(tokens.background, 1.0)),
+                fg_btn
+            ]
                 .width(Length::Fill)
                 .height(Length::Fill),
         )

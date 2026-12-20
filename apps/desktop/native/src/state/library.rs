@@ -120,11 +120,7 @@ pub enum OverlayModal {
 pub struct OnboardingState {
     pub google_auth_in_progress: bool,
     pub google_auth_cancel: Option<Arc<AtomicBool>>,
-    pub show_manual_import: bool,
     pub google_status: Option<String>,
-    pub cookie_input: String,
-    pub cookie_visible: bool,
-    pub authuser_input: String,
     pub auth_busy: bool,
     pub auth_error: Option<String>,
     pub pair_code_input: String,
@@ -132,7 +128,6 @@ pub struct OnboardingState {
     pub pair_error: Option<String>,
     pub active_pair_code: Option<String>,
     pub active_pair_qr_uri: Option<String>,
-    pub show_switch_account_form: bool,
 }
 
 /// Complete live in-memory library & catalog cache (starts empty until hydrated by `SeaowRuntime`).
