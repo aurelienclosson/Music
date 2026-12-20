@@ -1,0 +1,141 @@
+# Mirrors already-signed Seaow Music release binaries from https://cdn.seaow.com
+# into an official GitHub Release (Windows Setup EXE, Android APK, Linux DEB, SHA256SUMS).
+# Zero builds and zero signing keys ever run on GitHub Actions.
+name: Publish GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Signed Git release tag matching live cdn.seaow.com manifests (e.g. v2.2.2)"
+        required: true
+        type: string
+      notes:
+        description: "Optional custom Markdown release notes (defaults to cdn.seaow.com manifest notes)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-github-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mirror_signed_release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag and download verified signed CDN artifacts
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid tag format: ${RELEASE_TAG} (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          git rev-parse --verify "refs/tags/${RELEASE_TAG}" >/dev/null
+          VERSION="${RELEASE_TAG#v}"
+
+          mkdir -p /tmp/seaow_gh_release
+          curl -fsSL "https://cdn.seaow.com/updates/release/latest.json" -o /tmp/seaow_gh_release/desktop.json
+          curl -fsSL "https://cdn.seaow.com/updates/android/latest.json" -o /tmp/seaow_gh_release/android.json
+
+          DESK_VER="$(jq -er '.version' /tmp/seaow_gh_release/desktop.json)"
+          ANDR_VER="$(jq -er '.version' /tmp/seaow_gh_release/android.json)"
+          if [[ "${DESK_VER}" != "${VERSION}" ]]; then
+            echo "Desktop CDN manifest version (${DESK_VER}) != requested tag (${VERSION})" >&2
+            exit 1
+          fi
+          if [[ "${ANDR_VER}" != "${VERSION}" ]]; then
+            echo "Android CDN manifest version (${ANDR_VER}) != requested tag (${VERSION})" >&2
+            exit 1
+          fi
+
+          APK_URL="$(jq -er '.url' /tmp/seaow_gh_release/android.json)"
+          APK_SHA="$(jq -er '.sha256' /tmp/seaow_gh_release/android.json)"
+          if [[ ! "${APK_URL}" =~ ^https://(cdn|music)\.seaow\.com/updates/android/ ]]; then
+            echo "Refusing untrusted APK URL: ${APK_URL}" >&2
+            exit 1
+          fi
+          if [[ ! "${APK_SHA}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Invalid APK SHA-256 in manifest: ${APK_SHA}" >&2
+            exit 1
+          fi
+
+          WIN_EXE="/tmp/seaow_gh_release/SeaowMusic_${VERSION}_x64-setup.exe"
+          AND_APK="/tmp/seaow_gh_release/SeaowMusic_${VERSION}_arm64.apk"
+          LIN_DEB="/tmp/seaow_gh_release/SeaowMusic_${VERSION}_x86_64.deb"
+
+          curl -fsSL "https://cdn.seaow.com/updates/release/SeaowMusic-Setup.exe" -o "${WIN_EXE}"
+          curl -fsSL "${APK_URL}" -o "${AND_APK}"
+          curl -fsSL "https://cdn.seaow.com/updates/release/SeaowMusic_latest_x86_64.deb" -o "${LIN_DEB}"
+
+          echo "${APK_SHA}  ${AND_APK}" | sha256sum -c -
+          test -s "${WIN_EXE}"
+          test -s "${LIN_DEB}"
+
+          (
+            cd /tmp/seaow_gh_release
+            sha256sum \
+              "SeaowMusic_${VERSION}_x64-setup.exe" \
+              "SeaowMusic_${VERSION}_arm64.apk" \
+              "SeaowMusic_${VERSION}_x86_64.deb" \
+              > SHA256SUMS.txt
+          )
+
+          MANIFEST_NOTES="$(jq -r '.notes // empty' /tmp/seaow_gh_release/desktop.json)"
+          SUMMARY="${CUSTOM_NOTES:-${MANIFEST_NOTES}}"
+          {
+            echo "## Seaow Music ${RELEASE_TAG}"
+            echo ""
+            if [[ -n "${SUMMARY}" ]]; then
+              echo "${SUMMARY}"
+              echo ""
+            fi
+            echo "### Downloads"
+            echo "- **Windows (x64)**: \`SeaowMusic_${VERSION}_x64-setup.exe\`"
+            echo "- **Android (arm64-v8a)**: \`SeaowMusic_${VERSION}_arm64.apk\` (signed RSA-4096 v2+v3)"
+            echo "- **Linux (Debian/Ubuntu x86_64)**: \`SeaowMusic_${VERSION}_x86_64.deb\`"
+            echo "- **Checksums**: \`SHA256SUMS.txt\`"
+            echo ""
+            echo "### SHA-256"
+            echo '```text'
+            cat /tmp/seaow_gh_release/SHA256SUMS.txt
+            echo '```'
+          } > /tmp/seaow_gh_release/notes.md
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          ASSETS=(
+            "/tmp/seaow_gh_release/SeaowMusic_${VERSION}_x64-setup.exe"
+            "/tmp/seaow_gh_release/SeaowMusic_${VERSION}_arm64.apk"
+            "/tmp/seaow_gh_release/SeaowMusic_${VERSION}_x86_64.deb"
+            "/tmp/seaow_gh_release/SHA256SUMS.txt"
+          )
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --title "Seaow Music ${RELEASE_TAG}" \
+              --notes-file /tmp/seaow_gh_release/notes.md \
+              --latest
+          else
+            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" \
+              --title "Seaow Music ${RELEASE_TAG}" \
+              --notes-file /tmp/seaow_gh_release/notes.md \
+              --latest
+          fi
