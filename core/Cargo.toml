@@ -12,7 +12,14 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["js_solver"]
-js_solver = ["dep:boa_engine"]
+js_solver = [
+    "dep:rquickjs",
+    "dep:oxc_allocator",
+    "dep:oxc_ast",
+    "dep:oxc_ast_visit",
+    "dep:oxc_parser",
+    "dep:oxc_span",
+]
 bindgen = ["uniffi/cli"]
 
 [[bin]]
@@ -23,8 +30,10 @@ required-features = ["bindgen"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "charset", "json", "gzip", "brotli", "zstd", "stream"] }
 log = { version = "0.4", features = ["std"] }
+sha1 = "0.10"
 sha2 = "0.10.9"
 hkdf = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
@@ -33,11 +42,18 @@ chacha20poly1305 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 thiserror = "2"
+url = "2"
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 uniffi = { version = "0.29" }
-boa_engine = { version = "0.22", optional = true, default-features = false, features = ["annex-b"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "charset", "json", "gzip", "brotli", "zstd"] }
+oxc_allocator = { version = "0.163", optional = true }
+oxc_ast = { version = "0.163", optional = true }
+oxc_ast_visit = { version = "0.163", optional = true }
+oxc_parser = { version = "0.163", optional = true }
+oxc_span = { version = "0.163", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-reqwest = { version = "0.12", features = ["json", "gzip", "brotli", "zstd"] }
+rquickjs = { version = "0.15", optional = true, default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.15", optional = true, default-features = false, features = ["bindgen"] }

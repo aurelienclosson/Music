@@ -1,200 +1,184 @@
-//! Isolated `boa_engine::Context` realms for YouTube player AST preprocessing and sandboxed
-//! `sig` / `n` challenge evaluation.
+//! Persistent warm QuickJS-NG (`rquickjs`) sandbox worker for YouTube challenge execution.
 //!
-//! Owns the Boa virtual machine lifecycles backing [`super::JsChallengeSolver`] and enforces:
-//! - Strict realm separation: AST extraction (`jsc` / `meriyah` / `astring`) runs in a transient
-//!   preprocessor context, while challenge execution runs inside a fresh per-player [`PlayerSandbox`]
-//!   containing zero extractor or host globals.
-//! - Bounded execution: loop iteration, call recursion, and VM stack limits prevent infinite-loop
-//!   or stack-exhaustion denial of service from malformed player scripts.
+//! Owns the isolated QuickJS-NG virtual machine lifecycles backing [`super::JsChallengeSolver`]
+//! and enforces:
+//! - Persistent warm execution: each cached player runs on a dedicated 4 MiB-stack worker thread
+//!   retaining its own `rquickjs::Runtime`, `Context`, and compiled `sig`/`n` closures in RAM so
+//!   subsequent tracks solve in milliseconds with zero script re-evaluation.
+//! - Strict realm isolation: every cached player owns a completely separate `Runtime` and
+//!   `Context` with zero OS, filesystem, network, or module-loader globals, and a frozen
+//!   `globalThis.location` (`https://www.youtube.com/watch?v=yt-dlp-wins`).
+//! - Hard resource bounds: 64 MiB heap limit, 2 MiB JS call stack limit, and a 2-second
+//!   monotonic `set_interrupt_handler` deadline per evaluation.
+//! - Transparent fallback: attempts the minimal scope-aware tree-shaken slice first and
+//!   automatically switches to the raw `H`-filtered slice if runtime init or execution throws a
+//!   non-timeout error (such as a dynamic `g[expr]` lookup).
 
-use std::{collections::HashMap, sync::OnceLock};
-
-use boa_engine::{js_string, object::builtins::JsArray, Context, JsObject, JsValue, Source};
-
-use super::{
-    bundle::{web_solver_bundle, BOA_SANDBOX_BOOTSTRAP},
-    js_solver::{SolvedChallenges, SolverError},
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex, OnceLock,
+    },
+    thread::{self, JoinHandle},
+    time::Instant,
 };
 
-const PREPROCESSOR_LOOP_LIMIT: u64 = 100_000_000;
-const PREPROCESSOR_RECURSION_LIMIT: usize = 4_096;
-const PREPROCESSOR_STACK_LIMIT: usize = 65_536;
+use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime, Value};
 
-const SANDBOX_LOOP_LIMIT: u64 = 2_000_000;
-const SANDBOX_RECURSION_LIMIT: usize = 1_024;
-const SANDBOX_STACK_LIMIT: usize = 16_384;
+use super::{
+    ast_extract::{extract_raw_fallback_script, ExtractedPlayer},
+    js_solver::{SolvedChallenges, SolverError},
+    sandbox_bootstrap::{sanitize_js_error, INSTANTIATE_RUNNER, SANDBOX_BOOTSTRAP},
+};
 
-const ERROR_REASON_MAX_CHARS: usize = 300;
+const WORKER_THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
+const SANDBOX_MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+const SANDBOX_MAX_STACK_BYTES: usize = 2 * 1024 * 1024;
+const EVAL_DEADLINE_MS: u64 = 2_000;
 
-static SOLVER_BUNDLE: OnceLock<String> = OnceLock::new();
+static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
 
-fn cached_solver_bundle() -> &'static str {
-    SOLVER_BUNDLE.get_or_init(web_solver_bundle)
+fn monotonic_ms() -> u64 {
+    let epoch = MONOTONIC_EPOCH.get_or_init(Instant::now);
+    // Offset by +1 so `0` is strictly reserved as "no deadline armed".
+    epoch.elapsed().as_millis().min(u64::MAX as u128 - 1) as u64 + 1
 }
 
-pub(super) struct PlayerSandbox {
+struct DeadlineGuard<'a> {
+    deadline_ms: &'a AtomicU64,
+}
+
+impl<'a> DeadlineGuard<'a> {
+    fn arm(deadline_ms: &'a AtomicU64, interrupted: &AtomicBool, timeout_ms: u64) -> Self {
+        interrupted.store(false, Ordering::Relaxed);
+        deadline_ms.store(monotonic_ms().saturating_add(timeout_ms), Ordering::Relaxed);
+        Self { deadline_ms }
+    }
+}
+
+impl Drop for DeadlineGuard<'_> {
+    fn drop(&mut self) {
+        self.deadline_ms.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Thread-local QuickJS-NG runtime + context + precompiled challenge closures.
+///
+/// Field drop order is strictly `sig_fn`, `n_fn`, `ctx`, `_rt` (and enforced explicitly in
+/// [`Drop`]) so no [`Persistent`] JS handle ever outlives its owning runtime.
+struct WarmEngine {
+    sig_fn: Option<Persistent<Function<'static>>>,
+    n_fn: Option<Persistent<Function<'static>>>,
     ctx: Context,
-    sig_fn: Option<JsObject>,
-    n_fn: Option<JsObject>,
+    _rt: Runtime,
+    deadline_ms: Arc<AtomicU64>,
+    interrupted: Arc<AtomicBool>,
 }
 
-pub(super) fn sanitize_js_error(raw: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = true;
-    for ch in raw.chars() {
-        let normalized = if ch.is_control() || ch.is_whitespace() { ' ' } else { ch };
-        if normalized == ' ' {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
+impl Drop for WarmEngine {
+    fn drop(&mut self) {
+        self.sig_fn.take();
+        self.n_fn.take();
+    }
+}
+
+impl WarmEngine {
+    fn instantiate(script: &str) -> Result<Self, (SolverError, bool)> {
+        let rt = Runtime::new().map_err(|e| {
+            (
+                SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())),
+                false,
+            )
+        })?;
+        rt.set_memory_limit(SANDBOX_MEMORY_LIMIT_BYTES);
+        rt.set_max_stack_size(SANDBOX_MAX_STACK_BYTES);
+
+        let deadline_ms = Arc::new(AtomicU64::new(0));
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let cb_deadline = Arc::clone(&deadline_ms);
+        let cb_interrupted = Arc::clone(&interrupted);
+        rt.set_interrupt_handler(Some(Box::new(move || {
+            let limit = cb_deadline.load(Ordering::Relaxed);
+            if limit != 0 && monotonic_ms() >= limit {
+                cb_interrupted.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
             }
-        } else {
-            out.push(normalized);
-            prev_space = false;
-        }
-        if out.chars().count() >= ERROR_REASON_MAX_CHARS {
-            break;
-        }
-    }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        "unknown JavaScript error".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
+        })));
 
-pub(super) fn detect_extracted_generators(preprocessed_js: &str) -> (bool, bool) {
-    let check_kind = |marker: &str| -> bool {
-        let Some(pos) = preprocessed_js.find(marker) else {
-            return false;
-        };
-        let tail = &preprocessed_js[pos + marker.len()..];
-        let Some(loop_pos) = tail.find("for (const _generator of [") else {
-            return true;
-        };
-        let after_bracket = &tail[loop_pos + "for (const _generator of [".len()..];
-        !after_bracket.trim_start().starts_with(']')
-    };
-    (check_kind("_result.sig ="), check_kind("_result.n ="))
-}
+        let ctx = Context::full(&rt).map_err(|e| {
+            (
+                SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())),
+                false,
+            )
+        })?;
 
-pub(super) fn preprocess_player_script(player_js: &str) -> Result<String, SolverError> {
-    let mut ctx = Context::default();
-    ctx.runtime_limits_mut().set_loop_iteration_limit(PREPROCESSOR_LOOP_LIMIT);
-    ctx.runtime_limits_mut().set_recursion_limit(PREPROCESSOR_RECURSION_LIMIT);
-    ctx.runtime_limits_mut().set_stack_size_limit(PREPROCESSOR_STACK_LIMIT);
+        let (sig_fn, n_fn) = {
+            let _guard = DeadlineGuard::arm(&deadline_ms, &interrupted, EVAL_DEADLINE_MS);
+            ctx.with(|ctx| -> Result<_, SolverError> {
+                ctx.eval::<(), _>(SANDBOX_BOOTSTRAP)
+                    .catch(&ctx)
+                    .map_err(|e| SolverError::InvalidPlayerScript(format_caught_error(&ctx, e)))?;
 
-    ctx.eval(Source::from_bytes(BOA_SANDBOX_BOOTSTRAP.as_bytes()))
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    ctx.eval(Source::from_bytes(cached_solver_bundle().as_bytes()))
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
+                let runner: Function<'_> = ctx
+                    .eval(INSTANTIATE_RUNNER)
+                    .catch(&ctx)
+                    .map_err(|e| SolverError::InvalidPlayerScript(format_caught_error(&ctx, e)))?;
 
-    let jsc_val = ctx
-        .global_object()
-        .get(js_string!("jsc"), &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    let Some(jsc_fn) = jsc_val.as_callable() else {
-        return Err(SolverError::InvalidPlayerScript(
-            "embedded jsc extractor entrypoint missing".into(),
-        ));
-    };
+                let fns_val: Value<'_> = runner
+                    .call((script,))
+                    .catch(&ctx)
+                    .map_err(|e| SolverError::InvalidPlayerScript(format_caught_error(&ctx, e)))?;
 
-    let req = JsObject::with_object_proto(ctx.intrinsics());
-    req.set(js_string!("type"), js_string!("player"), true, &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    req.set(js_string!("player"), js_string!(player_js), true, &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    let empty_requests = JsArray::from_iter([], &mut ctx);
-    req.set(js_string!("requests"), empty_requests, true, &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    req.set(js_string!("output_preprocessed"), true, true, &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
+                let fns_obj = Object::from_value(fns_val).map_err(|_| {
+                    SolverError::InvalidPlayerScript(
+                        "sandbox function loader returned non-object".into(),
+                    )
+                })?;
 
-    let out = jsc_fn
-        .call(&JsValue::undefined(), &[req.into()], &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    let Some(out_obj) = out.as_object() else {
-        return Err(SolverError::InvalidPlayerScript(
-            "extractor returned non-object response".into(),
-        ));
-    };
+                let sig_val: Value<'_> = fns_obj
+                    .get("sig")
+                    .catch(&ctx)
+                    .map_err(|e| SolverError::InvalidPlayerScript(format_caught_error(&ctx, e)))?;
+                let n_val: Value<'_> = fns_obj
+                    .get("n")
+                    .catch(&ctx)
+                    .map_err(|e| SolverError::InvalidPlayerScript(format_caught_error(&ctx, e)))?;
 
-    let pre_val = out_obj
-        .get(js_string!("preprocessed_player"), &mut ctx)
-        .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-    let Some(pre_str) = pre_val.as_string() else {
-        return Err(SolverError::InvalidPlayerScript(
-            "extractor omitted preprocessed_player script".into(),
-        ));
-    };
+                let sig_fn = sig_val.into_function().map(|f| Persistent::save(&ctx, f));
+                let n_fn = n_val.into_function().map(|f| Persistent::save(&ctx, f));
 
-    let preprocessed = pre_str.to_std_string().map_err(|_| {
-        SolverError::InvalidPlayerScript("preprocessed script contained invalid UTF-16".into())
-    })?;
-    if preprocessed.trim().is_empty() {
-        return Err(SolverError::InvalidPlayerScript("preprocessed script was empty".into()));
-    }
-    Ok(preprocessed)
-}
-
-impl PlayerSandbox {
-    pub(super) fn from_preprocessed(preprocessed_js: &str) -> Result<Self, SolverError> {
-        const INSTANTIATE_RUNNER: &str = r#"(function (code) {
-          var fns = { n: null, sig: null };
-          Function("_result", code).call({ location: globalThis.location }, fns);
-          return fns;
-        })"#;
-
-        let mut ctx = Context::default();
-        ctx.runtime_limits_mut().set_loop_iteration_limit(SANDBOX_LOOP_LIMIT);
-        ctx.runtime_limits_mut().set_recursion_limit(SANDBOX_RECURSION_LIMIT);
-        ctx.runtime_limits_mut().set_stack_size_limit(SANDBOX_STACK_LIMIT);
-
-        ctx.eval(Source::from_bytes(BOA_SANDBOX_BOOTSTRAP.as_bytes()))
-            .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-
-        let runner_val = ctx
-            .eval(Source::from_bytes(INSTANTIATE_RUNNER.as_bytes()))
-            .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-        let Some(runner_fn) = runner_val.as_callable() else {
-            return Err(SolverError::InvalidPlayerScript(
-                "sandbox function loader was not callable".into(),
-            ));
+                Ok((sig_fn, n_fn))
+            })
+            .map_err(|err| (err, interrupted.load(Ordering::Relaxed)))?
         };
 
-        let fns_val = runner_fn
-            .call(&JsValue::undefined(), &[JsValue::from(js_string!(preprocessed_js))], &mut ctx)
-            .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?;
-        let Some(fns_obj) = fns_val.as_object() else {
-            return Err(SolverError::InvalidPlayerScript(
-                "sandbox function loader returned non-object".into(),
-            ));
-        };
-
-        let sig_fn = fns_obj
-            .get(js_string!("sig"), &mut ctx)
-            .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?
-            .as_callable();
-        let n_fn = fns_obj
-            .get(js_string!("n"), &mut ctx)
-            .map_err(|e| SolverError::InvalidPlayerScript(sanitize_js_error(&e.to_string())))?
-            .as_callable();
-
-        Ok(Self { ctx, sig_fn, n_fn })
+        Ok(Self {
+            sig_fn,
+            n_fn,
+            ctx,
+            _rt: rt,
+            deadline_ms,
+            interrupted,
+        })
     }
 
-    pub(super) const fn has_sig(&self) -> bool {
+    fn has_sig(&self) -> bool {
         self.sig_fn.is_some()
     }
 
-    pub(super) const fn has_n(&self) -> bool {
+    fn has_n(&self) -> bool {
         self.n_fn.is_some()
     }
 
-    pub(super) fn solve_batches(
-        &mut self,
+    fn was_interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::Relaxed)
+    }
+
+    fn solve_batches(
+        &self,
         player_id: &str,
         sig: &[String],
         n: &[String],
@@ -205,32 +189,30 @@ impl PlayerSandbox {
         };
 
         if !sig.is_empty() {
-            let sig_fn = self
-                .sig_fn
-                .clone()
-                .ok_or_else(|| SolverError::MissingChallengeFunction {
+            let sig_persistent = self.sig_fn.as_ref().ok_or_else(|| {
+                SolverError::MissingChallengeFunction {
                     player_id: player_id.to_owned(),
                     kind: "sig",
-                })?;
+                }
+            })?;
             for token in sig {
                 if !out.sig.contains_key(token) {
-                    let solved = eval_single_challenge(&mut self.ctx, &sig_fn, "sig", token)?;
+                    let solved = self.eval_single(sig_persistent, "sig", token)?;
                     out.sig.insert(token.clone(), solved);
                 }
             }
         }
 
         if !n.is_empty() {
-            let n_fn = self
-                .n_fn
-                .clone()
-                .ok_or_else(|| SolverError::MissingChallengeFunction {
+            let n_persistent = self.n_fn.as_ref().ok_or_else(|| {
+                SolverError::MissingChallengeFunction {
                     player_id: player_id.to_owned(),
                     kind: "n",
-                })?;
+                }
+            })?;
             for token in n {
                 if !out.n.contains_key(token) {
-                    let solved = eval_single_challenge(&mut self.ctx, &n_fn, "n", token)?;
+                    let solved = self.eval_single(n_persistent, "n", token)?;
                     out.n.insert(token.clone(), solved);
                 }
             }
@@ -238,28 +220,275 @@ impl PlayerSandbox {
 
         Ok(out)
     }
+
+    fn eval_single(
+        &self,
+        persistent_fn: &Persistent<Function<'static>>,
+        kind: &'static str,
+        challenge: &str,
+    ) -> Result<String, SolverError> {
+        let _guard = DeadlineGuard::arm(&self.deadline_ms, &self.interrupted, EVAL_DEADLINE_MS);
+        self.ctx.with(|ctx| {
+            let func = persistent_fn.clone().restore(&ctx).map_err(|e| {
+                SolverError::ExecutionFailed {
+                    kind,
+                    reason: sanitize_js_error(&e.to_string()),
+                }
+            })?;
+            let val: Value<'_> = func.call((challenge,)).catch(&ctx).map_err(|e| {
+                let reason = if self.interrupted.load(Ordering::Relaxed) {
+                    "JavaScript execution deadline exceeded".to_owned()
+                } else {
+                    format_caught_error(&ctx, e)
+                };
+                SolverError::ExecutionFailed { kind, reason }
+            })?;
+
+            let Some(js_str) = val.as_string() else {
+                return Err(SolverError::ExecutionFailed {
+                    kind,
+                    reason: "challenge function did not return a string".into(),
+                });
+            };
+            js_str
+                .to_string()
+                .map_err(|e| SolverError::ExecutionFailed {
+                    kind,
+                    reason: sanitize_js_error(&e.to_string()),
+                })
+        })
+    }
 }
 
-fn eval_single_challenge(
-    ctx: &mut Context,
-    func: &JsObject,
-    kind: &'static str,
-    challenge: &str,
-) -> Result<String, SolverError> {
-    let val = func
-        .call(&JsValue::undefined(), &[JsValue::from(js_string!(challenge))], ctx)
-        .map_err(|e| SolverError::ExecutionFailed {
-            kind,
-            reason: sanitize_js_error(&e.to_string()),
-        })?;
-    let Some(js_str) = val.as_string() else {
-        return Err(SolverError::ExecutionFailed {
-            kind,
-            reason: "challenge function did not return a string".into(),
-        });
+fn format_caught_error<'js>(ctx: &Ctx<'js>, err: CaughtError<'js>) -> String {
+    let raw = match err {
+        CaughtError::Exception(ex) => ex.message().unwrap_or_else(|| ex.to_string()),
+        CaughtError::Value(val) => {
+            if let Some(s) = val.as_string().and_then(|s| s.to_string().ok()) {
+                s
+            } else if let Ok(s) = ctx
+                .globals()
+                .get::<_, Function<'_>>("String")
+                .and_then(|f| f.call::<_, String>((val,)))
+            {
+                s
+            } else {
+                "JavaScript threw non-string value".to_owned()
+            }
+        }
+        CaughtError::Error(e) => e.to_string(),
     };
-    js_str.to_std_string().map_err(|_| SolverError::ExecutionFailed {
-        kind,
-        reason: "challenge output contained invalid UTF-16".into(),
-    })
+    sanitize_js_error(&raw)
+}
+
+pub(super) struct WorkerInitResult {
+    pub worker: PlayerWorker,
+    pub active_script: String,
+    pub has_sig: bool,
+    pub has_n: bool,
+}
+
+type SolveReply = Result<(SolvedChallenges, Option<String>), SolverError>;
+
+enum WorkerCmd {
+    Solve {
+        player_id: String,
+        sig: Vec<String>,
+        n: Vec<String>,
+        reply: mpsc::SyncSender<SolveReply>,
+    },
+}
+
+/// Thread-safe (`Send + Sync`) handle to a dedicated QuickJS-NG player worker thread.
+pub(super) struct PlayerWorker {
+    tx: Mutex<Option<mpsc::Sender<WorkerCmd>>>,
+    join: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl std::fmt::Debug for PlayerWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlayerWorker").finish_non_exhaustive()
+    }
+}
+
+impl Drop for PlayerWorker {
+    fn drop(&mut self) {
+        if let Ok(mut tx_guard) = self.tx.lock() {
+            tx_guard.take();
+        }
+        if let Ok(mut join_guard) = self.join.lock() {
+            if let Some(handle) = join_guard.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+impl PlayerWorker {
+    /// Spawns a dedicated 4 MiB-stack QuickJS-NG worker thread for `extracted`, instantiating
+    /// the tree-shaken script first and falling back to `fallback_js` if init fails.
+    pub(super) fn spawn(extracted: ExtractedPlayer) -> Result<WorkerInitResult, SolverError> {
+        let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
+        let (init_tx, init_rx) = mpsc::sync_channel::<Result<(String, bool, bool), SolverError>>(1);
+
+        let handle = thread::Builder::new()
+            .name("seaow-qjs".to_owned())
+            .stack_size(WORKER_THREAD_STACK_BYTES)
+            .spawn(move || run_worker_loop(extracted, cmd_rx, init_tx))
+            .map_err(|e| {
+                SolverError::InvalidPlayerScript(format!("failed to spawn QuickJS worker: {e}"))
+            })?;
+
+        let init_res = init_rx.recv().map_err(|_| {
+            SolverError::InvalidPlayerScript("QuickJS worker terminated during init".into())
+        })?;
+
+        match init_res {
+            Ok((active_script, has_sig, has_n)) => Ok(WorkerInitResult {
+                worker: Self {
+                    tx: Mutex::new(Some(cmd_tx)),
+                    join: Mutex::new(Some(handle)),
+                },
+                active_script,
+                has_sig,
+                has_n,
+            }),
+            Err(err) => {
+                drop(cmd_tx);
+                let _ = handle.join();
+                Err(err)
+            }
+        }
+    }
+
+    /// Executes `sig` and `n` challenge batches on the persistent warm QuickJS-NG worker.
+    /// Returns `(solved, Some(fallback_script))` if lazy fallback swapped the underlying script.
+    pub(super) fn solve_batches(
+        &self,
+        player_id: &str,
+        sig: &[String],
+        n: &[String],
+    ) -> SolveReply {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let cmd = WorkerCmd::Solve {
+            player_id: player_id.to_owned(),
+            sig: sig.to_vec(),
+            n: n.to_vec(),
+            reply: reply_tx,
+        };
+        {
+            let guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(tx) = guard.as_ref() else {
+                return Err(SolverError::ExecutionFailed {
+                    kind: "solver",
+                    reason: "QuickJS worker is shut down".into(),
+                });
+            };
+            tx.send(cmd).map_err(|_| SolverError::ExecutionFailed {
+                kind: "solver",
+                reason: "QuickJS worker channel closed".into(),
+            })?;
+        }
+        reply_rx.recv().map_err(|_| SolverError::ExecutionFailed {
+            kind: "solver",
+            reason: "QuickJS worker terminated while solving".into(),
+        })?
+    }
+}
+
+fn instantiate_with_fallback(
+    shaken_js: String,
+    fallback_source: &mut Option<String>,
+    want_sig: bool,
+    want_n: bool,
+) -> Result<(WarmEngine, String), SolverError> {
+    let has_any = |eng: &WarmEngine| (want_sig && eng.has_sig()) || (want_n && eng.has_n());
+
+    let (first_err, was_interrupted) = match WarmEngine::instantiate(&shaken_js) {
+        Ok(eng) if has_any(&eng) => return Ok((eng, shaken_js)),
+        Ok(_) => (
+            SolverError::InvalidPlayerScript("failed to instantiate challenge functions".into()),
+            false,
+        ),
+        Err(pair) => pair,
+    };
+
+    if !was_interrupted {
+        if let Some(raw_src) = fallback_source.take() {
+            let raw = extract_raw_fallback_script(&raw_src)?;
+            return match WarmEngine::instantiate(&raw) {
+                Ok(eng) if has_any(&eng) => Ok((eng, raw)),
+                Ok(_) => Err(SolverError::InvalidPlayerScript(
+                    "failed to instantiate challenge functions".into(),
+                )),
+                Err((err, _)) => Err(err),
+            };
+        }
+    }
+    Err(first_err)
+}
+
+fn run_worker_loop(
+    extracted: ExtractedPlayer,
+    cmd_rx: mpsc::Receiver<WorkerCmd>,
+    init_tx: mpsc::SyncSender<Result<(String, bool, bool), SolverError>>,
+) {
+    let ExtractedPlayer {
+        shaken_js,
+        mut fallback_source,
+        has_sig: extracted_has_sig,
+        has_n: extracted_has_n,
+    } = extracted;
+
+    let (mut engine, active_script) = match instantiate_with_fallback(
+        shaken_js,
+        &mut fallback_source,
+        extracted_has_sig,
+        extracted_has_n,
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            let _ = init_tx.send(Err(err));
+            return;
+        }
+    };
+
+    let has_sig = extracted_has_sig && engine.has_sig();
+    let has_n = extracted_has_n && engine.has_n();
+    if init_tx.send(Ok((active_script, has_sig, has_n))).is_err() {
+        return;
+    }
+
+    while let Ok(cmd) = cmd_rx.recv() {
+        match cmd {
+            WorkerCmd::Solve {
+                player_id,
+                sig,
+                n,
+                reply,
+            } => {
+                let mut result = engine.solve_batches(&player_id, &sig, &n);
+                let mut swapped_script = None;
+
+                if result.is_ok() && (!sig.is_empty() || !n.is_empty()) {
+                    // Tree-shaken slice solved real challenges cleanly; release fallback RAM.
+                    fallback_source = None;
+                } else if result.is_err() && !engine.was_interrupted() {
+                    if let Some(raw_src) = fallback_source.take() {
+                        if let Ok(raw) = extract_raw_fallback_script(&raw_src) {
+                            if let Ok(fallback_engine) = WarmEngine::instantiate(&raw) {
+                                engine = fallback_engine;
+                                result = engine.solve_batches(&player_id, &sig, &n);
+                                if result.is_ok() {
+                                    swapped_script = Some(raw);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let _ = reply.send(result.map(|solved| (solved, swapped_script)));
+            }
+        }
+    }
 }

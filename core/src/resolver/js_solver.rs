@@ -1,15 +1,16 @@
-//! Pure-Rust, in-process YouTube/InnerTube JavaScript challenge solver facade and cache.
+//! Native Rust `oxc_parser` + persistent warm QuickJS-NG YouTube challenge solver facade.
 //!
 //! Owns [`JsChallengeSolver`], [`SolvedChallenges`], and [`SolverError`], enforcing these
 //! architectural and security invariants:
 //! - Zero external processes (`deno`, `node`, `yt-dlp`) and zero filesystem or `%LOCALAPPDATA%`
-//!   cache writes: every AST transformation and challenge call runs strictly in RAM.
-//! - Each challenge evaluation executes inside a fresh, stack-scoped `boa_engine::Context` (via
-//!   `sandbox.rs`) with zero OS, filesystem, or network capabilities and `globalThis.location`
-//!   frozen to `https://www.youtube.com/watch?v=yt-dlp-wins`.
-//! - Preprocessed player scripts are cached in memory behind an `RwLock` (`Send + Sync`) so
-//!   `sig` and `n` challenges resolve in milliseconds across async worker threads without
-//!   retaining garbage-collected JS handles across thread teardown.
+//!   cache writes: every AST extraction, tree-shake, and challenge call runs strictly in RAM.
+//! - Native Rust `oxc_parser` extracts YouTube's `sig` / `n` challenge functions and performs
+//!   scope-aware transitive tree-shaking via verbatim byte slicing (zero JS codegen).
+//! - Each cached player owns a persistent warm QuickJS-NG (`rquickjs`) worker thread with an
+//!   isolated `Runtime` + `Context`, compiled `sig` / `n` closures retained in RAM (zero
+//!   per-track re-evaluation), 64 MiB heap / 2 MiB stack / 2 s deadline limits, frozen
+//!   `globalThis.location = "https://www.youtube.com/watch?v=yt-dlp-wins"`, and zero host
+//!   filesystem, network, or OS globals.
 
 use std::collections::HashMap;
 #[cfg(feature = "js_solver")]
@@ -26,9 +27,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[cfg(feature = "js_solver")]
-use super::sandbox::{detect_extracted_generators, preprocess_player_script, PlayerSandbox};
+use super::{
+    ast_extract::extract_player_scripts,
+    sandbox::{PlayerWorker, WorkerInitResult},
+};
 
-/// Default maximum number of distinct YouTube player scripts retained in memory per solver.
+/// Default maximum number of distinct YouTube player scripts retained warm in memory per solver.
 pub const DEFAULT_MAX_CACHED_PLAYERS: usize = 4;
 
 /// Solved YouTube stream protection parameters keyed by original challenge token.
@@ -78,9 +82,10 @@ pub enum SolverError {
 #[derive(Debug)]
 struct CachedPlayer {
     code_sha256: [u8; 32],
-    preprocessed_js: String,
+    preprocessed_js: RwLock<String>,
     has_sig: bool,
     has_n: bool,
+    worker: PlayerWorker,
 }
 
 #[cfg(feature = "js_solver")]
@@ -117,7 +122,7 @@ impl Default for JsChallengeSolver {
 
 impl JsChallengeSolver {
     /// Creates an in-process challenge solver retaining up to [`DEFAULT_MAX_CACHED_PLAYERS`]
-    /// preprocessed player scripts in memory.
+    /// warm QuickJS-NG player runtimes in memory.
     pub fn new() -> Self {
         Self::with_capacity(DEFAULT_MAX_CACHED_PLAYERS)
     }
@@ -134,7 +139,7 @@ impl JsChallengeSolver {
         }
     }
 
-    /// Returns `true` when compiled with the `js_solver` (`boa_engine`) feature enabled.
+    /// Returns `true` when compiled with the `js_solver` (`oxc_parser` + `rquickjs`) feature.
     pub const fn is_available() -> bool {
         cfg!(feature = "js_solver")
     }
@@ -156,7 +161,7 @@ impl JsChallengeSolver {
         }
     }
 
-    /// Returns the number of preprocessed player scripts currently cached in memory.
+    /// Returns the number of warm player runtimes currently cached in memory.
     pub fn cached_player_count(&self) -> usize {
         #[cfg(feature = "js_solver")]
         {
@@ -172,7 +177,7 @@ impl JsChallengeSolver {
         }
     }
 
-    /// Returns how many times full AST preprocessing has executed on this solver instance.
+    /// Returns how many times AST extraction and warm VM instantiation have executed.
     pub fn preprocess_count(&self) -> u64 {
         #[cfg(feature = "js_solver")]
         {
@@ -184,16 +189,23 @@ impl JsChallengeSolver {
         }
     }
 
-    /// Returns a copy of the cached preprocessed JavaScript for `player_id`, if loaded.
+    /// Returns a copy of the active extracted JavaScript slice for `player_id`, if loaded.
     pub fn preprocessed_script(&self, player_id: &str) -> Option<String> {
         #[cfg(feature = "js_solver")]
         {
-            self.cache
+            let entry = self
+                .cache
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .entries
                 .get(player_id)
-                .map(|p| p.preprocessed_js.clone())
+                .cloned()?;
+            let script = entry
+                .preprocessed_js
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            Some(script)
         }
         #[cfg(not(feature = "js_solver"))]
         {
@@ -202,18 +214,22 @@ impl JsChallengeSolver {
         }
     }
 
-    /// Evicts all cached preprocessed player scripts from memory.
+    /// Evicts and shuts down all cached warm player runtimes from memory.
     pub fn clear(&self) {
         #[cfg(feature = "js_solver")]
         {
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            guard.entries.clear();
-            guard.order.clear();
+            let drained: Vec<Arc<CachedPlayer>> = {
+                let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+                guard.order.clear();
+                guard.entries.drain().map(|(_, v)| v).collect()
+            };
+            drop(drained);
         }
     }
 
-    /// Preprocesses `player_js`, verifies its `sig` / `n` functions inside a fresh isolated
-    /// `boa_engine::Context`, and caches the preprocessed script under `player_id`.
+    /// Parses and tree-shakes `player_js` via native Rust `oxc_parser`, instantiates a warm
+    /// isolated QuickJS-NG worker retaining compiled `sig` / `n` closures, and caches it under
+    /// `player_id` (falling back automatically to the raw `H`-filtered slice if needed).
     pub fn load_player(&self, player_id: &str, player_js: &str) -> Result<(), SolverError> {
         #[cfg(not(feature = "js_solver"))]
         {
@@ -242,19 +258,15 @@ impl JsChallengeSolver {
                 }
             }
 
-            let preprocessed_js = preprocess_player_script(player_js)?;
-            let (has_sig, has_n) = detect_extracted_generators(&preprocessed_js);
-            if !has_sig && !has_n {
-                return Err(SolverError::InvalidPlayerScript(
-                    "no challenge solver function found in player script".into(),
-                ));
-            }
+            let extracted = extract_player_scripts(player_js)?;
+            let WorkerInitResult {
+                worker,
+                active_script,
+                has_sig,
+                has_n,
+            } = PlayerWorker::spawn(extracted)?;
 
-            let (verified_sig, verified_n) = {
-                let sandbox = PlayerSandbox::from_preprocessed(&preprocessed_js)?;
-                (has_sig && sandbox.has_sig(), has_n && sandbox.has_n())
-            };
-            if !verified_sig && !verified_n {
+            if !has_sig && !has_n {
                 return Err(SolverError::InvalidPlayerScript(
                     "failed to instantiate challenge functions".into(),
                 ));
@@ -262,28 +274,38 @@ impl JsChallengeSolver {
 
             self.preprocess_runs.fetch_add(1, Ordering::Relaxed);
 
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            guard.order.retain(|id| id != trimmed_id);
-            while guard.order.len() >= self.max_cached_players {
-                if let Some(evicted) = guard.order.pop_front() {
-                    guard.entries.remove(&evicted);
+            let new_entry = Arc::new(CachedPlayer {
+                code_sha256: digest,
+                preprocessed_js: RwLock::new(active_script),
+                has_sig,
+                has_n,
+                worker,
+            });
+
+            // Collect displaced entries and drop them strictly outside the write lock.
+            let mut evicted_entries = Vec::new();
+            {
+                let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+                guard.order.retain(|id| id != trimmed_id);
+                while guard.order.len() >= self.max_cached_players {
+                    if let Some(evicted_id) = guard.order.pop_front() {
+                        if let Some(old) = guard.entries.remove(&evicted_id) {
+                            evicted_entries.push(old);
+                        }
+                    }
+                }
+                guard.order.push_back(trimmed_id.to_owned());
+                if let Some(replaced) = guard.entries.insert(trimmed_id.to_owned(), new_entry) {
+                    evicted_entries.push(replaced);
                 }
             }
-            guard.order.push_back(trimmed_id.to_owned());
-            guard.entries.insert(
-                trimmed_id.to_owned(),
-                Arc::new(CachedPlayer {
-                    code_sha256: digest,
-                    preprocessed_js,
-                    has_sig: verified_sig,
-                    has_n: verified_n,
-                }),
-            );
+            drop(evicted_entries);
             Ok(())
         }
     }
 
-    /// Solves batches of `sig` and `n` challenges for a previously loaded `player_id` in-process.
+    /// Solves batches of `sig` and `n` challenges for a previously loaded `player_id` on its
+    /// persistent warm QuickJS-NG worker with zero script re-evaluation.
     pub fn solve(
         &self,
         player_id: &str,
@@ -326,8 +348,15 @@ impl JsChallengeSolver {
                 });
             }
 
-            let mut sandbox = PlayerSandbox::from_preprocessed(&entry.preprocessed_js)?;
-            sandbox.solve_batches(trimmed_id, sig, n)
+            let (solved, swapped_script) = entry.worker.solve_batches(trimmed_id, sig, n)?;
+            if let Some(raw_script) = swapped_script {
+                let mut script_guard = entry
+                    .preprocessed_js
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner());
+                *script_guard = raw_script;
+            }
+            Ok(solved)
         }
     }
 

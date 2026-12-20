@@ -379,14 +379,15 @@ fn is_stereo_playable_audio(format: &Value) -> bool {
         .and_then(Value::as_str)
         .unwrap_or("");
     let lower = mime.to_ascii_lowercase();
-    !["ec-3", "ac-3", "dtse", "dtsx", "iamf", "flac", "alac"]
+    !["ec-3", "ac-3", "dtse", "dtsx", "iamf"]
         .iter()
         .any(|codec| lower.contains(codec))
 }
 
 /// Selects the optimal non-DRM stereo audio format matching [`Quality`].
 ///
-/// For [`Quality::High`], picks the highest available bitrate (including 256 kbps Premium).
+/// For [`Quality::High`], picks the highest available stereo bitrate (including lossless FLAC/ALAC
+/// when offered and 256 kbps Premium streams).
 /// For lower levels, picks the highest bitrate within `quality.ceiling()`, falling back to the
 /// lightest available format if every stream exceeds the ceiling.
 pub fn best_audio(response: &Value, quality: Quality) -> Option<&Value> {

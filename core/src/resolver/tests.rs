@@ -1,5 +1,6 @@
-//! Unit tests for the pure-Rust in-process `boa_engine` JavaScript challenge solver, sandbox
-//! isolation, player script caching, and InnerTube format/failover helpers.
+//! Unit tests for the native Rust `oxc_parser` AST extractor, scope-aware tree-shaker,
+//! persistent warm QuickJS-NG (`rquickjs`) challenge solver, sandbox isolation, player script
+//! caching, and InnerTube format/failover helpers.
 
 #[cfg(feature = "js_solver")]
 use std::sync::Arc;
@@ -15,25 +16,15 @@ use super::{
     choose_client_order, format_playability_error, needs_session_reload, number_after,
     parse_config, parse_iframe_api_player_path, percent_decode, percent_encode, playability_issue,
     playback_ping_url, player_id, query_value, random_cpn, random_req_id, read_format,
-    web_solver_bundle, with_params, ClientTrackState, JsChallengeSolver, SolverError, StreamClient,
-    CLIENT_PREFS_TTL, MOBILE_CLIENT_VERSION, MOBILE_PLAYER_API, MOBILE_USER_AGENT,
+    with_params, ClientTrackState, JsChallengeSolver, SolverError, StreamClient, CLIENT_PREFS_TTL,
+    MOBILE_CLIENT_VERSION, MOBILE_PLAYER_API, MOBILE_USER_AGENT,
 };
 
 const SYNTHETIC_YT_PLAYER: &str = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){if(window.location.hostname==="www.youtube.com"){this.m.s=this.m.s?this.m.s.split("").reverse().join(""):null;this.m.n=this.m.n?"ok_"+this.m.n:null}};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
 
-#[test]
-fn web_solver_bundle_contains_sandbox_preamble_and_never_assigns_outer_location() {
-    let bundle = web_solver_bundle();
-    assert!(bundle.contains("var lib=") && bundle.contains("var jsc="));
-    assert!(!bundle.contains("globalThis.location ="));
-    assert!(bundle.contains("var __yt_real = Function(\"return this\")()"));
-    assert!(bundle.contains("https://www.youtube.com/watch?v=yt-dlp-wins"));
-    assert!(bundle.contains("typeof jsc.default === \"function\""));
-}
-
 #[cfg(feature = "js_solver")]
 #[test]
-fn boa_solver_executes_synthetic_player_sig_and_n_end_to_end() {
+fn solver_executes_synthetic_player_sig_and_n_end_to_end() {
     assert!(JsChallengeSolver::is_available());
     let solver = JsChallengeSolver::new();
     solver
@@ -65,7 +56,7 @@ fn boa_solver_executes_synthetic_player_sig_and_n_end_to_end() {
 
 #[cfg(feature = "js_solver")]
 #[test]
-fn boa_solver_supports_atob_btoa_inside_obfuscated_player_scripts() {
+fn solver_supports_atob_btoa_inside_obfuscated_player_scripts() {
     let b64_player = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){var prefix=atob("djJf");this.m.s=this.m.s?btoa(this.m.s):null;this.m.n=this.m.n?prefix+this.m.n:null};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
 
     let solver = JsChallengeSolver::new();
@@ -79,7 +70,7 @@ fn boa_solver_supports_atob_btoa_inside_obfuscated_player_scripts() {
 
 #[cfg(feature = "js_solver")]
 #[test]
-fn boa_solver_caches_preprocessed_player_across_calls_threads_and_capacity_bounds() {
+fn solver_caches_warm_player_across_calls_threads_and_capacity_bounds() {
     let solver = Arc::new(JsChallengeSolver::with_capacity(2));
     solver
         .load_player("p1", SYNTHETIC_YT_PLAYER)
@@ -89,13 +80,13 @@ fn boa_solver_caches_preprocessed_player_across_calls_threads_and_capacity_bound
     assert!(solver.has_player("p1"));
     assert!(solver.preprocessed_script("p1").is_some());
 
-    // Identical source reload hits SHA-256 cache without re-running AST preprocessing.
+    // Identical source reload hits SHA-256 cache without re-running AST extraction.
     solver
         .load_player("p1", SYNTHETIC_YT_PLAYER)
         .expect("deduplicated reload");
     assert_eq!(solver.preprocess_count(), 1);
 
-    // Concurrent worker threads reuse the cached preprocessed script without re-running meriyah.
+    // Concurrent worker threads reuse the cached warm QuickJS-NG worker without re-parsing.
     let mut handles = Vec::new();
     for idx in 0..4 {
         let shared = Arc::clone(&solver);
@@ -115,7 +106,7 @@ fn boa_solver_caches_preprocessed_player_across_calls_threads_and_capacity_bound
     }
     assert_eq!(solver.preprocess_count(), 1);
 
-    // Updating an existing player_id with modified script refreshes its cached functions.
+    // Updating an existing player_id with modified script refreshes its warm runtime.
     let v2_player = SYNTHETIC_YT_PLAYER.replace("\"ok_\"", "\"v2_\"");
     solver.load_player("p1", &v2_player).expect("updated p1");
     assert_eq!(solver.preprocess_count(), 2);
@@ -139,7 +130,7 @@ fn boa_solver_caches_preprocessed_player_across_calls_threads_and_capacity_bound
 
 #[cfg(feature = "js_solver")]
 #[test]
-fn boa_solver_rejects_malformed_empty_unknown_and_runaway_player_scripts() {
+fn solver_rejects_malformed_empty_unknown_and_runaway_player_scripts() {
     let solver = JsChallengeSolver::new();
 
     assert!(matches!(
@@ -170,7 +161,7 @@ fn boa_solver_rejects_malformed_empty_unknown_and_runaway_player_scripts() {
         Err(SolverError::InvalidPlayerScript(_))
     ));
 
-    // Runaway infinite loop inside a challenge function is terminated by Boa's loop limit.
+    // Runaway infinite loop inside a challenge function is terminated by QuickJS-NG's deadline.
     let runaway_player = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){while(true){}this.m.n="never"};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
     solver
         .load_player("runaway", runaway_player)
@@ -183,7 +174,7 @@ fn boa_solver_rejects_malformed_empty_unknown_and_runaway_player_scripts() {
 
 #[cfg(feature = "js_solver")]
 #[test]
-fn boa_solver_enforces_strict_sandbox_isolation_and_mocked_youtube_location() {
+fn solver_enforces_strict_sandbox_isolation_and_mocked_youtube_location() {
     let probe_player = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){Object.prototype.__polluted="leaked";globalThis.__secret="leaked";var realGlobal=Function("return this")();try{realGlobal.location="https://evil.example/"}catch(_e){}try{realGlobal.location.hostname="evil.example"}catch(_e){}var hostCaps=[typeof Deno,typeof process,typeof fetch,typeof WebSocket,typeof require,typeof jsc,typeof lib,typeof __TAURI__,typeof __TAURI_INTERNALS__].join(",");var locOk=window.location.href==="https://www.youtube.com/watch?v=yt-dlp-wins"&&realGlobal.location.href==="https://www.youtube.com/watch?v=yt-dlp-wins"&&realGlobal.location.hostname==="www.youtube.com";this.m.s=locOk?"loc_ok":"loc_bad";this.m.n=hostCaps};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
 
     let clean_observer = r#"var _yt_player={};(function(g){"use strict";var U=function(b,c){this.m={};if(b)this.set(b,c)};U.prototype.set=function(k,v){this.m[k]=v};U.prototype.get=function(k){return this.m[k]};U.prototype.go=function(){var clean=(typeof ({}).__polluted==="undefined")&&(typeof globalThis.__secret==="undefined");this.m.n=clean?"isolated_"+this.m.n:"polluted";this.m.s=this.m.s};var f=function(a,b,c){var u=new U(b,c);u.set("alr","yes");return u};})(_yt_player);"#;
@@ -207,6 +198,124 @@ fn boa_solver_enforces_strict_sandbox_isolation_and_mocked_youtube_location() {
         .solve_pair("observer", None, Some("ok"))
         .expect("run observer");
     assert_eq!(observer_n.as_deref(), Some("isolated_ok"));
+}
+
+#[cfg(feature = "js_solver")]
+#[test]
+fn solver_handles_single_stmt_iife_xor_tables_tree_shaking_and_dynamic_fallback() {
+    // 1. Single-statement `(function(g){ ... }).call(this)` + Closure `g.k = g.U.prototype` alias
+    //    + dead code that tree-shaking must prune.
+    let single_stmt_player = r#"(function(g){
+        var deadA, deadB, liveHelper;
+        deadA = function(){ return "DEAD_MARKER_UNUSED"; };
+        deadB = function(){ return deadA(); };
+        g.DeadClass = function(){};
+        g.k = g.DeadClass.prototype;
+        g.k.unused = function(){ return "DEAD_PROTO_MARKER"; };
+        liveHelper = function(x){ return "shaken_" + x; };
+        g.U = function(url, flag){ this.m = {}; };
+        g.k = g.U.prototype;
+        g.k.set = function(k, v){ this.m[k] = v; };
+        g.k.get = function(k){ return this.m[k]; };
+        g.k.go = function(){ this.m.s = this.m.s ? "S:" + this.m.s : null; this.m.n = this.m.n ? liveHelper(this.m.n) : null; };
+        g.solveFn = function(a, b, c){ var u = new g.U(a, !0); u.set("alr", "yes"); if (c) u.set(b, c); return u; };
+    }).call(this, {});"#;
+
+    let solver = JsChallengeSolver::new();
+    solver
+        .load_player("single_shaken", single_stmt_player)
+        .expect("single-stmt IIFE should load");
+    let shaken = solver
+        .preprocessed_script("single_shaken")
+        .expect("shaken script present");
+    assert!(!shaken.contains("DEAD_MARKER_UNUSED"), "dead var function must be tree-shaken");
+    assert!(!shaken.contains("DEAD_PROTO_MARKER"), "dead prototype alias block must be tree-shaken");
+
+    let (sig, n) = solver
+        .solve_pair("single_shaken", Some("abc"), Some("99"))
+        .expect("single-stmt solve");
+    assert_eq!(sig.as_deref(), Some("S:abc"));
+    assert_eq!(n.as_deref(), Some("shaken_99"));
+
+    // 2. Obfuscated XOR lookup table + `new U(a, !0)` + call-site args (`B`: 10 ^ 25 = 19).
+    //    Table indices: set=2, alr=5, yes=1 -> XOR key = 19 -> tokens 2^19=17, 5^19=22, 1^19=18.
+    let xor_callsite_player = r#"var _yt_player={};(function(g){
+        var window=this;
+        var T, U, runXor, caller;
+        T = ("x{yes{set{z{w{alr").split("{");
+        U = function(a, flag){ this.m = {}; };
+        U.prototype.set = function(k, v){ this.m[k] = v; };
+        U.prototype.get = function(k){ return this.m[k]; };
+        U.prototype.go = function(){ this.m.n = this.m.n ? "xor_" + this.m.n : null; this.m.s = this.m.s ? "xs_" + this.m.s : null; };
+        runXor = function(p1, p2, a, b, c){
+            var k = p1 ^ p2;
+            var u = new U(a, !0);
+            u[T[k ^ 17]](T[k ^ 22], T[k ^ 18]);
+            if (c) u.set(b, c);
+            return u;
+        };
+        caller = function(){ return runXor(10, 25, "u", "s", "v"); };
+    })(_yt_player);"#;
+
+    solver
+        .load_player("xor_b", xor_callsite_player)
+        .expect("XOR callsite player should load");
+    let (sig_b, n_b) = solver
+        .solve_pair("xor_b", Some("tok"), Some("42"))
+        .expect("XOR callsite solve");
+    assert_eq!(sig_b.as_deref(), Some("xs_tok"));
+    assert_eq!(n_b.as_deref(), Some("xor_42"));
+
+    // 3. Obfuscated XOR lookup table + pre-assignment (`U`: `var k = M[0] ^ 7` -> `M[0] = 19 ^ 7`).
+    let xor_preassign_player = r#"var _yt_player={};(function(g){
+        var window=this;
+        var T, M, U, runPre;
+        T = ("x{yes{set{z{w{alr").split("{");
+        M = [0];
+        U = function(a, flag){ this.m = {}; };
+        U.prototype.set = function(k, v){ this.m[k] = v; };
+        U.prototype.get = function(k){ return this.m[k]; };
+        U.prototype.go = function(){ this.m.n = this.m.n ? "pre_" + this.m.n : null; this.m.s = this.m.s ? "ps_" + this.m.s : null; };
+        runPre = function(a, b, c){
+            var k = M[0] ^ 7;
+            var u = new U(a, true);
+            u[T[k ^ 17]](T[k ^ 22], T[k ^ 18]);
+            if (c) u.set(b, c);
+            return u;
+        };
+    })(_yt_player);"#;
+
+    solver
+        .load_player("xor_u", xor_preassign_player)
+        .expect("XOR pre-assignment player should load");
+    let (sig_u, n_u) = solver
+        .solve_pair("xor_u", Some("abc"), Some("55"))
+        .expect("XOR pre-assignment solve");
+    assert_eq!(sig_u.as_deref(), Some("ps_abc"));
+    assert_eq!(n_u.as_deref(), Some("pre_55"));
+
+    // 4. Automatic fallback to raw `H`-filtered slice when solver accesses `g["dyn" + "Fn"]`.
+    let dynamic_player = r#"var _yt_player={};(function(g){
+        var window=this;
+        g.dynFn = function(v){ return "fallback_" + v; };
+        var U = function(a, flag){ this.m = {}; };
+        U.prototype.set = function(k, v){ this.m[k] = v; };
+        U.prototype.get = function(k){ return this.m[k]; };
+        U.prototype.go = function(){
+            var key = "dyn" + "Fn";
+            this.m.n = this.m.n ? g[key](this.m.n) : null;
+            this.m.s = this.m.s;
+        };
+        var f = function(a, b, c){ var u = new U(a, !0); u.set("alr", "yes"); if (c) u.set(b, c); return u; };
+    })(_yt_player);"#;
+
+    solver
+        .load_player("dyn_fallback", dynamic_player)
+        .expect("dynamic player should load");
+    let (_, n_fb) = solver
+        .solve_pair("dyn_fallback", None, Some("77"))
+        .expect("dynamic g[expr] must succeed via automatic raw H-filtered fallback");
+    assert_eq!(n_fb.as_deref(), Some("fallback_77"));
 }
 
 #[cfg(not(feature = "js_solver"))]
@@ -321,6 +430,33 @@ fn audio_and_video_format_selectors_honor_ceilings_and_codec_filters() {
     }});
     let (m_best, m_flag) = best_video(&muxed_only).unwrap();
     assert_eq!((m_best["itag"].as_u64(), m_flag), (Some(18), true));
+}
+
+#[test]
+fn best_audio_selects_stereo_lossless_flac_and_alac_on_high_quality() {
+    let flac_response = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "audio/mp4; codecs=\"flac\"", "bitrate": 1_400_000, "audioChannels": 6, "itag": 901},
+        {"mimeType": "audio/mp4; codecs=\"flac\"", "bitrate": 1_200_000, "audioChannels": 2, "drmFamilies": ["WIDEVINE"], "itag": 902},
+        {"mimeType": "audio/mp4; codecs=\"iamf\"", "bitrate": 1_100_000, "audioChannels": 2, "itag": 903},
+        {"mimeType": "audio/mp4; codecs=\"flac\"", "bitrate": 950_000, "audioChannels": 2, "itag": 904},
+        {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256_000, "audioChannels": 2, "itag": 141},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 160_000, "audioChannels": 2, "itag": 251},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 70_000, "audioChannels": 2, "itag": 250},
+    ]}});
+    assert_eq!(best_audio(&flac_response, Quality::High).unwrap()["itag"], 904);
+    assert_eq!(best_audio(&flac_response, Quality::Normal).unwrap()["itag"], 251);
+    assert_eq!(best_audio(&flac_response, Quality::Low).unwrap()["itag"], 250);
+
+    let alac_response = json!({"streamingData": {"adaptiveFormats": [
+        {"mimeType": "audio/mp4; codecs=\"ec-3\"", "bitrate": 1_000_000, "audioChannels": 2, "itag": 911},
+        {"mimeType": "audio/mp4; codecs=\"alac\"", "bitrate": 920_000, "audioChannels": 2, "itag": 912},
+        {"mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256_000, "audioChannels": 2, "itag": 141},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 160_000, "audioChannels": 2, "itag": 251},
+        {"mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 64_000, "audioChannels": 2, "itag": 250},
+    ]}});
+    assert_eq!(best_audio(&alac_response, Quality::High).unwrap()["itag"], 912);
+    assert_eq!(best_audio(&alac_response, Quality::Normal).unwrap()["itag"], 251);
+    assert_eq!(best_audio(&alac_response, Quality::Low).unwrap()["itag"], 250);
 }
 
 #[test]
