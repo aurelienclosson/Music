@@ -131,19 +131,30 @@ internal class AndroidUpdateController private constructor(context: Context) {
                 if (manifest == null) {
                     latestManifest = null
                     upToDateFlag = false
-                    state = JSONObject()
-                        .put("stage", "error")
-                        .put("reason", res.exceptionOrNull()?.message ?: "check_failed")
+                    if (AndroidUpdatePolicy.canApplyCheckResult(stage())) {
+                        state = JSONObject()
+                            .put("stage", "error")
+                            .put("reason", res.exceptionOrNull()?.message ?: "check_failed")
+                    }
                 } else if (AndroidUpdateManifest.isNewerRelease(currentVersionName, currentVersionCode, manifest)) {
                     latestManifest = manifest
                     upToDateFlag = false
-                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                    val manifestSha = manifest.sha256.trim().lowercase()
+                    val staleCachedReady = stage() in setOf("ready", "permission") &&
+                        !committed &&
+                        expectedSha != manifestSha
+                    if (staleCachedReady) {
+                        cleanup()
+                        expectedSha = ""
+                        state = JSONObject().put("stage", "available")
+                        persist()
+                    } else if (AndroidUpdatePolicy.canApplyCheckResult(stage())) {
                         state = JSONObject().put("stage", "available")
                     }
                 } else {
                     latestManifest = null
                     upToDateFlag = true
-                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                    if (AndroidUpdatePolicy.canApplyCheckResult(stage())) {
                         state = JSONObject().put("stage", "idle")
                     }
                 }

@@ -39,7 +39,7 @@ export function assertSafeAndroidR2Key(key) {
 		throw new Error(`Unsafe Android R2 key segment: ${key}`);
 	}
 	const rel = key.slice(ANDROID_PREFIX.length);
-	if (rel === 'latest.json') return;
+	if (rel === 'latest.json' || rel === 'SeaowMusic_latest_arm64.apk') return;
 	if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.apk$/.test(rel)) {
 		throw new Error(`Unsafe Android R2 key path: ${key}`);
 	}
@@ -104,6 +104,7 @@ export function parseAapt2Badging(output) {
 
 export function buildAndroidManifest({
 	version,
+	versionCode,
 	notes = DEFAULT_NOTES,
 	pubDate = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
 	downloadUrl,
@@ -112,6 +113,9 @@ export function buildAndroidManifest({
 }) {
 	if (typeof version !== 'string' || !SEMVER_RE.test(version)) {
 		throw new Error(`Invalid Android release version: ${version}`);
+	}
+	if (versionCode !== undefined && (!Number.isSafeInteger(versionCode) || versionCode < 1)) {
+		throw new Error(`Invalid Android versionCode: ${versionCode}`);
 	}
 	const normalizedSha = String(sha256 ?? '').trim().toLowerCase();
 	if (!SHA256_RE.test(normalizedSha)) {
@@ -131,6 +135,7 @@ export function buildAndroidManifest({
 	}
 	return {
 		version,
+		...(versionCode !== undefined ? { versionCode } : {}),
 		notes: String(notes ?? DEFAULT_NOTES),
 		pub_date: pubDate,
 		url: downloadUrl,
@@ -295,6 +300,7 @@ async function main() {
 
 		const manifest = buildAndroidManifest({
 			version,
+			versionCode,
 			notes: args.notes,
 			downloadUrl,
 			sha256: apkSha256,
@@ -314,6 +320,12 @@ async function main() {
 		putUpdateObject(apkKey, signedSnapshot);
 		await verifyPublicBytes(downloadUrl, apkSha256, apkSize);
 		console.log(`Verified public APK bytes & SHA-256 at ${downloadUrl}`);
+
+		const latestApkKey = `${ANDROID_PREFIX}SeaowMusic_latest_arm64.apk`;
+		const latestApkUrl = `${PUBLIC_ORIGIN}${latestApkKey}`;
+		putUpdateObject(latestApkKey, signedSnapshot);
+		await verifyPublicBytes(`${latestApkUrl}?verify=${Date.now()}`, apkSha256, apkSize);
+		console.log(`Verified public latest APK alias at ${latestApkUrl}`);
 
 		const latestKey = `${ANDROID_PREFIX}latest.json`;
 		const manifestBuf = Buffer.from(manifestText, 'utf8');

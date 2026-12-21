@@ -45,6 +45,7 @@ test('deploy_android.mjs validates APK paths, R2 keys, aapt2 metadata, manifest 
 
   // 2. Safe R2 key validation
   deployAndroid.assertSafeAndroidR2Key('updates/android/latest.json');
+  deployAndroid.assertSafeAndroidR2Key('updates/android/SeaowMusic_latest_arm64.apk');
   deployAndroid.assertSafeAndroidR2Key('updates/android/1.0.3/SeaowMusic_arm64-0123456789ab.apk');
   for (const badKey of [
     'updates/release/latest.json',

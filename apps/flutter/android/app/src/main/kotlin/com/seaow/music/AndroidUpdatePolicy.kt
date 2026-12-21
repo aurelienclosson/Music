@@ -8,6 +8,8 @@ internal object AndroidUpdatePolicy {
 
     fun canStart(stage: String) = stage.isEmpty() || stage == "idle" || stage == "available" || isTerminal(stage)
 
+    fun canApplyCheckResult(stage: String) = canStart(stage)
+
     fun canCancel(stage: String, committed: Boolean) = !committed &&
         stage in setOf("preparing", "downloading", "ready", "permission", "installing")
 

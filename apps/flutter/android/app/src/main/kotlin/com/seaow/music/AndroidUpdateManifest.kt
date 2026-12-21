@@ -84,7 +84,12 @@ internal object AndroidUpdateManifest {
     }
 
     private fun fetchSingleManifest(rawUrl: String): UpdateManifestInfo {
-        val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+        val sep = if (rawUrl.contains('?')) '&' else '?'
+        val bustUrl = "$rawUrl${sep}t=${System.currentTimeMillis()}"
+        if (!AndroidSecurityPolicy.isPinnedAndroidUpdateUrl(bustUrl, requireApk = false)) {
+            throw IllegalStateException("invalid_manifest_url")
+        }
+        val conn = (URL(bustUrl).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
             useCaches = false
             connectTimeout = 10_000

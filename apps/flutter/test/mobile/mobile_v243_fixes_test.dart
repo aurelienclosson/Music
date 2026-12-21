@@ -7,6 +7,7 @@ import 'package:seaow_music/mobile/mobile_bottom_chrome.dart';
 import 'package:seaow_music/mobile/mobile_browse_widgets.dart';
 import 'package:seaow_music/mobile/mobile_now_playing_stage.dart';
 import 'package:seaow_music/models/track.dart';
+import 'package:seaow_music/models/update_state.dart';
 import 'package:seaow_music/state/library_controller.dart';
 import 'package:seaow_music/theme/seaow_theme.dart';
 
@@ -216,6 +217,37 @@ void main() {
       );
       final navDeco = navBox.decoration as BoxDecoration;
       expect(navDeco.color?.a, equals(1.0));
+    },
+  );
+
+  test(
+    'Mobile UpdateController transitions cleanly from up-to-date idle to available on recheck',
+    () async {
+      final h = await createMobileHarness(initialize: false);
+      addTearDown(h.app.dispose);
+
+      // Simulate launch check returning up-to-date idle state.
+      h.mobile.updateState = const UpdateState(
+        stage: UpdateStage.idle,
+        upToDate: true,
+      );
+      await h.app.updates.checkForUpdates();
+      expect(h.app.updates.state.stage, UpdateStage.idle);
+      expect(h.app.updates.state.upToDate, isTrue);
+      expect(h.app.updates.isBannerVisible, isFalse);
+
+      // Later release becomes available on CDN; manual recheck must show banner & CTA.
+      h.mobile.updateState = const UpdateState(
+        stage: UpdateStage.available,
+        upToDate: false,
+        availableVersion: '2.4.4',
+        availableVersionCode: 2040400,
+      );
+      await h.app.updates.checkForUpdates();
+      expect(h.app.updates.state.stage, UpdateStage.available);
+      expect(h.app.updates.state.availableVersion, '2.4.4');
+      expect(h.app.updates.state.canStart, isTrue);
+      expect(h.app.updates.isBannerVisible, isTrue);
     },
   );
 }
