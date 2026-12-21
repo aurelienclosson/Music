@@ -88,8 +88,8 @@ android {
         applicationId = "com.seaow.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2_040_100
-        versionName = "2.4.1"
+        versionCode = 2_040_200
+        versionName = "2.4.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -191,6 +191,10 @@ val buildSeaowCoreJniLibs by tasks.registering {
     group = "seaow"
     description = "Cross-compiles Rust seaowcore cdylib for configured ABIs with 16 KB ELF page alignment."
     val coreManifest = File(projectDir, "../../../../core/Cargo.toml").canonicalFile
+    val coreSrcDir = File(coreManifest.parentFile, "src")
+    inputs.file(coreManifest)
+    inputs.dir(coreSrcDir)
+    inputs.property("configuredAbis", configuredAbis.joinToString(","))
     outputs.dir(generatedJniLibsDir)
 
     doLast {
@@ -260,8 +264,11 @@ val buildSeaowCoreJniLibs by tasks.registering {
 
 val generateSeaowCoreUniffiKotlin by tasks.registering {
     group = "seaow"
-    description = "Generates uniffi.seaowcore Kotlin bindings from compiled seaowcore cdylib via seaowcore_bindgen."
+    description = "Generates uniffi.seaowcore Kotlin bindings from an up-to-date unstripped seaowcore cdylib via seaowcore_bindgen."
     val coreManifest = File(projectDir, "../../../../core/Cargo.toml").canonicalFile
+    val coreSrcDir = File(coreManifest.parentFile, "src")
+    inputs.file(coreManifest)
+    inputs.dir(coreSrcDir)
     outputs.dir(generatedUniffiKotlinDir)
 
     doLast {
@@ -272,34 +279,36 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
         val cargoExe = resolveCargoExecutable()
         val cargoTarget = resolveCargoTargetDir(projectDir)
         val workspaceTarget = File(projectDir, "../../../../target").canonicalFile
+
+        // Always run incremental `cargo build --lib` (unstripped debug profile) so UniFFI
+        // metadata symbols and API checksums match the exact current `core/src/` tree.
+        val buildProc = ProcessBuilder(
+            cargoExe,
+            "build",
+            "--manifest-path",
+            coreManifest.absolutePath,
+            "--lib"
+        ).apply {
+            directory(coreManifest.parentFile)
+            val env = environment()
+            env["CARGO_TARGET_DIR"] = cargoTarget.absolutePath
+            env.remove("RUSTFLAGS")
+            env.remove("BINDGEN_EXTRA_CLANG_ARGS")
+            inheritIO()
+        }.start()
+        val buildExit = buildProc.waitFor()
+        check(buildExit == 0) { "cargo build -p seaowcore --lib failed with exit code $buildExit" }
+
         val candidateLibs = listOf(
             File(cargoTarget, "debug/libseaowcore.so"),
             File(workspaceTarget, "debug/libseaowcore.so"),
-            File(cargoTarget, "release/libseaowcore.so"),
-            File(workspaceTarget, "release/libseaowcore.so"),
-            File(workspaceTarget, "debug/seaowcore.dll"),
+            File(cargoTarget, "debug/libseaowcore.dylib"),
             File(workspaceTarget, "debug/libseaowcore.dylib"),
-            File(workspaceTarget, "release/seaowcore.dll"),
-            File(workspaceTarget, "release/libseaowcore.dylib")
+            File(cargoTarget, "debug/seaowcore.dll"),
+            File(workspaceTarget, "debug/seaowcore.dll")
         )
-        var builtLib = candidateLibs.firstOrNull { it.isFile }
-        if (builtLib == null) {
-            val buildProc = ProcessBuilder(
-                cargoExe,
-                "build",
-                "--manifest-path",
-                coreManifest.absolutePath,
-                "--lib"
-            ).apply {
-                directory(coreManifest.parentFile)
-                environment()["CARGO_TARGET_DIR"] = cargoTarget.absolutePath
-                inheritIO()
-            }.start()
-            val buildExit = buildProc.waitFor()
-            check(buildExit == 0) { "cargo build -p seaowcore --lib failed with exit code $buildExit" }
-            builtLib = candidateLibs.firstOrNull { it.isFile }
-                ?: error("Unable to locate compiled seaowcore cdylib under ${cargoTarget.absolutePath}")
-        }
+        val builtLib = candidateLibs.firstOrNull { it.isFile }
+            ?: error("Unable to locate fresh unstripped seaowcore cdylib under ${cargoTarget.absolutePath}")
 
         val bindgenProc = ProcessBuilder(
             cargoExe,

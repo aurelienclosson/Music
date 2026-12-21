@@ -355,10 +355,10 @@ void main() {
       // Hostile MobileAppInfo versionCode payloads never throw
       for (final bad in <Object?>['bad', double.nan, double.infinity, <int>[]]) {
         final info = MobileAppInfo.fromJson(<String, dynamic>{
-          'version': '2.4.0',
+          'version': '2.4.2',
           'versionCode': bad,
         });
-        expect(info.versionCode, 2040000);
+        expect(info.versionCode, const MobileAppInfo().versionCode);
       }
     });
   });

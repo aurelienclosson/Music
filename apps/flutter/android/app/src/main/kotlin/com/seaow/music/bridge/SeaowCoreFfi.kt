@@ -70,6 +70,13 @@ object SeaowCoreFfi {
         val contractVersion = runCatching { jna.ffi_seaowcore_uniffi_contract_version() }.getOrDefault(-1)
         if (contractVersion != EXPECTED_UNIFFI_CONTRACT_VERSION) return null
         val generatedFacade = runCatching { Class.forName(UNIFFI_FACADE_CLASS) }.getOrNull() ?: return null
+        // Eagerly trigger UniffiLib API checksum validation inside runCatching so a mismatched
+        // native library falls back cleanly instead of throwing ExceptionInInitializerError on UI.
+        val verified = runCatching {
+            val ver: String? = SeaowCoreUniffiMapper.invokeFacade(generatedFacade, "ffiCoreVersion") as? String
+            ver?.isNotBlank() == true
+        }.getOrDefault(false)
+        if (!verified) return null
         return UniffiJnaBindings(jna, generatedFacade)
     }
 

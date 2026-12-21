@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.seaow.music.bridge.SeaowRuntimeHost
@@ -16,6 +17,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +41,7 @@ internal class FlutterPlatformBridge(
 ) : MethodChannel.MethodCallHandler {
 
     companion object {
+        private const val TAG = "SeaowPlatformBridge"
         const val CHANNEL_PLATFORM = "com.seaow.music/platform"
         const val CHANNEL_PLAYER_EVENTS = "com.seaow.music/player_events"
         const val CHANNEL_UPDATE_EVENTS = "com.seaow.music/update_events"
@@ -48,7 +51,10 @@ internal class FlutterPlatformBridge(
 
     private val appContext = activity.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val coroutineErrorHandler = CoroutineExceptionHandler { _, err ->
+        Log.e(TAG, "Uncaught platform bridge coroutine error", err)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
 
     private val methodChannel = MethodChannel(messenger, CHANNEL_PLATFORM)
     private val playerEventsChannel = EventChannel(messenger, CHANNEL_PLAYER_EVENTS)
@@ -162,6 +168,15 @@ internal class FlutterPlatformBridge(
             result.error("disposed", "Platform bridge disposed", null)
             return
         }
+        try {
+            handleMethodCallLocked(call, result)
+        } catch (err: Throwable) {
+            Log.e(TAG, "MethodChannel ${call.method} failed", err)
+            runCatching { result.error("platform_error", err.message ?: "platform_error", null) }
+        }
+    }
+
+    private fun handleMethodCallLocked(call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
         when (call.method) {
             "getStoragePaths" -> handleGetStoragePaths(result)
@@ -270,7 +285,8 @@ internal class FlutterPlatformBridge(
         playerEventsChannel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 playerSink = events
-                emitPlayerSnapshot(SeaowMediaService.controller().snapshot)
+                runCatching { emitPlayerSnapshot(SeaowMediaService.controller().snapshot) }
+                    .onFailure { Log.e(TAG, "Failed to emit initial player snapshot", it) }
             }
 
             override fun onCancel(arguments: Any?) {
@@ -281,8 +297,10 @@ internal class FlutterPlatformBridge(
         updateEventsChannel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 updateSink = events
-                val current = AndroidUpdateController.get(appContext).uiState.value
-                events?.success(FlutterChannelPayloads.updateStateToMap(current))
+                runCatching {
+                    val current = AndroidUpdateController.get(appContext).uiState.value
+                    events?.success(FlutterChannelPayloads.updateStateToMap(current))
+                }.onFailure { Log.e(TAG, "Failed to emit initial update state", it) }
             }
 
             override fun onCancel(arguments: Any?) {
@@ -293,8 +311,10 @@ internal class FlutterPlatformBridge(
         audioOutputEventsChannel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 audioOutputSink = events
-                val outputs = bluetoothRouter.discoverAudioOutputs()
-                events?.success(FlutterChannelPayloads.audioOutputsToList(outputs))
+                runCatching {
+                    val outputs = bluetoothRouter.discoverAudioOutputs()
+                    events?.success(FlutterChannelPayloads.audioOutputsToList(outputs))
+                }.onFailure { Log.e(TAG, "Failed to emit initial audio outputs", it) }
             }
 
             override fun onCancel(arguments: Any?) {
@@ -307,7 +327,7 @@ internal class FlutterPlatformBridge(
                 deeplinkSink = events
                 if (events != null) {
                     while (pendingDeeplinks.isNotEmpty()) {
-                        events.success(pendingDeeplinks.removeFirst())
+                        runCatching { events.success(pendingDeeplinks.removeFirst()) }
                     }
                 }
             }
@@ -534,11 +554,12 @@ internal class FlutterPlatformBridge(
     }
 
     private fun handleAudioOutputsChanged(outputs: List<AudioOutputDevice>) {
-        SeaowMediaService.controller().updateLocalAudioOutputs(outputs)
+        runCatching { SeaowMediaService.controller().updateLocalAudioOutputs(outputs) }
+            .onFailure { Log.e(TAG, "Failed to update local audio outputs", it) }
         val payload = FlutterChannelPayloads.audioOutputsToList(outputs)
         mainHandler.post {
             if (!disposed) {
-                audioOutputSink?.success(payload)
+                runCatching { audioOutputSink?.success(payload) }
             }
         }
     }
@@ -553,7 +574,7 @@ internal class FlutterPlatformBridge(
         )
         mainHandler.post {
             if (!disposed && playerSink === sink) {
-                sink.success(payload)
+                runCatching { sink.success(payload) }
             }
         }
     }

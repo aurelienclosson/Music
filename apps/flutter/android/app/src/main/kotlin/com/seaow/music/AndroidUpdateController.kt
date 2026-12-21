@@ -79,25 +79,29 @@ internal class AndroidUpdateController private constructor(context: Context) {
 
     init {
         val initialRevision = revision
-        worker.execute { recover(initialRevision) }
-        installer.registerSessionCallback(object : PackageInstaller.SessionCallback() {
-            override fun onCreated(id: Int) {}
-            override fun onBadgingChanged(id: Int) {}
-            override fun onActiveChanged(id: Int, active: Boolean) {}
-            override fun onFinished(id: Int, success: Boolean) {
-                worker.execute { synchronized(lock) { if (id == sessionId) recover() } }
-            }
-            override fun onProgressChanged(id: Int, progress: Float) {
-                worker.execute {
-                    synchronized(lock) {
-                        if (id == sessionId && committed && stage() == "installing") {
-                            val pct = (90 + progress.coerceIn(0f, 1f) * 9).toInt().coerceAtLeast(state.optInt("percent", 95))
-                            if (pct != state.optInt("percent")) publish("installing", pct.coerceAtMost(99))
+        worker.execute { runCatching { recover(initialRevision) } }
+        runCatching {
+            installer.registerSessionCallback(object : PackageInstaller.SessionCallback() {
+                override fun onCreated(id: Int) {}
+                override fun onBadgingChanged(id: Int) {}
+                override fun onActiveChanged(id: Int, active: Boolean) {}
+                override fun onFinished(id: Int, success: Boolean) {
+                    worker.execute { runCatching { synchronized(lock) { if (id == sessionId) recover() } } }
+                }
+                override fun onProgressChanged(id: Int, progress: Float) {
+                    worker.execute {
+                        runCatching {
+                            synchronized(lock) {
+                                if (id == sessionId && committed && stage() == "installing") {
+                                    val pct = (90 + progress.coerceIn(0f, 1f) * 9).toInt().coerceAtLeast(state.optInt("percent", 95))
+                                    if (pct != state.optInt("percent")) publish("installing", pct.coerceAtMost(99))
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }, main)
+            }, main)
+        }
     }
 
     fun distributionDecision(): AndroidDistributionPolicy.DistributionDecision =

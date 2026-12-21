@@ -189,7 +189,7 @@ void main() {
         find.byKey(const ValueKey<String>('mobile_settings_ota_btn')),
       );
       expect(find.text('Seaow Music'), findsOneWidget);
-      expect(find.text('v2.4.0'), findsOneWidget);
+      expect(find.text('v${h.app.updates.currentVersion}'), findsOneWidget);
       expect(
         find.byKey(const ValueKey<String>('mobile_settings_ota_btn')),
         findsOneWidget,

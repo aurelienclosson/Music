@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.seaow_music" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">#161210</item>
+        <item name="android:windowBackground">@color/launch_background_color</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
@@ -12,6 +12,6 @@
     </style>
 
     <style name="NormalTheme" parent="Theme.seaow_music">
-        <item name="android:windowBackground">#161210</item>
+        <item name="android:windowBackground">@color/launch_background_color</item>
     </style>
 </resources>
