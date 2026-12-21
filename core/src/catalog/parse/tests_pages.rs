@@ -316,3 +316,200 @@ fn header_extracts_plain_strapline_creator_and_ignores_generic_labels() {
     let h_generic = header(&generic_strapline).expect("generic header");
     assert_eq!(h_generic.artist, "");
 }
+
+#[test]
+fn header_parses_editable_playlist_edit_header_fallback() {
+    let edit_only = json!({
+        "header": {
+            "musicEditablePlaylistDetailHeaderRenderer": {
+                "editHeader": {
+                    "musicPlaylistEditHeaderRenderer": {
+                        "editTitle": { "runs": [{ "text": "Late Night\u{00A0}Drive" }] },
+                        "editDescription": { "runs": [{ "text": "Synthwave picks" }] }
+                    }
+                }
+            }
+        }
+    });
+    let h1 = header(&edit_only).expect("editHeader-only playlist header");
+    assert_eq!(h1.title, "Late Night Drive");
+    assert_eq!(h1.description, "Synthwave picks");
+    assert_eq!(h1.order.as_deref(), Some("oldest-first"));
+
+    let empty_inner_with_edit = json!({
+        "header": {
+            "musicEditablePlaylistDetailHeaderRenderer": {
+                "header": {
+                    "musicResponsiveHeaderRenderer": {
+                        "title": { "runs": [] },
+                        "secondSubtitle": { "runs": [{ "text": "12 titres" }] }
+                    }
+                },
+                "editHeader": {
+                    "musicPlaylistEditHeaderRenderer": {
+                        "title": { "runs": [{ "text": "Backfilled Title" }] },
+                        "description": { "runs": [{ "text": "Backfilled Desc" }] }
+                    }
+                }
+            }
+        }
+    });
+    let h2 = header(&empty_inner_with_edit).expect("backfilled editable header");
+    assert_eq!(h2.title, "Backfilled Title");
+    assert_eq!(h2.description, "Backfilled Desc");
+    assert_eq!(h2.stats, "12 titres");
+}
+
+#[test]
+fn header_parses_music_header_renderer() {
+    let payload = json!({
+        "header": {
+            "musicHeaderRenderer": {
+                "title": { "runs": [{ "text": "Charts\u{202F}France" }] }
+            }
+        }
+    });
+    let h = header(&payload).expect("musicHeaderRenderer");
+    assert_eq!(h.title, "Charts France");
+}
+
+#[test]
+fn header_parses_page_header_view_model_with_dynamic_text_and_sources() {
+    let payload = json!({
+        "header": {
+            "pageHeaderRenderer": {
+                "pageTitle": "Fallback Page Title",
+                "content": {
+                    "pageHeaderViewModel": {
+                        "title": {
+                            "dynamicTextViewModel": {
+                                "text": { "content": "Espresso\u{202F}Sessions" }
+                            }
+                        },
+                        "description": {
+                            "descriptionPreviewViewModel": {
+                                "description": { "content": "Calm\u{00A0}focus beats" }
+                            }
+                        },
+                        "metadata": {
+                            "contentMetadataViewModel": {
+                                "metadataRows": [
+                                    { "metadataParts": [{ "text": { "content": "Playlist" } }, { "text": { "content": "1\u{202F}506 titres" } }] }
+                                ]
+                            }
+                        },
+                        "heroImage": {
+                            "contentPreviewImageViewModel": {
+                                "image": {
+                                    "sources": [
+                                        { "url": "https://img/small", "width": 200 },
+                                        { "url": "https://img/large", "width": 1200 }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let h = header(&payload).expect("pageHeaderViewModel header");
+    assert_eq!(h.title, "Espresso Sessions");
+    assert_eq!(h.description, "Calm focus beats");
+    assert_eq!(h.subtitle, "Playlist \u{2022} 1 506 titres");
+    assert_eq!(h.cover.as_deref(), Some("https://img/large"));
+}
+
+#[test]
+fn header_parses_microformat_strips_suffix_and_ignores_noindex_stub() {
+    let valid = json!({
+        "microformat": {
+            "microformatDataRenderer": {
+                "title": "Chill Beats - YouTube Music",
+                "description": "Playlist \u{2022} YouTube\u{00A0}Charts",
+                "thumbnail": {
+                    "thumbnails": [
+                        { "url": "https://img/mf", "width": 1200, "height": 1200 }
+                    ]
+                }
+            }
+        }
+    });
+    let h = header(&valid).expect("microformat header");
+    assert_eq!(h.title, "Chill Beats");
+    assert_eq!(h.description, "Playlist \u{2022} YouTube Charts");
+    assert_eq!(h.cover.as_deref(), Some("https://img/mf"));
+
+    let noindex_stub = json!({
+        "microformat": { "microformatDataRenderer": { "noindex": true } }
+    });
+    assert!(header(&noindex_stub).is_none());
+
+    let generic_title = json!({
+        "microformat": { "microformatDataRenderer": { "title": "YouTube Music" } }
+    });
+    assert!(header(&generic_title).is_none());
+
+    for broken_stub in [
+        "   - YouTube Music",
+        " - YouTube Music",
+        "- YouTube Music",
+        "\u{00A0}- YouTube Music",
+        " – YouTube Music",
+        " — YouTube Music",
+        "--- - YouTube Music",
+    ] {
+        let payload = json!({
+            "microformat": { "microformatDataRenderer": { "title": broken_stub } }
+        });
+        assert!(
+            header(&payload).is_none(),
+            "microformat title {broken_stub:?} must return None"
+        );
+    }
+}
+
+#[test]
+fn header_plain_author_sanitizes_unicode_spaces_and_falls_back_on_zwsp_strapline() {
+    let payload = json!({
+        "header": {
+            "musicResponsiveHeaderRenderer": {
+                "title": { "runs": [{ "text": "Top 100" }] },
+                "straplineTextOne": { "runs": [{ "text": "\u{200B}\u{FEFF} " }] },
+                "facepile": {
+                    "avatarStackViewModel": {
+                        "text": { "content": "YouTube\u{00A0}Charts" }
+                    }
+                },
+                "secondSubtitle": { "runs": [{ "text": "1\u{202F}506\u{00A0}titres" }] }
+            }
+        }
+    });
+    let h = header(&payload).expect("header with facepile fallback");
+    assert_eq!(h.artist, "YouTube Charts");
+    assert_eq!(h.stats, "1 506 titres");
+}
+
+#[test]
+fn header_page_header_view_model_falls_back_to_page_title_on_missing_or_blank_dynamic_content() {
+    for title_obj in [
+        json!({ "dynamicTextViewModel": { "text": {} } }),
+        json!({ "dynamicTextViewModel": { "text": { "content": " \u{200B}\u{00A0} " } } }),
+    ] {
+        let payload = json!({
+            "header": {
+                "pageHeaderRenderer": {
+                    "pageTitle": "Fallback\u{202F}Title",
+                    "content": {
+                        "pageHeaderViewModel": {
+                            "title": title_obj
+                        }
+                    }
+                }
+            }
+        });
+        let h = header(&payload).expect("must fall back to renderer.pageTitle");
+        assert_eq!(h.title, "Fallback Title");
+    }
+}
+

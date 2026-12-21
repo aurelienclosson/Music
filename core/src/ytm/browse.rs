@@ -13,7 +13,10 @@ use serde_json::{json, Value};
 use crate::catalog::model::{ArtistRef, Entry, Kind, Page, SearchResults, Shelf};
 use crate::catalog::parse;
 
-use super::client::{page_browse_id, valid_id, valid_token, YtmClient, MAX_QUERY};
+use super::client::{
+    is_playlist_backed_id, page_browse_id, strip_vl_prefix, valid_id, valid_token, YtmClient,
+    MAX_QUERY,
+};
 
 /// Search filter parameter that restricts InnerTube search results to videos.
 const VIDEOS_ONLY: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D";
@@ -64,6 +67,35 @@ pub fn validate_innertube_request(endpoint: &str, body: &Value) -> Result<(), St
         return Err("body too large".into());
     }
     Ok(())
+}
+
+/// Returns `true` when `normalized_id` (already stripped of `"VL"`) represents a playlist-backed
+/// or playlist-kind page eligible for `/next` (`playlistPanelRenderer`) fallback.
+pub(super) fn is_playlist_like_id(kind: &str, normalized_id: &str) -> bool {
+    is_playlist_backed_id(normalized_id)
+        || (kind == "playlist"
+            && !normalized_id.starts_with("MPREb_")
+            && !normalized_id.starts_with("MPSP")
+            && !normalized_id.starts_with("FEmusic_")
+            && !normalized_id.starts_with("UC"))
+}
+
+/// Returns `true` when an InnerTube `/browse` payload contains a genuine track/playlist shelf
+/// under `/contents` (`musicPlaylistShelfRenderer` or a non-suggestions `musicShelfRenderer`).
+pub(super) fn has_real_browse_shelf(raw: &Value) -> bool {
+    let Some(contents) = raw.pointer("/contents") else {
+        return false;
+    };
+    let mut playlist_shelves = Vec::new();
+    parse::find_all(contents, "musicPlaylistShelfRenderer", &mut playlist_shelves);
+    if !playlist_shelves.is_empty() {
+        return true;
+    }
+    let mut generic_shelves = Vec::new();
+    parse::find_all(contents, "musicShelfRenderer", &mut generic_shelves);
+    generic_shelves
+        .into_iter()
+        .any(|shelf| !parse::is_suggestions_shelf(shelf))
 }
 
 impl YtmClient {
@@ -216,8 +248,10 @@ impl YtmClient {
         if !valid_id(id) {
             return Err("invalid id".into());
         }
-        let normalized_id = if kind == "playlist" || kind == "podcast" || id.starts_with("VLMPSP") {
-            id.strip_prefix("VL").unwrap_or(id)
+        let normalized_id = if matches!(kind, "album" | "playlist" | "podcast")
+            || id.starts_with("VLMPSP")
+        {
+            strip_vl_prefix(id)
         } else {
             id
         };
@@ -228,11 +262,10 @@ impl YtmClient {
         }
 
         let snapshot_epoch = self.snapshot_epoch();
-        let mut page = parse::page(
-            &self
-                .call("browse", json!({"browseId": browse_id}), lang)
-                .await?,
-        );
+        let browse_raw = self
+            .call("browse", json!({"browseId": browse_id}), lang)
+            .await?;
+        let mut page = parse::page(&browse_raw);
 
         if normalized_id.starts_with("MPSPPL") && page.tracks.is_empty() {
             let fallback_pl = format!("VL{}", &normalized_id[4..]);
@@ -249,6 +282,38 @@ impl YtmClient {
                     }
                 }
             }
+        }
+
+        let is_playlist_like = is_playlist_like_id(kind, normalized_id);
+        let has_browse_shelf = has_real_browse_shelf(&browse_raw);
+
+        if is_playlist_like
+            && page.tracks.is_empty()
+            && page.shelves.is_empty()
+            && (page.header.is_none() || !has_browse_shelf)
+        {
+            if let Ok(next_raw) = self
+                .call(
+                    "next",
+                    json!({"playlistId": normalized_id, "isAudioOnly": true}),
+                    lang,
+                )
+                .await
+            {
+                let next_page = parse::playlist_panel_page(&next_raw);
+                if !next_page.tracks.is_empty() {
+                    page.tracks = next_page.tracks;
+                    if page.header.is_none() {
+                        page.header = next_page.header;
+                    }
+                } else if page.header.is_none() && next_page.header.is_some() {
+                    page.header = next_page.header;
+                }
+            }
+        }
+
+        if page.header.is_none() && page.tracks.is_empty() && page.shelves.is_empty() {
+            return Err("page_unavailable".into());
         }
 
         if kind == "artist" {
@@ -323,7 +388,10 @@ impl YtmClient {
             track.trim_metadata();
         }
 
-        if self.snapshot_epoch() == snapshot_epoch {
+        let should_cache = !page.tracks.is_empty()
+            || !page.shelves.is_empty()
+            || (page.header.is_some() && (!is_playlist_like || has_browse_shelf));
+        if self.snapshot_epoch() == snapshot_epoch && should_cache {
             if let Some(existing) = self.get_cached_page(&key) {
                 if existing.continuation.is_none() {
                     return Ok(existing);
@@ -493,7 +561,7 @@ impl YtmClient {
     ) -> Result<Value, String> {
         validate_innertube_request(endpoint, &body)?;
 
-        let target_playlist = invalidate_playlist.map(|p| p.strip_prefix("VL").unwrap_or(p));
+        let target_playlist = invalidate_playlist.map(strip_vl_prefix);
         if let Some(pl) = target_playlist {
             if !valid_id(pl) {
                 return Err("invalid playlist id".into());

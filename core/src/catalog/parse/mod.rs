@@ -7,6 +7,7 @@
 //! Malformed or unrecognized renderers are skipped rather than failing an entire page.
 
 mod browse;
+mod header;
 mod items;
 mod lyrics;
 mod navigation;
@@ -20,16 +21,17 @@ mod tests_pages;
 #[cfg(test)]
 mod tests_playlists;
 
+pub(crate) use browse::is_suggestions_shelf;
 pub use browse::{artist_songs_playlist, history, page, page_shape};
 pub use items::{list_item, multi_row, two_row};
 pub use lyrics::{lyrics_browse_id, lyrics_plain, lyrics_timed, pick_clip, played, Played};
 #[cfg(test)]
 pub use lyrics::video_counterpart;
-pub use navigation::{find_all, fix_comma_spacing, is_stat};
+pub use navigation::{find_all, fix_comma_spacing, is_stat, sanitize_unicode_spaces};
 #[cfg(test)]
 pub use playlist::extract_playlist_continuation_ids_into;
 pub use playlist::{
     choices_shape, extract_playlist_continuation_into, parse_stats_track_count, playlist_choices,
-    playlist_order,
+    playlist_order, playlist_panel_page,
 };
 pub use search::{search, suggestions};

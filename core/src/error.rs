@@ -50,7 +50,7 @@ pub enum CoreError {
     Storage(String),
 }
 
-const BANNED_JARGON_SUBSTRINGS: &[&str] = &[
+pub(crate) const BANNED_JARGON_SUBSTRINGS: &[&str] = &[
     ".seao",
     "chacha20",
     "poly1305",
@@ -77,6 +77,18 @@ const BANNED_JARGON_SUBSTRINGS: &[&str] = &[
     "ciphertext",
     "js_solver",
     "smart flow",
+    "os error",
+    "failed to fill whole buffer",
+    "unexpected end of file",
+    "permission denied",
+    "no such file or directory",
+    "is a directory",
+    "taste profile",
+    "read-only file system",
+    "no space left on device",
+    "broken pipe",
+    "cannot find the file",
+    "access is denied",
 ];
 
 fn contains_filesystem_path(raw: &str) -> bool {
@@ -101,7 +113,7 @@ fn contains_filesystem_path(raw: &str) -> bool {
     })
 }
 
-fn contains_jargon_or_sentinel(raw: &str) -> bool {
+pub(crate) fn contains_jargon_or_sentinel(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return true;
@@ -183,7 +195,15 @@ impl CoreError {
                 }
             }
             CoreErrorKind::InvalidInput => {
-                if lower.contains("invite code") || lower.contains("9-character") {
+                if lower.contains("not available on this device") {
+                    "Cette fonctionnalité n'est pas disponible sur cet appareil.".into()
+                } else if lower.contains("sign-in was cancelled") {
+                    "La connexion a été annulée.".into()
+                } else if lower.contains("sign-in window was closed") {
+                    "La fenêtre de connexion a été fermée avant la fin.".into()
+                } else if lower.contains("no ready update") {
+                    "Aucune mise à jour prête à être installée.".into()
+                } else if lower.contains("invite code") || lower.contains("9-character") {
                     "Code d'invitation invalide. Vérifiez les 9 caractères et réessayez.".into()
                 } else if lower.contains("pairing code") || lower.contains("6-character") {
                     "Code d'association invalide. Vérifiez les 6 caractères et réessayez.".into()
@@ -194,15 +214,34 @@ impl CoreError {
                 }
             }
             CoreErrorKind::Network => {
-                if lower.contains("last.fm") {
+                if lower.contains("sign-in timed out") {
+                    "La connexion a expiré. Veuillez réessayer.".into()
+                } else if lower.contains("check for updates") {
+                    "Impossible de vérifier les mises à jour. Vérifiez votre connexion internet.".into()
+                } else if lower.contains("last.fm") {
                     "Impossible de joindre Last.fm. Vérifiez votre connexion internet.".into()
                 } else {
                     "Connexion indisponible. Vérifiez votre accès à internet et réessayez.".into()
                 }
             }
             CoreErrorKind::ServiceUnavailable => {
-                if lower.contains("last.fm") {
+                if lower.contains("no compatible web browser")
+                    || lower.contains("no supported browser")
+                {
+                    "Aucun navigateur compatible n'a été détecté sur cet appareil.".into()
+                } else if lower.contains("unable to complete sign-in") {
+                    "Impossible de finaliser la connexion avec votre navigateur. Veuillez réessayer."
+                        .into()
+                } else if lower.contains("verify the update") {
+                    "Impossible de vérifier la mise à jour. Veuillez réessayer plus tard.".into()
+                } else if lower.contains("start the update") {
+                    "Impossible de lancer l'installation de la mise à jour.".into()
+                } else if lower.contains("no ready update") {
+                    "Aucune mise à jour prête à être installée.".into()
+                } else if lower.contains("last.fm") {
                     "La connexion Last.fm est momentanément indisponible.".into()
+                } else if lower.contains("this content is unavailable") {
+                    "Ce contenu est indisponible pour le moment.".into()
                 } else {
                     "Le service est momentanément indisponible. Veuillez réessayer dans un instant.".into()
                 }
@@ -219,7 +258,11 @@ impl CoreError {
                 }
             }
             CoreErrorKind::Storage => {
-                "Impossible d'accéder aux fichiers enregistrés sur cet appareil.".into()
+                if lower.contains("downloaded") || lower.contains("download it again") {
+                    "Impossible d'ouvrir ce titre hors ligne. Veuillez le retélécharger.".into()
+                } else {
+                    "Impossible d'accéder aux fichiers enregistrés sur cet appareil.".into()
+                }
             }
         }
     }
@@ -269,6 +312,40 @@ impl CoreError {
         {
             return Self::PlaybackUnavailable("This track is unavailable right now.".into());
         }
+        if lower.contains("account_mismatch")
+            || lower.contains("chunk_authentication_failed")
+            || lower.contains("invalid_magic")
+            || lower.contains("invalid_payload_length")
+            || lower.contains("invalid_header_reserved")
+            || lower.contains("invalid_chunk_size")
+            || lower.contains("invalid_chunk_index")
+            || lower.contains("payload_too_large")
+            || lower.contains("unreadable")
+            || lower == "not_found"
+            || lower.contains("failed to fill whole buffer")
+            || lower.contains("unexpected end of file")
+            || lower.contains("downloaded track could not be opened")
+        {
+            return Self::Storage(
+                "This downloaded track could not be opened. Please download it again.".into(),
+            );
+        }
+        if lower.contains("(os error ")
+            || lower.contains("os error")
+            || lower.contains("no such file or directory")
+            || lower.contains("permission denied")
+            || lower.contains("is a directory")
+            || lower.contains("broken pipe")
+            || lower.contains("read-only file system")
+            || lower.contains("no space left on device")
+            || lower.contains("taste profile")
+            || lower.contains("file not found")
+            || lower.contains("cannot find the file")
+            || lower.contains("access is denied")
+            || lower.contains("unable to access saved files")
+        {
+            return Self::Storage("Unable to access saved files on this device.".into());
+        }
         if lower.starts_with("invalid")
             || lower.contains("blocked_stream_host")
             || lower.contains("blocked_cover_host")
@@ -286,6 +363,9 @@ impl CoreError {
             };
             return Self::InvalidInput(clean);
         }
+        if lower == "page_unavailable" || lower.contains("this content is unavailable") {
+            return Self::ServiceUnavailable("This content is unavailable right now.".into());
+        }
         if lower == "service_unavailable"
             || lower == "rate_limited"
             || lower.contains("playlist_snapshot_")
@@ -293,17 +373,6 @@ impl CoreError {
         {
             return Self::ServiceUnavailable(
                 "Service is temporarily unavailable. Please try again shortly.".into(),
-            );
-        }
-        if lower.contains("account_mismatch")
-            || lower.contains("chunk_authentication_failed")
-            || lower.contains("invalid_magic")
-            || lower.contains("invalid_payload_length")
-            || lower.contains("unreadable")
-            || lower == "not_found"
-        {
-            return Self::Storage(
-                "This downloaded track could not be opened. Please download it again.".into(),
             );
         }
         if lower.contains("network")
@@ -470,108 +539,5 @@ impl From<SolverError> for CoreError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ffi::FfiCoreError;
-
-    fn assert_zero_jargon(msg: &str) {
-        assert!(!msg.trim().is_empty(), "error message must not be empty");
-        assert!(
-            !contains_jargon_or_sentinel(msg),
-            "consumer error leaked technical jargon or path: {msg:?}"
-        );
-    }
-
-    #[test]
-    fn every_core_and_ffi_error_variant_produces_zero_jargon_consumer_copy() {
-        let samples: Vec<String> = vec![
-            AuthError::SignInRequired.to_string(),
-            AuthError::PremiumRequired.to_string(),
-            AuthError::InvalidCredentials("SAPISID missing".into()).to_string(),
-            AuthError::AuthRejected.to_string(),
-            AuthError::Network("tokio dns timeout".into()).to_string(),
-            AccountGuardError::InvalidCredentials("cookie".into()).to_string(),
-            AccountGuardError::VerificationFailed("401".into()).to_string(),
-            AccountGuardError::InvalidVerifiedProfile("account_id").to_string(),
-            AccountGuardError::StaleEpoch { expected: 1, actual: 2 }.to_string(),
-            AccountGuardError::Io("/tmp/Seaow/Music/identity.json permission denied".into()).to_string(),
-            LastFmError::InvalidParams("api_sig".into()).to_string(),
-            LastFmError::MissingCredentials("api_key").to_string(),
-            LastFmError::Api { code: 4, message: "Invalid authentication token".into(), transient: false }.to_string(),
-            LastFmError::HttpStatus(503).to_string(),
-            LastFmError::Network("broken pipe".into()).to_string(),
-            LastFmError::InvalidResponse("EOF at line 1".into()).to_string(),
-            TogetherCryptoError::InvalidRoomId("r".into()).to_string(),
-            TogetherCryptoError::InvalidSenderId("s".into()).to_string(),
-            TogetherCryptoError::InvalidRoomCode.to_string(),
-            TogetherCryptoError::InvalidRelayOrigin("ws://evil".into()).to_string(),
-            TogetherCryptoError::InvalidKeyMaterial("hkdf").to_string(),
-            TogetherCryptoError::InvalidSequence { sender_id: "p".into(), seq: 1, last_seen: Some(1) }.to_string(),
-            TogetherCryptoError::MalformedEnvelope("magic").to_string(),
-            TogetherCryptoError::FrameTooLarge { len: 70000, max: 65536 }.to_string(),
-            TogetherCryptoError::AuthenticationFailed.to_string(),
-            TogetherCryptoError::InvalidPayload("json".into()).to_string(),
-            TogetherCryptoError::RngFailure.to_string(),
-            ConnectProtocolError::InvalidIdentifier("id".into()).to_string(),
-            ConnectProtocolError::EmptyDeviceName.to_string(),
-            ConnectProtocolError::InvalidCommand { command: "x".into(), reason: "y".into() }.to_string(),
-            ConnectProtocolError::UnknownPeer("p".into()).to_string(),
-            ConnectProtocolError::PeerOffline("p".into()).to_string(),
-            ConnectProtocolError::Json("eof".into()).to_string(),
-            ConnectTransportError::InvalidInput("tok".into()).to_string(),
-            ConnectTransportError::Unauthorized.to_string(),
-            ConnectTransportError::RateLimited { retry_after_secs: 5 }.to_string(),
-            ConnectTransportError::HttpStatus { status: 502, error: "bad_gateway".into() }.to_string(),
-            ConnectTransportError::Network("websocket".into()).to_string(),
-            ConnectTransportError::Json("json".into()).to_string(),
-            CdpLoginError::Cancelled.to_string(),
-            CdpLoginError::BrowserClosed.to_string(),
-            CdpLoginError::Timeout.to_string(),
-            CdpLoginError::Protocol("cdp ws".into()).to_string(),
-            SolverError::EngineDisabled.to_string(),
-            SolverError::InvalidInput("js".into()).to_string(),
-            SolverError::UnknownPlayer("p1".into()).to_string(),
-            SolverError::InvalidPlayerScript("oxc".into()).to_string(),
-            SolverError::MissingChallengeFunction { player_id: "p1".into(), kind: "sig" }.to_string(),
-            SolverError::ExecutionFailed { kind: "n", reason: "rquickjs".into() }.to_string(),
-        ];
-
-        for msg in &samples {
-            assert_zero_jargon(msg);
-        }
-
-        let raw_inputs = [
-            "WEB_REMIX: signed out; ANDROID_VR: signed out",
-            "chunk_authentication_failed",
-            "account_mismatch",
-            "service_unavailable",
-            "blocked_stream_host",
-            "in-process JavaScript challenge solver (`rquickjs` / `oxc`) failed",
-            "AES-256-GCM / ChaCha20-Poly1305 .seao v2 failure at /home/user/.local/share/Seaow/Music/offline/abc.seao",
-            "I/O failure at C:\\Users\\Alice\\AppData\\Local\\Seaow\\Music\\taste.json",
-        ];
-        for raw in raw_inputs {
-            let core_err = CoreError::from_raw_message(raw);
-            assert_zero_jargon(core_err.message());
-            assert_zero_jargon(&core_err.user_message("en"));
-            assert_zero_jargon(&core_err.user_message("fr"));
-            let ffi_err = FfiCoreError::from(core_err);
-            assert_zero_jargon(&ffi_err.to_string());
-        }
-    }
-
-    #[test]
-    fn lastfm_error_codes_map_to_localized_consumer_messages() {
-        let bad_login = CoreError::from(LastFmError::Api {
-            code: 4,
-            message: "Authentication Failed".into(),
-            transient: false,
-        });
-        assert_eq!(bad_login.kind(), CoreErrorKind::InvalidCredentials);
-        assert_eq!(bad_login.user_message("fr"), "Identifiants Last.fm incorrects.");
-        assert_eq!(
-            bad_login.user_message("en"),
-            "Incorrect Last.fm username or password."
-        );
-    }
-}
+#[path = "error_tests.rs"]
+mod tests;

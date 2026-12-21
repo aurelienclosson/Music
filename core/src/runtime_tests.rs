@@ -234,3 +234,266 @@ async fn runtime_account_switch_flushes_cache_resets_resolver_and_purges_old_vau
 
     let _ = fs::remove_dir_all(local_dir.parent().unwrap());
 }
+
+#[test]
+fn offline_collection_title_never_persists_or_serves_raw_youtube_ids() {
+    use crate::offline::manager::{OfflineCollectionRecord, OfflineManager};
+    use crate::offline::resolve_safe_collection_title;
+
+    assert_eq!(
+        resolve_safe_collection_title(Some("PLCsHQTaZQCjA"), None, None, "playlist", "PLCsHQTaZQCjA"),
+        "Playlist"
+    );
+    assert_eq!(
+        resolve_safe_collection_title(Some("VLPLCsHQTaZQCjA"), Some("Road Trip"), None, "playlist", "PLCsHQTaZQCjA"),
+        "Road Trip"
+    );
+    assert_eq!(
+        resolve_safe_collection_title(Some("OLAK5uy_1234567890"), None, Some("Discovery"), "album", "OLAK5uy_1234567890"),
+        "Discovery"
+    );
+    assert_eq!(
+        resolve_safe_collection_title(Some("MPREb_1234567890"), None, None, "album", "MPREb_1234567890"),
+        "Album"
+    );
+    assert_eq!(
+        resolve_safe_collection_title(Some("MPSP1234567890"), None, None, "podcast", "MPSP1234567890"),
+        "Podcast"
+    );
+    assert_eq!(
+        resolve_safe_collection_title(Some("RDAMVMdQw4w9WgXcQ"), None, None, "playlist", "RDAMVMdQw4w9WgXcQ"),
+        "Playlist"
+    );
+
+    // Human titles starting with PL/RD/LL/OLAK/MPSP/UU must NEVER be mangled.
+    for (title, kind, id) in [
+        ("PLANET HER", "album", "MPREb_doja"),
+        ("PLASTIC BEACH", "album", "MPREb_gorillaz"),
+        ("PLayer One", "playlist", "PLabc1234567"),
+        ("PLanet Earth", "playlist", "PLabc1234567"),
+        ("PLAYLIST 2026", "playlist", "PLabc1234567"),
+        ("PLUIE D'AUTOMNE", "playlist", "PLabc1234567"),
+        ("PLAYGROUND", "album", "MPREb_12345"),
+        ("RDV au soleil", "playlist", "PLabc1234567"),
+        ("LL Cool J Hits", "playlist", "PLabc1234567"),
+        ("OLAK Summer Vibes", "playlist", "PLabc1234567"),
+        ("MPSP Fan Show", "podcast", "MPSP1234567"),
+        ("UUU Symphony", "playlist", "PLabc1234567"),
+    ] {
+        assert_eq!(
+            resolve_safe_collection_title(Some(title), None, None, kind, id),
+            title,
+            "human title {title:?} must stay intact"
+        );
+    }
+
+    // Fresh upsert_collection refuses to persist raw IDs to disk or serve them via snapshot()/page().
+    let (local_dir, _) = temp_dirs("heal-title");
+    let offline_dir = local_dir.join("offline");
+    let mgr = OfflineManager::new(offline_dir.clone());
+    for (id, kind, raw_title, expected) in [
+        ("VLVLPLCsHQTaZQCjA", "playlist", "PLCsHQTaZQCjA", "Playlist"),
+        ("OLAK5uy_test", "album", "OLAK5uy_test", "Album"),
+        ("RDAMVMtest", "playlist", "RDAMVMtest", "Playlist"),
+        ("MPREb_test", "album", "MPREb_test", "Album"),
+        ("MPSPtest", "podcast", "MPSPtest", "Podcast"),
+        ("PLhuman001", "playlist", "PLayer One", "PLayer One"),
+    ] {
+        mgr.upsert_collection(OfflineCollectionRecord {
+            id: id.into(),
+            kind: kind.into(),
+            title: raw_title.into(),
+            subtitle: String::new(),
+            artist: String::new(),
+            artist_id: None,
+            description: String::new(),
+            cover: None,
+            cover_hash: None,
+            track_ids: Vec::new(),
+            downloaded_at: 1_760_000_000,
+            source_complete: true,
+            last_synced_at: None,
+        })
+        .unwrap();
+        let page = mgr.collection_page(kind, id).expect("offline collection page");
+        assert_eq!(page.header.unwrap().title, expected);
+    }
+
+    let snap = mgr.snapshot();
+    assert_eq!(
+        snap.collections.iter().find(|c| c.id == "PLCsHQTaZQCjA").unwrap().title,
+        "Playlist"
+    );
+    assert_eq!(
+        snap.collections.iter().find(|c| c.id == "PLhuman001").unwrap().title,
+        "PLayer One"
+    );
+    let persisted: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(offline_dir.join("index.json")).unwrap()).unwrap();
+    let persisted_pl = persisted["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "PLCsHQTaZQCjA")
+        .unwrap();
+    assert_eq!(persisted_pl["title"], "Playlist");
+    drop(mgr);
+
+    // Pre-existing legacy index.json with raw IDs heals on cold reload in snapshot(), page(), & disk.
+    let legacy_index = json!({
+        "tracks": [],
+        "collections": [
+            {
+                "id": "VLPLCsHQTaZQCjA",
+                "kind": "playlist",
+                "title": "VLPLCsHQTaZQCjA",
+                "trackIds": [],
+                "downloadedAt": 1_760_000_000u64,
+                "sourceComplete": true
+            },
+            {
+                "id": "MPREb_doja",
+                "kind": "album",
+                "title": "PLANET HER",
+                "trackIds": [],
+                "downloadedAt": 1_760_000_001u64,
+                "sourceComplete": true
+            }
+        ],
+        "standaloneTrackIds": []
+    });
+    fs::write(offline_dir.join("index.json"), legacy_index.to_string()).unwrap();
+
+    let reloaded = OfflineManager::new(offline_dir.clone());
+    let reloaded_snap = reloaded.snapshot();
+    assert_eq!(
+        reloaded_snap
+            .collections
+            .iter()
+            .find(|c| c.id == "PLCsHQTaZQCjA")
+            .unwrap()
+            .title,
+        "Playlist"
+    );
+    assert_eq!(
+        reloaded_snap
+            .collections
+            .iter()
+            .find(|c| c.id == "MPREb_doja")
+            .unwrap()
+            .title,
+        "PLANET HER"
+    );
+    assert_eq!(
+        reloaded
+            .collection_page("playlist", "PLCsHQTaZQCjA")
+            .unwrap()
+            .header
+            .unwrap()
+            .title,
+        "Playlist"
+    );
+    let healed_disk: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(offline_dir.join("index.json")).unwrap()).unwrap();
+    assert_eq!(
+        healed_disk["collections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "PLCsHQTaZQCjA")
+            .unwrap()["title"],
+        "Playlist"
+    );
+
+    let _ = fs::remove_dir_all(local_dir.parent().unwrap());
+}
+
+#[tokio::test]
+async fn runtime_page_falls_back_to_offline_collection_when_online_returns_empty_and_clean_error_on_miss() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::error::contains_jargon_or_sentinel;
+    use crate::offline::manager::OfflineCollectionRecord;
+    use crate::ytm::{AnonymousAuthProvider, YtmClient};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let body = json!({
+            "responseContext": {},
+            "microformat": { "microformatDataRenderer": { "noindex": true } }
+        })
+        .to_string();
+        for stream in listener.incoming().take(4) {
+            let Ok(mut stream) = stream else { break };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let (local_dir, config_dir) = temp_dirs("page-fallback");
+    let base_rt = SeaowRuntime::open(local_dir.clone(), config_dir.clone()).expect("open runtime");
+    let mock_url = format!("http://{addr}");
+    let mock_ytm = Arc::new(YtmClient::with_endpoints(
+        Arc::new(AnonymousAuthProvider),
+        &mock_url,
+        &mock_url,
+        &mock_url,
+    ));
+    let rt = SeaowRuntime {
+        auth: Arc::clone(&base_rt.auth),
+        ytm: mock_ytm,
+        resolver: Arc::clone(&base_rt.resolver),
+        offline: Arc::clone(&base_rt.offline),
+        taste: Arc::clone(&base_rt.taste),
+        connect: Arc::clone(&base_rt.connect),
+        lastfm: Arc::clone(&base_rt.lastfm),
+        lastfm_session: Arc::clone(&base_rt.lastfm_session),
+        local_dir: base_rt.local_dir.clone(),
+        config_dir: base_rt.config_dir.clone(),
+        offline_dir: base_rt.offline_dir.clone(),
+    };
+
+    // Without offline copy: returns clean zero-jargon consumer error (never "not_found" storage copy).
+    let err = rt.page("playlist", "PLCsHQTaZQCjA", "fr").await.unwrap_err();
+    assert!(!contains_jargon_or_sentinel(&err), "error leaked jargon: {err:?}");
+    assert_eq!(err, "This content is unavailable right now.");
+
+    // Once saved offline: transparently falls back to offline collection with clean title.
+    rt.offline
+        .upsert_collection(OfflineCollectionRecord {
+            id: "PLCsHQTaZQCjA".into(),
+            kind: "playlist".into(),
+            title: "My Offline Mix".into(),
+            subtitle: String::new(),
+            artist: String::new(),
+            artist_id: None,
+            description: String::new(),
+            cover: None,
+            cover_hash: None,
+            track_ids: Vec::new(),
+            downloaded_at: 1_760_000_000,
+            source_complete: true,
+            last_synced_at: None,
+        })
+        .unwrap();
+
+    let fallback = rt
+        .page("playlist", "VLPLCsHQTaZQCjA", "fr")
+        .await
+        .expect("should fall back to offline collection");
+    assert_eq!(fallback.header.unwrap().title, "My Offline Mix");
+
+    let _ = server.join();
+    let _ = fs::remove_dir_all(local_dir.parent().unwrap());
+}
+

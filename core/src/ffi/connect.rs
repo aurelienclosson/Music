@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::connect::{
@@ -71,7 +72,8 @@ impl From<FfiTogetherSenderRole> for TogetherSenderRole {
 }
 
 /// Derived Listen Together room parameters stretched via 210,000-iteration `PBKDF2-HMAC-SHA256`.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiTogetherDerivedRoom {
     pub canonical_code: String,
     pub relay_server: String,
@@ -197,7 +199,8 @@ pub struct FfiAccountCommitResult {
 }
 
 /// Outcome of an atomic sign-out across UniFFI.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiSignOutResult {
     pub previous_account_id: Option<String>,
     pub session_epoch: u64,

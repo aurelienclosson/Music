@@ -20,6 +20,8 @@ pub mod audio;
 pub mod auth;
 pub mod catalog;
 pub mod connect;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub mod desktop;
 pub mod error;
 pub mod ffi;
 pub mod library;

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::catalog::model::Page;
 
-use super::client::YtmClient;
+use super::client::{strip_vl_prefix, YtmClient};
 
 /// Browsable pages stay cached in memory for 4 minutes unless explicitly invalidated.
 pub const PAGE_CACHE_TTL: Duration = Duration::from_secs(4 * 60);
@@ -182,7 +182,7 @@ impl YtmClient {
     /// languages), plus library browse pages, and bumps `playlist_snapshot_epoch`.
     pub fn invalidate_playlist(&self, playlist_id: &str) {
         self.playlist_snapshot_epoch.fetch_add(1, Ordering::AcqRel);
-        let bare = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let bare = strip_vl_prefix(playlist_id);
         let prefix1 = format!("page:playlist:{bare}:");
         let prefix2 = format!("page:playlist:VL{bare}:");
         if let Ok(mut state) = self.page_cache.lock() {

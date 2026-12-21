@@ -7,6 +7,7 @@
 use std::{fs::File, path::Path};
 
 use hkdf::Hkdf;
+use serde::Serialize;
 use sha2::Sha256;
 
 use crate::offline::seao;
@@ -61,7 +62,8 @@ pub struct FfiHttpByteRange {
 }
 
 /// Normalized 544x544 cover artwork URL and deduplicated 24-character SHA-256 hex hash.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiNormalizedCover {
     pub fetch_url: String,
     pub hash: String,

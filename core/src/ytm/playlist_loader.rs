@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 use crate::catalog::model::{Entry, Header, Kind, Page};
 use crate::catalog::parse;
 
-use super::client::{valid_id, valid_token, YtmClient};
+use super::browse::{has_real_browse_shelf, is_playlist_like_id};
+use super::client::{page_browse_id, strip_vl_prefix, valid_id, valid_token, YtmClient};
 
 /// Maximum tracks supported for a single playlist (YouTube's hard cap).
 pub const PLAYLIST_MAX_TRACKS: usize = 10_000;
@@ -61,7 +62,7 @@ impl YtmClient {
         lang: &str,
         cancel_id: Option<String>,
     ) -> Result<Page, String> {
-        let playlist = playlist.strip_prefix("VL").unwrap_or(playlist);
+        let playlist = strip_vl_prefix(playlist);
         if !valid_id(playlist) {
             return Err("invalid id".into());
         }
@@ -117,14 +118,10 @@ impl YtmClient {
             }
         }
 
-        let browse_id = if playlist.starts_with("MPSP") {
-            playlist.to_owned()
-        } else {
-            format!("VL{playlist}")
-        };
+        let browse_id = page_browse_id("playlist", playlist)?;
 
-        let mut page = if let Some(cached) = cached_page {
-            cached
+        let (mut page, had_browse_shelf) = if let Some(cached) = cached_page {
+            (cached, true)
         } else {
             let first = match cancel_handle {
                 Some(ref ch) => tokio::select! {
@@ -140,7 +137,49 @@ impl YtmClient {
                         .await?
                 }
             };
-            parse::page(&first)
+            let mut parsed = parse::page(&first);
+            let is_playlist_like = is_playlist_like_id("playlist", playlist);
+            let has_browse_shelf = has_real_browse_shelf(&first);
+            if is_playlist_like
+                && parsed.tracks.is_empty()
+                && parsed.shelves.is_empty()
+                && (parsed.header.is_none() || !has_browse_shelf)
+            {
+                let next_res = match cancel_handle {
+                    Some(ref ch) => tokio::select! {
+                        biased;
+                        _ = ch.cancelled() => {
+                            log::info!("playlist VL{playlist} next fallback cancelled");
+                            return Err("aborted".into());
+                        }
+                        res = self.call(
+                            "next",
+                            json!({"playlistId": playlist, "isAudioOnly": true}),
+                            lang,
+                        ) => res,
+                    },
+                    None => {
+                        self.call(
+                            "next",
+                            json!({"playlistId": playlist, "isAudioOnly": true}),
+                            lang,
+                        )
+                        .await
+                    }
+                };
+                if let Ok(next_raw) = next_res {
+                    let next_page = parse::playlist_panel_page(&next_raw);
+                    if !next_page.tracks.is_empty() {
+                        parsed.tracks = next_page.tracks;
+                        if parsed.header.is_none() {
+                            parsed.header = next_page.header;
+                        }
+                    } else if parsed.header.is_none() && next_page.header.is_some() {
+                        parsed.header = next_page.header;
+                    }
+                }
+            }
+            (parsed, has_browse_shelf)
         };
 
         let page_header = page.header.clone();
@@ -177,7 +216,12 @@ impl YtmClient {
                 continuation: None,
                 songs_playlist_id: None,
             };
-            self.set_cached_page_if_epoch(cache_key, full_page.clone(), snapshot_epoch);
+            let should_cache = !full_page.tracks.is_empty()
+                || !full_page.shelves.is_empty()
+                || (full_page.header.is_some() && had_browse_shelf);
+            if should_cache {
+                self.set_cached_page_if_epoch(cache_key, full_page.clone(), snapshot_epoch);
+            }
             return Ok(full_page);
         }
 
@@ -287,7 +331,12 @@ impl YtmClient {
             songs_playlist_id: None,
         };
 
-        self.set_cached_page_if_epoch(cache_key, full_page.clone(), snapshot_epoch);
+        let should_cache = !full_page.tracks.is_empty()
+            || !full_page.shelves.is_empty()
+            || (full_page.header.is_some() && had_browse_shelf);
+        if should_cache {
+            self.set_cached_page_if_epoch(cache_key, full_page.clone(), snapshot_epoch);
+        }
         Ok(full_page)
     }
 

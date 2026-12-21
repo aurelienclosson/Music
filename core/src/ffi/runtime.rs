@@ -4,8 +4,9 @@
 //! Social, Connect, Listen Together, Last.fm, and Taste extension methods are implemented in
 //! [`super::runtime_social`] and [`super::runtime_taste`] so every file stays well below 700 LOC.
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::catalog::model::Entry;
 use crate::runtime::SeaowRuntime;
@@ -20,17 +21,139 @@ use super::runtime_types::{
 };
 use super::runtime_ws::{ConnectWsSlot, TogetherWsSlot};
 
-/// Stateful UniFFI runtime bridging Native Android Kotlin directly to `seaowcore::SeaowRuntime`.
+type RegistryKey = (PathBuf, PathBuf);
+
+static RUNTIME_REGISTRY: OnceLock<Mutex<HashMap<RegistryKey, Weak<FfiSeaowRuntime>>>> =
+    OnceLock::new();
+
+fn runtime_registry() -> &'static Mutex<HashMap<RegistryKey, Weak<FfiSeaowRuntime>>> {
+    RUNTIME_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut rooted = false;
+    let mut normal_depth: usize = 0;
+
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(prefix) => {
+                out.push(prefix.as_os_str());
+                rooted = true;
+            }
+            Component::RootDir => {
+                out.push(comp.as_os_str());
+                rooted = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normal_depth > 0 {
+                    out.pop();
+                    normal_depth -= 1;
+                } else if !rooted {
+                    out.push(comp.as_os_str());
+                }
+            }
+            Component::Normal(seg) => {
+                out.push(seg);
+                normal_depth += 1;
+            }
+        }
+    }
+
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn finalize_registry_key(path: PathBuf) -> PathBuf {
+    path
+}
+
+#[cfg(windows)]
+fn finalize_registry_key(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    let stripped = if text.len() >= 6 && text.starts_with(r"\\?\") && text.as_bytes()[5] == b':' {
+        &text[4..]
+    } else {
+        text.as_ref()
+    };
+    PathBuf::from(stripped.to_lowercase())
+}
+
+/// Normalizes a storage path into a deterministic process-wide registry key by resolving
+/// existing prefix components (preserving POSIX symlink + `..` semantics) and lexically collapsing
+/// any not-yet-created suffix segments.
+pub(crate) fn normalize_registry_path(raw: &str) -> PathBuf {
+    let raw_path = Path::new(raw);
+    let abs = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(raw_path)
+    } else {
+        raw_path.to_path_buf()
+    };
+
+    if let Ok(canon) = std::fs::canonicalize(&abs) {
+        return finalize_registry_key(canon);
+    }
+
+    let mut cur = PathBuf::new();
+    let mut existing_prefix = true;
+    for comp in abs.components() {
+        match comp {
+            Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
+            Component::RootDir => cur.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if existing_prefix {
+                    let candidate = cur.join("..");
+                    if let Ok(canon) = std::fs::canonicalize(&candidate) {
+                        cur = canon;
+                    } else {
+                        cur = lexical_normalize(&candidate);
+                        existing_prefix = false;
+                    }
+                } else {
+                    cur = lexical_normalize(&cur.join(".."));
+                }
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                if existing_prefix {
+                    if let Ok(canon) = std::fs::canonicalize(&cur) {
+                        cur = canon;
+                    } else {
+                        existing_prefix = false;
+                    }
+                }
+            }
+        }
+    }
+
+    if cur.as_os_str().is_empty() {
+        cur = lexical_normalize(&abs);
+    }
+    finalize_registry_key(cur)
+}
+
+/// Stateful UniFFI runtime bridging Native Android Kotlin and Flutter `dart:ffi` directly to
+/// `seaowcore::SeaowRuntime`.
 #[derive(uniffi::Object)]
 pub struct FfiSeaowRuntime {
-    tokio_rt: tokio::runtime::Runtime,
+    tokio_rt: Arc<tokio::runtime::Runtime>,
     runtime: Arc<SeaowRuntime>,
     connect_ws: Mutex<Option<ConnectWsSlot>>,
     together_ws: Mutex<Option<TogetherWsSlot>>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    desktop_audio: Arc<crate::desktop::audio::DesktopAudioController>,
 }
 
 impl Drop for FfiSeaowRuntime {
     fn drop(&mut self) {
+        // Never lock RUNTIME_REGISTRY inside Drop to prevent lock-inversion deadlocks.
         if let Some(slot) = self.connect_ws.lock().unwrap_or_else(|e| e.into_inner()).take() {
             slot.stop();
         }
@@ -49,6 +172,11 @@ impl FfiSeaowRuntime {
         &self.tokio_rt
     }
 
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn desktop_audio(&self) -> &Arc<crate::desktop::audio::DesktopAudioController> {
+        &self.desktop_audio
+    }
+
     pub(crate) fn connect_ws_slot(&self) -> &Mutex<Option<ConnectWsSlot>> {
         &self.connect_ws
     }
@@ -56,37 +184,86 @@ impl FfiSeaowRuntime {
     pub(crate) fn together_ws_slot(&self) -> &Mutex<Option<TogetherWsSlot>> {
         &self.together_ws
     }
+
+    #[cfg(test)]
+    pub(crate) fn registry_contains_key_for_test(local: &str, config: &str) -> bool {
+        let key = (
+            normalize_registry_path(local.trim()),
+            normalize_registry_path(config.trim()),
+        );
+        runtime_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&key)
+    }
 }
 
 #[uniffi::export]
 impl FfiSeaowRuntime {
-    /// Opens a persistent [`FfiSeaowRuntime`] rooted at `local_dir` and `config_dir`.
+    /// Opens or reuses a process-shared [`FfiSeaowRuntime`] rooted at `local_dir` and `config_dir`.
     #[uniffi::constructor]
     pub fn open(local_dir: String, config_dir: String) -> Result<Arc<Self>, FfiCoreError> {
         let local = local_dir.trim();
         let config = config_dir.trim();
-        if local.is_empty() || config.is_empty() {
+        if local.is_empty()
+            || config.is_empty()
+            || local.contains('\0')
+            || config.contains('\0')
+        {
             return Err(FfiCoreError::InvalidArgument {
                 reason: "Storage folder paths cannot be empty.".into(),
             });
         }
-        let tokio_rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(4)
-            .thread_name("seaow-core")
-            .enable_all()
-            .build()
-            .map_err(|_| FfiCoreError::Runtime {
-                reason: "Unable to start audio engine.".into(),
-            })?;
+
+        let mut registry = runtime_registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        registry.retain(|_, weak| weak.strong_count() > 0);
+
+        let pre_key = (
+            normalize_registry_path(local),
+            normalize_registry_path(config),
+        );
+        if let Some(existing) = registry.get(&pre_key).and_then(Weak::upgrade) {
+            return Ok(existing);
+        }
+
+        let tokio_rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(4)
+                .thread_name("seaow-core")
+                .enable_all()
+                .build()
+                .map_err(|_| FfiCoreError::Runtime {
+                    reason: "Unable to start audio engine.".into(),
+                })?,
+        );
         let runtime = SeaowRuntime::open(PathBuf::from(local), PathBuf::from(config))
             .map_err(map_string_err)?;
-        Ok(Arc::new(Self {
+
+        // Re-canonicalize now that both directories exist on disk so POSIX symlink + `..` paths
+        // always map to the exact same canonical key as subsequent opens.
+        let canonical_key = (
+            normalize_registry_path(local),
+            normalize_registry_path(config),
+        );
+        if let Some(existing) = registry.get(&canonical_key).and_then(Weak::upgrade) {
+            return Ok(existing);
+        }
+
+        let arc = Arc::new(Self {
             tokio_rt,
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            desktop_audio: crate::desktop::audio::DesktopAudioController::new_uninitialized(
+                Arc::clone(&runtime),
+            ),
             runtime,
             connect_ws: Mutex::new(None),
             together_ws: Mutex::new(None),
-        }))
+        });
+        registry.insert(canonical_key, Arc::downgrade(&arc));
+        Ok(arc)
     }
 
     // --- Authentication ---

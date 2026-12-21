@@ -33,14 +33,31 @@ pub(super) fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Normalizes Unicode narrow/non-breaking/thin/figure spaces into ASCII `' '` and strips
+/// zero-width spaces / BOM so bundled static fonts never render missing-glyph boxes.
+pub fn sanitize_unicode_spaces(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\u{202F}' | '\u{00A0}' | '\u{2009}' | '\u{200A}' | '\u{2007}' | '\u{2008}' => {
+                out.push(' ');
+            }
+            '\u{200B}' | '\u{FEFF}' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub(super) fn text(v: &Value) -> String {
     if let Some(s) = v.as_str() {
-        return s.to_owned();
+        return sanitize_unicode_spaces(s);
     }
     if let Some(s) = v.get("simpleText").and_then(Value::as_str) {
-        return s.to_owned();
+        return sanitize_unicode_spaces(s);
     }
-    runs(v).iter().map(run_text).collect()
+    let joined: String = runs(v).iter().map(run_text).collect();
+    sanitize_unicode_spaces(&joined)
 }
 
 pub(super) fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
@@ -182,7 +199,6 @@ pub(super) fn item_has_counterpart_clip(item: &Value) -> bool {
 
 /// What an endpoint opens or plays, with which id, and whether the endpoint itself is a video clip.
 fn classify_with_clip(n: Nav<'_>) -> Option<(Kind, String, bool)> {
-    let playlist = |id: &str| id.strip_prefix("VL").unwrap_or(id).to_owned();
     match n {
         Nav::Browse { id, page } if !id.is_empty() => {
             if (page.contains("NON_MUSIC_AUDIO") || id.starts_with("MPED"))
@@ -196,35 +212,37 @@ fn classify_with_clip(n: Nav<'_>) -> Option<(Kind, String, bool)> {
                     false,
                 ));
             }
-            let kind = if page.ends_with("_ALBUM") || id.starts_with("MPREb_") {
+            let had_vl = id.starts_with("VL");
+            let bare = crate::ytm::strip_vl_prefix(id);
+            if bare.is_empty() {
+                return None;
+            }
+            let kind = if page.ends_with("_ALBUM") || bare.starts_with("MPREb_") {
                 Kind::Album
             } else if page.ends_with("ARTIST") {
                 Kind::Artist
             } else if page.ends_with("USER_CHANNEL") {
                 Kind::Profile
-            } else if page.contains("PODCAST_SHOW") || id.starts_with("MPSP") {
+            } else if page.contains("PODCAST_SHOW") || bare.starts_with("MPSP") {
                 Kind::Podcast
             } else if page.ends_with("_PLAYLIST")
                 || page.contains("PLAYLIST")
-                || id.starts_with("VLPL")
-                || id.starts_with("PL")
-                || id.starts_with("VLLM")
-                || id.starts_with("VL")
-                || id == "LM"
+                || had_vl
+                || bare.starts_with("PL")
+                || bare.starts_with("OLAK")
+                || bare.starts_with("RD")
+                || matches!(bare, "LM" | "SE")
             {
                 Kind::Playlist
             } else {
                 Kind::Other
             };
-            Some((
-                kind,
-                if matches!(kind, Kind::Playlist | Kind::Podcast) {
-                    playlist(id)
-                } else {
-                    id.to_owned()
-                },
-                false,
-            ))
+            let resolved_id = if matches!(kind, Kind::Album | Kind::Playlist | Kind::Podcast) {
+                bare.to_owned()
+            } else {
+                id.to_owned()
+            };
+            Some((kind, resolved_id, false))
         }
         Nav::Watch {
             video,
@@ -240,7 +258,10 @@ fn classify_with_clip(n: Nav<'_>) -> Option<(Kind, String, bool)> {
             let is_clip = kind == Kind::Track && is_genuine_music_video_type(music_video_type);
             Some((kind, video.to_owned(), is_clip))
         }
-        Nav::Playlist(id) if !id.is_empty() => Some((Kind::Playlist, playlist(id), false)),
+        Nav::Playlist(id) if !id.is_empty() => {
+            let bare = crate::ytm::strip_vl_prefix(id);
+            (!bare.is_empty()).then(|| (Kind::Playlist, bare.to_owned(), false))
+        }
         _ => None,
     }
 }
@@ -340,8 +361,8 @@ pub fn fix_comma_spacing(s: &str) -> String {
 
 /// Fills in the artist(s) and the album from the links among `runs`.
 pub(super) fn credits<'a>(runs: impl IntoIterator<Item = &'a Value>, e: &mut Entry) {
-    let mut names: Vec<&str> = Vec::new();
-    let mut podcast_show: Option<(&str, &str)> = None;
+    let mut names: Vec<String> = Vec::new();
+    let mut podcast_show: Option<(String, &str)> = None;
     for run in runs {
         let Some(Nav::Browse { id, page }) = run.get("navigationEndpoint").map(nav) else {
             continue;
@@ -349,20 +370,24 @@ pub(super) fn credits<'a>(runs: impl IntoIterator<Item = &'a Value>, e: &mut Ent
         if page.ends_with("ARTIST") || page.ends_with("USER_CHANNEL") || id.starts_with("UC") {
             e.artist_id.get_or_insert_with(|| id.to_owned());
             if !e.artists.iter().any(|a| a.id == id) {
-                names.push(run_text(run));
-                e.artists.push(ArtistRef {
-                    name: fix_comma_spacing(run_text(run).trim()),
-                    id: id.to_owned(),
-                });
+                let sanitized = sanitize_unicode_spaces(run_text(run));
+                let trimmed = sanitized.trim();
+                if !trimmed.is_empty() {
+                    names.push(trimmed.to_owned());
+                    e.artists.push(ArtistRef {
+                        name: fix_comma_spacing(trimmed),
+                        id: id.to_owned(),
+                    });
+                }
             }
         } else if page.ends_with("_ALBUM") && e.album.is_empty() {
-            e.album = run_text(run).to_owned();
+            e.album = sanitize_unicode_spaces(run_text(run)).trim().to_owned();
             e.album_id = Some(id.to_owned());
         } else if page.contains("PODCAST_SHOW") || id.starts_with("MPSP") {
-            let show_name = run_text(run).trim();
+            let show_name = sanitize_unicode_spaces(run_text(run)).trim().to_owned();
             if !show_name.is_empty() {
                 if e.album.is_empty() {
-                    e.album = show_name.to_owned();
+                    e.album = show_name.clone();
                     e.album_id = Some(id.to_owned());
                 }
                 podcast_show.get_or_insert((show_name, id));
@@ -373,7 +398,7 @@ pub(super) fn credits<'a>(runs: impl IntoIterator<Item = &'a Value>, e: &mut Ent
         e.artist = fix_comma_spacing(&names.join(", "));
     } else if e.artist.is_empty() {
         if let Some((show_name, _)) = podcast_show {
-            e.artist = fix_comma_spacing(show_name);
+            e.artist = fix_comma_spacing(&show_name);
         }
     }
 }
@@ -474,8 +499,9 @@ pub(super) fn strip_label(rs: &[Value]) -> &[Value] {
 }
 
 pub(super) fn join_runs(rs: &[Value]) -> String {
-    let raw = rs.iter().map(run_text).collect::<String>().trim().to_owned();
-    fix_comma_spacing(&raw)
+    let joined: String = rs.iter().map(run_text).collect();
+    let cleaned = sanitize_unicode_spaces(&joined);
+    fix_comma_spacing(cleaned.trim())
 }
 
 /// Plain credits can occur without browse endpoints (notably in Quick picks). Only the first

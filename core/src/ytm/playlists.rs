@@ -20,7 +20,7 @@ use crate::catalog::model::{Entry, PlaylistChoice};
 use crate::catalog::parse;
 use crate::offline::seao::is_allowed_cover_mime;
 
-use super::client::{valid_id, YtmClient, ORIGIN};
+use super::client::{strip_vl_prefix, valid_id, YtmClient, ORIGIN};
 
 const MAX_PLAYLIST_COVER_BYTES: usize = 5 * 1024 * 1024;
 
@@ -235,7 +235,7 @@ impl YtmClient {
 
     /// Deletes a user playlist and invalidates both its playlist cache and library cache.
     pub async fn playlist_delete(&self, id: &str, lang: &str) -> Result<(), String> {
-        let playlist = id.strip_prefix("VL").unwrap_or(id);
+        let playlist = strip_vl_prefix(id);
         if !valid_id(playlist) {
             return Err("invalid id".into());
         }
@@ -281,7 +281,7 @@ impl YtmClient {
         set_video_id: Option<&str>,
         lang: &str,
     ) -> Result<(), String> {
-        let playlist = playlist.strip_prefix("VL").unwrap_or(playlist);
+        let playlist = strip_vl_prefix(playlist);
         if !valid_id(playlist) || !valid_id(video_id) {
             return Err("invalid id".into());
         }
@@ -414,7 +414,7 @@ impl YtmClient {
         ids: Vec<String>,
         lang: &str,
     ) -> Result<usize, String> {
-        let playlist = playlist.strip_prefix("VL").unwrap_or(playlist);
+        let playlist = strip_vl_prefix(playlist);
         if !valid_id(playlist) {
             return Err("invalid id".into());
         }
@@ -467,7 +467,7 @@ impl YtmClient {
         description: Option<&str>,
         lang: &str,
     ) -> Result<(), String> {
-        let playlist = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let playlist = strip_vl_prefix(playlist_id);
         let actions = build_playlist_update_actions(playlist, title, description)?;
         if actions.is_empty() {
             return Ok(());
@@ -504,7 +504,7 @@ impl YtmClient {
         image_data: Option<&str>,
         lang: &str,
     ) -> Result<(), String> {
-        let playlist = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let playlist = strip_vl_prefix(playlist_id);
         if !is_editable_user_playlist(playlist) {
             return Err("invalid id".into());
         }

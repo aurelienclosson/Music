@@ -6,6 +6,7 @@
 //! - Play-count subtitles on artist/album pages never overwrite the owner credit.
 //! - Navigation endpoints (never translated labels) determine [`FfiItemKind`].
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::catalog::{
@@ -188,7 +189,8 @@ impl From<SearchResults> for FfiSearchResults {
 }
 
 /// Single line of timed or plain lyrics matching [`crate::catalog::model::LyricLine`].
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiLyricsLine {
     pub text: String,
     pub start_ms: Option<u64>,

@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::catalog::model::{Entry, Kind, LyricLine, Lyrics};
 
 use super::navigation::{
-    find_all, find_key, is_genuine_music_video_type, parse_duration, text,
+    find_all, find_key, is_genuine_music_video_type, parse_duration, sanitize_unicode_spaces, text,
 };
 
 /// The browse id of the lyrics tab of a `next` answer (`MPLYt_…`), when the song has lyrics.
@@ -59,9 +59,14 @@ pub fn played(next: &Value) -> Option<Played> {
         .unwrap_or("");
     Some(Played {
         id: text_at(primary, "/videoId")?,
-        title: text_at(primary, "/title/runs/0/text").unwrap_or_default(),
-        artist: text_at(primary, "/longBylineText/runs/0/text").unwrap_or_default(),
+        title: text_at(primary, "/title/runs/0/text")
+            .map(|s| sanitize_unicode_spaces(&s))
+            .unwrap_or_default(),
+        artist: text_at(primary, "/longBylineText/runs/0/text")
+            .map(|s| sanitize_unicode_spaces(&s))
+            .unwrap_or_default(),
         seconds: text_at(primary, "/lengthText/runs/0/text")
+            .map(|s| sanitize_unicode_spaces(&s))
             .and_then(|s| parse_duration(&s))
             .unwrap_or(0),
         clip: is_genuine_music_video_type(kind),
@@ -188,7 +193,9 @@ pub fn lyrics_timed(v: &Value) -> Option<Lyrics> {
                 .and_then(|s| s.parse().ok())
                 .or_else(|| start.as_u64())?;
             Some(LyricLine {
-                text: line.get("lyricLine")?.as_str()?.trim().to_owned(),
+                text: sanitize_unicode_spaces(line.get("lyricLine")?.as_str()?)
+                    .trim()
+                    .to_owned(),
                 start_ms: Some(start_ms),
             })
         })
@@ -198,7 +205,7 @@ pub fn lyrics_timed(v: &Value) -> Option<Lyrics> {
     }
     let source = find_key(v, "sourceMessage")
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(sanitize_unicode_spaces);
     Some(Lyrics {
         lines,
         synced: true,

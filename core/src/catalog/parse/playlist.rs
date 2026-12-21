@@ -9,13 +9,17 @@
 
 use serde_json::Value;
 
-use crate::catalog::model::{Entry, Kind, PlaylistChoice};
+use crate::catalog::model::{Entry, Header, Kind, Page, PlaylistChoice};
 
 use super::browse::{continuation, main_list, token_from_shelf};
 use super::items::any_list_item;
 #[cfg(test)]
-use super::navigation::{main_target, runs};
-use super::navigation::{find_all, find_key, text};
+use super::navigation::main_target;
+use super::navigation::{
+    contains_str, cover, credits, find_all, find_key, is_genuine_music_video_type, is_valid_id,
+    item_has_counterpart_clip, join_runs, metadata_duration, parse_duration,
+    parse_episode_duration, plain_credit, runs, text, EXPLICIT,
+};
 
 /// Determines whether a playlist's tracks are returned `"newest-first"` or `"oldest-first"`
 /// by inspecting YouTube Music's `sortFilterSubMenuRenderer` on the playlist shelf.
@@ -260,4 +264,151 @@ pub fn playlist_choices(v: &Value) -> Vec<PlaylistChoice> {
             })
         })
         .collect()
+}
+
+fn playlist_panel_item(item: &Value) -> Option<Entry> {
+    let (primary, has_counterpart) = if let Some(wrapper) =
+        item.get("playlistPanelVideoWrapperRenderer")
+    {
+        (
+            wrapper.pointer("/primaryRenderer/playlistPanelVideoRenderer")?,
+            item_has_counterpart_clip(wrapper),
+        )
+    } else {
+        (item.get("playlistPanelVideoRenderer")?, false)
+    };
+
+    let video_id = primary
+        .get("videoId")
+        .or_else(|| primary.pointer("/navigationEndpoint/watchEndpoint/videoId"))
+        .and_then(Value::as_str)
+        .filter(|id| is_valid_id(id))?;
+
+    let music_video_type = primary
+        .pointer(
+            "/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType",
+        )
+        .or_else(|| find_key(primary, "musicVideoType"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    let kind = if music_video_type.contains("PODCAST_EPISODE")
+        || music_video_type.contains("NON_MUSIC_AUDIO")
+    {
+        Kind::Episode
+    } else {
+        Kind::Track
+    };
+
+    let has_video_clip =
+        kind == Kind::Track && (is_genuine_music_video_type(music_video_type) || has_counterpart);
+
+    let mut entry = Entry {
+        kind,
+        id: video_id.to_owned(),
+        title: primary
+            .get("title")
+            .map(text)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        cover: primary.get("thumbnail").and_then(cover),
+        explicit: primary
+            .get("badges")
+            .is_some_and(|b| contains_str(b, EXPLICIT)),
+        set_video_id: primary
+            .get("playlistSetVideoId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 128 && s.bytes().all(|b| b.is_ascii_graphic()))
+            .map(str::to_owned),
+        has_video_clip,
+        ..Entry::default()
+    };
+
+    let long_runs = primary.get("longBylineText").map(runs).unwrap_or(&[]);
+    let short_runs = primary.get("shortBylineText").map(runs).unwrap_or(&[]);
+    let sub_runs = if !long_runs.is_empty() {
+        long_runs
+    } else {
+        short_runs
+    };
+    credits(sub_runs, &mut entry);
+    entry.subtitle = join_runs(sub_runs);
+    if entry.artist.is_empty() {
+        let short_joined = join_runs(short_runs);
+        if let Some(artist) = plain_credit(&short_joined, &entry)
+            .or_else(|| plain_credit(&entry.subtitle, &entry))
+        {
+            entry.artist = artist;
+        }
+    }
+
+    let length_text = primary.get("lengthText").map(text).unwrap_or_default();
+    let length_trimmed = length_text.trim();
+    entry.duration = (if kind == Kind::Episode {
+        parse_episode_duration(length_trimmed)
+    } else {
+        parse_duration(length_trimmed)
+    })
+    .or_else(|| metadata_duration(&entry.subtitle, kind))
+    .unwrap_or(0);
+
+    Some(entry)
+}
+
+/// Parses an InnerTube `next` `playlistPanelRenderer` payload into a [`Page`].
+///
+/// Intentionally sets `continuation: None` because `/next` panel continuation tokens are
+/// incompatible with `/browse?ctoken=...` continuations.
+pub fn playlist_panel_page(v: &Value) -> Page {
+    let Some(panel) = find_key(v, "playlistPanelRenderer") else {
+        return Page::default();
+    };
+    let tracks: Vec<Entry> = panel
+        .get("contents")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(playlist_panel_item).collect())
+        .unwrap_or_default();
+
+    let title = panel
+        .get("title")
+        .or_else(|| panel.get("titleText"))
+        .map(text)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let byline = panel
+        .get("shortBylineText")
+        .or_else(|| panel.get("longBylineText"))
+        .map(text)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let stats = panel
+        .get("numItemsText")
+        .map(text)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+
+    let header = if !title.is_empty() {
+        Some(Header {
+            title,
+            subtitle: byline.clone(),
+            artist: byline,
+            cover: tracks.first().and_then(|t| t.cover.clone()),
+            stats,
+            ..Header::default()
+        })
+    } else {
+        None
+    };
+
+    Page {
+        header,
+        tracks,
+        shelves: Vec::new(),
+        continuation: None,
+        songs_playlist_id: None,
+    }
 }

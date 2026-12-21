@@ -88,11 +88,12 @@ fn parse_lrc_timestamp_ms(tag: &str) -> Option<u64> {
 /// `[mm:ss.xxx]`, `[mm:ss.x]`, `[mm:ss:xx]`, and `[mm:ss]` formats, applies optional `[offset:N]`
 /// headers, and ignores non-timestamp metadata tags (`[ar:]`, `[ti:]`, `[al:]`, etc.).
 pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
+    let sanitized = parse::sanitize_unicode_spaces(lrc);
     let mut offset_ms: i64 = 0;
     let mut parsed: Vec<(u64, usize, String)> = Vec::new();
     let mut order = 0usize;
 
-    for raw_line in lrc.replace("\r\n", "\n").lines() {
+    for raw_line in sanitized.replace("\r\n", "\n").lines() {
         let mut cursor = raw_line.trim();
         if cursor.is_empty() {
             continue;
@@ -161,7 +162,8 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
 
 /// Converts a plain multi-line lyrics block into untimed [`LyricLine`] entries.
 pub fn parse_plain_lyrics(plain: &str) -> Vec<LyricLine> {
-    let lines: Vec<LyricLine> = plain
+    let sanitized = parse::sanitize_unicode_spaces(plain);
+    let lines: Vec<LyricLine> = sanitized
         .replace("\r\n", "\n")
         .lines()
         .map(|l| LyricLine {

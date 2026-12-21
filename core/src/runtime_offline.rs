@@ -11,7 +11,8 @@ use crate::catalog::model::Entry;
 use crate::error::CoreError;
 use crate::offline::manager::{OfflineCollectionRecord, OfflineSnapshot, OfflineTrackRecord};
 use crate::offline::seao::is_safe_id;
-use crate::ytm::LyricsTrackMeta;
+use crate::offline::resolve_safe_collection_title;
+use crate::ytm::{strip_vl_prefix, LyricsTrackMeta};
 
 use super::{clean_err, SeaowRuntime};
 
@@ -104,7 +105,7 @@ impl SeaowRuntime {
         let vault_key = self
             .offline_vault_key()
             .ok_or_else(|| "Please sign in to continue.".to_owned())?;
-        let bare_id = id.strip_prefix("VL").unwrap_or(id).trim().to_owned();
+        let bare_id = strip_vl_prefix(id.trim()).to_owned();
         if !is_safe_id(&bare_id) {
             return Err("Invalid collection identifier.".into());
         }
@@ -138,17 +139,26 @@ impl SeaowRuntime {
         };
         let now = now_unix_secs();
         let track_ids: Vec<String> = page.tracks.iter().map(|t| t.id.clone()).collect();
+        let effective_kind = if normalized_kind.is_empty() {
+            "playlist".to_owned()
+        } else {
+            normalized_kind
+        };
+        let existing_title = self
+            .offline
+            .collection_page(&effective_kind, &bare_id)
+            .and_then(|p| p.header)
+            .map(|h| h.title);
         let record = OfflineCollectionRecord {
             id: bare_id.clone(),
-            kind: if normalized_kind.is_empty() {
-                "playlist".into()
-            } else {
-                normalized_kind
-            },
-            title: header
-                .map(|h| h.title.clone())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| bare_id.clone()),
+            title: resolve_safe_collection_title(
+                header.map(|h| h.title.as_str()),
+                existing_title.as_deref(),
+                page.tracks.first().map(|t| t.album.as_str()),
+                &effective_kind,
+                &bare_id,
+            ),
+            kind: effective_kind,
             subtitle: header.map(|h| h.subtitle.clone()).unwrap_or_default(),
             artist: header.map(|h| h.artist.clone()).unwrap_or_default(),
             artist_id: header.and_then(|h| h.artist_id.clone()),

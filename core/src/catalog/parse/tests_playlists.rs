@@ -469,3 +469,135 @@ fn list_item_extracts_playlist_set_video_id_from_item_data_and_menu() {
     let entry2 = list_item(&with_menu_fallback, false).expect("entry2");
     assert_eq!(entry2.set_video_id.as_deref(), Some("MENU_SETVID_999"));
 }
+
+#[test]
+fn playlist_panel_page_parses_direct_and_wrapped_video_renderers_with_counterpart_and_title() {
+    let payload = json!({
+        "contents": {
+            "playlistPanelRenderer": {
+                "title": { "runs": [{ "text": "Friday\u{00A0}Mix" }] },
+                "shortBylineText": { "runs": [{ "text": "YouTube\u{00A0}Music" }] },
+                "numItemsText": { "runs": [{ "text": "2\u{202F}titres" }] },
+                "continuations": [{ "nextRadioContinuationData": { "continuation": "NEXT_ONLY_TOKEN" } }],
+                "contents": [
+                    {
+                        "playlistPanelVideoRenderer": {
+                            "videoId": "clipVideo001",
+                            "playlistSetVideoId": "SET_001",
+                            "title": { "runs": [{ "text": "Instant Crush" }] },
+                            "longBylineText": {
+                                "runs": [
+                                    {
+                                        "text": "Daft\u{00A0}Punk",
+                                        "navigationEndpoint": {
+                                            "browseEndpoint": {
+                                                "browseId": "UC_daft",
+                                                "browseEndpointContextSupportedConfigs": {
+                                                    "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ARTIST" }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    { "text": " \u{2022} " },
+                                    {
+                                        "text": "Random\u{202F}Access",
+                                        "navigationEndpoint": {
+                                            "browseEndpoint": {
+                                                "browseId": "MPREb_ram",
+                                                "browseEndpointContextSupportedConfigs": {
+                                                    "browseEndpointContextMusicConfig": { "pageType": "MUSIC_PAGE_TYPE_ALBUM" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            },
+                            "lengthText": { "runs": [{ "text": "5:37" }] },
+                            "thumbnail": { "thumbnails": [{ "url": "https://img/ram", "width": 544 }] },
+                            "badges": [{ "musicInlineBadgeRenderer": { "icon": { "iconType": "MUSIC_EXPLICIT_BADGE" } } }],
+                            "navigationEndpoint": {
+                                "watchEndpoint": {
+                                    "videoId": "clipVideo001",
+                                    "watchEndpointMusicSupportedConfigs": {
+                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "playlistPanelVideoWrapperRenderer": {
+                            "primaryRenderer": {
+                                "playlistPanelVideoRenderer": {
+                                    "videoId": "atvTrack002",
+                                    "title": { "runs": [{ "text": "Veridis Quo" }] },
+                                    "shortBylineText": { "runs": [{ "text": "Daft Punk" }] },
+                                    "lengthText": { "runs": [{ "text": "5:45" }] },
+                                    "navigationEndpoint": {
+                                        "watchEndpoint": {
+                                            "videoId": "atvTrack002",
+                                            "watchEndpointMusicSupportedConfigs": {
+                                                "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            "counterpart": [{
+                                "counterpartRenderer": {
+                                    "playlistPanelVideoRenderer": { "videoId": "clipForAtv2" }
+                                }
+                            }]
+                        }
+                    }
+                ]
+            }
+        }
+    });
+
+    let p = playlist_panel_page(&payload);
+    assert!(p.continuation.is_none(), "/next continuation tokens must never leak into Page.continuation");
+    let hdr = p.header.as_ref().expect("named panel header");
+    assert_eq!(hdr.title, "Friday Mix");
+    assert_eq!(hdr.artist, "YouTube Music");
+    assert_eq!(hdr.stats, "2 titres");
+    assert_eq!(hdr.cover.as_deref(), Some("https://img/ram"));
+
+    assert_eq!(p.tracks.len(), 2);
+    assert_eq!(p.tracks[0].kind, Kind::Track);
+    assert_eq!(p.tracks[0].artist, "Daft Punk");
+    assert_eq!(p.tracks[0].album, "Random Access");
+    assert_eq!(p.tracks[0].duration, 337);
+    assert!(p.tracks[0].explicit);
+    assert!(p.tracks[0].has_video_clip);
+    assert_eq!(p.tracks[0].set_video_id.as_deref(), Some("SET_001"));
+
+    assert_eq!(p.tracks[1].id, "atvTrack002");
+    assert_eq!(p.tracks[1].artist, "Daft Punk");
+    assert_eq!(p.tracks[1].duration, 345);
+    assert!(p.tracks[1].has_video_clip);
+}
+
+#[test]
+fn playlist_panel_page_handles_untitled_mix_panel_and_sanitizes_spaces() {
+    let untitled = json!({
+        "playlistPanelRenderer": {
+            "contents": [{
+                "playlistPanelVideoRenderer": {
+                    "videoId": "mixTrack001",
+                    "title": { "runs": [{ "text": "1\u{202F}000\u{00A0}Miles\u{200B}" }] },
+                    "shortBylineText": { "runs": [{ "text": "Artist\u{2009}Name" }] },
+                    "lengthText": { "runs": [{ "text": "3:12" }] }
+                }
+            }]
+        }
+    });
+
+    let p = playlist_panel_page(&untitled);
+    assert!(p.header.is_none());
+    assert!(p.continuation.is_none());
+    assert_eq!(p.tracks.len(), 1);
+    assert_eq!(p.tracks[0].title, "1 000 Miles");
+    assert_eq!(p.tracks[0].artist, "Artist Name");
+}
+

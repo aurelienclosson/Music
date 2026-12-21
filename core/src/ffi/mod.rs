@@ -15,6 +15,10 @@
 //!   resolution, `.seao` v2 offline downloads, Connect/Together WebSockets, and Last.fm scrobbling.
 
 pub mod audio;
+pub mod c_api;
+mod c_api_dispatch;
+pub(crate) mod c_api_helpers;
+mod c_api_social;
 pub mod catalog;
 pub mod connect;
 pub mod offline;
@@ -26,11 +30,18 @@ pub mod runtime_types;
 mod runtime_ws;
 
 #[cfg(test)]
+mod c_api_tests;
+#[cfg(test)]
+mod c_api_tests_extra;
+#[cfg(test)]
 mod runtime_tests;
 #[cfg(test)]
 mod tests;
 
 pub use audio::*;
+pub use c_api::{
+    seaow_c_close, seaow_c_free_string, seaow_c_invoke, seaow_c_open, seaow_c_version,
+};
 pub use catalog::*;
 pub use connect::*;
 pub use offline::*;

@@ -12,7 +12,7 @@
 //!   prefix so prefixed and bare playlist IDs contend on the same lock.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +20,7 @@ use reqwest::{header, Client};
 use serde_json::{json, Value};
 
 use super::cache::PageCacheState;
+pub use super::cancel::{CancelGuard, CancelHandle};
 
 pub const DEFAULT_API_BASE: &str = "https://music.youtube.com/youtubei/v1";
 pub const ORIGIN: &str = "https://music.youtube.com";
@@ -58,68 +59,6 @@ impl YtmAuthProvider for AnonymousAuthProvider {
     }
 }
 
-/// Cooperative cancellation handle for long-running paginated playlist/library operations.
-pub struct CancelHandle {
-    flag: Arc<AtomicBool>,
-    pub(super) notify: Arc<tokio::sync::Notify>,
-}
-
-impl Default for CancelHandle {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl CancelHandle {
-    pub fn new() -> Self {
-        Self {
-            flag: Arc::new(AtomicBool::new(false)),
-            notify: Arc::new(tokio::sync::Notify::new()),
-        }
-    }
-
-    pub fn cancel(&self) {
-        self.flag.store(true, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::Acquire)
-    }
-
-    pub async fn cancelled(&self) {
-        let notified = self.notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if self.is_cancelled() {
-            return;
-        }
-        notified.await;
-    }
-}
-
-/// RAII drop guard unregistering cancellation keys when an async operation completes.
-pub struct CancelGuard<'a> {
-    ytm: &'a YtmClient,
-    handle: Arc<CancelHandle>,
-    keys: Vec<String>,
-}
-
-impl Drop for CancelGuard<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut map) = self.ytm.cancel_registry.lock() {
-            for key in &self.keys {
-                if map
-                    .get(key)
-                    .is_some_and(|current| Arc::ptr_eq(current, &self.handle))
-                {
-                    map.remove(key);
-                }
-            }
-        }
-    }
-}
-
 /// Shared pure-Rust HTTP/2 YouTube Music InnerTube client with bounded LRU+TTL caching,
 /// per-playlist mutation/fetch serialization, and synced lyrics cascade support.
 pub struct YtmClient {
@@ -140,7 +79,7 @@ pub struct YtmClient {
     /// Per-playlist async mutex locks deduplicating concurrent full-playlist reads.
     playlist_fetch_locks: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Registry of active cancellation handles for interruptible continuation chains.
-    cancel_registry: Mutex<HashMap<String, Arc<CancelHandle>>>,
+    pub(super) cancel_registry: Mutex<HashMap<String, Arc<CancelHandle>>>,
 }
 
 /// Maps UI language code to InnerTube `(hl, gl)`.
@@ -161,10 +100,35 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// Strips repeated leading `"VL"` prefixes from a playlist or browse identifier.
+pub fn strip_vl_prefix(mut id: &str) -> &str {
+    while let Some(rest) = id.strip_prefix("VL") {
+        id = rest;
+    }
+    id
+}
+
+/// Returns `true` when `bare_id` (already stripped of `"VL"`) is a playlist-backed YouTube ID
+/// that InnerTube `browse` requires to be prefixed with `"VL"`.
+pub fn is_playlist_backed_id(bare_id: &str) -> bool {
+    bare_id.starts_with("PL")
+        || bare_id.starts_with("OLAK")
+        || bare_id.starts_with("RD")
+        || bare_id.starts_with("UU")
+        || bare_id.starts_with("LL")
+        || matches!(bare_id, "LM" | "SE" | "WL")
+}
+
+fn is_direct_browse_id(bare_id: &str) -> bool {
+    bare_id.starts_with("MPREb_")
+        || bare_id.starts_with("MPSP")
+        || bare_id.starts_with("FEmusic_")
+        || bare_id.starts_with("UC")
+}
+
 /// Resolves the canonical InnerTube `browseId` for a page kind and normalized ID.
 pub fn page_browse_id(kind: &str, normalized_id: &str) -> Result<String, String> {
     match kind {
-        "album" | "artist" => Ok(normalized_id.to_owned()),
         "profile"
             if normalized_id.starts_with("UC")
                 && normalized_id.len() == 24
@@ -173,11 +137,29 @@ pub fn page_browse_id(kind: &str, normalized_id: &str) -> Result<String, String>
             Ok(normalized_id.to_owned())
         }
         "profile" => Err("invalid profile id".into()),
-        "playlist" | "podcast" => Ok(if normalized_id.starts_with("MPSP") {
-            normalized_id.to_owned()
-        } else {
-            format!("VL{normalized_id}")
-        }),
+        "artist" => {
+            if !valid_id(normalized_id) {
+                return Err("invalid id".into());
+            }
+            Ok(normalized_id.to_owned())
+        }
+        "album" | "playlist" | "podcast" => {
+            let bare = strip_vl_prefix(normalized_id);
+            if !valid_id(bare) {
+                return Err("invalid id".into());
+            }
+            if is_direct_browse_id(bare) {
+                Ok(bare.to_owned())
+            } else if kind == "album" {
+                if is_playlist_backed_id(bare) {
+                    Ok(format!("VL{bare}"))
+                } else {
+                    Ok(bare.to_owned())
+                }
+            } else {
+                Ok(format!("VL{bare}"))
+            }
+        }
         _ => Err("unknown page kind".into()),
     }
 }
@@ -350,7 +332,7 @@ impl YtmClient {
 
     /// Signals cancellation for all operations registered under `key` (including `VL`-normalized variants).
     pub fn cancel(&self, key: &str) -> bool {
-        let bare = key.strip_prefix("VL").unwrap_or(key);
+        let bare = strip_vl_prefix(key);
         let mut cancelled = false;
         if let Ok(mut map) = self.cancel_registry.lock() {
             if let Some(handle) = map.remove(key) {
@@ -372,7 +354,7 @@ impl YtmClient {
 
     /// Acquires the per-playlist async lock serializing concurrent mutations.
     pub async fn playlist_lock(&self, playlist_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let bare = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let bare = strip_vl_prefix(playlist_id);
         let mut locks = self.playlist_locks.lock().await;
         if locks.len() >= 128 {
             locks.retain(|_, lock| Arc::strong_count(lock) > 1);
@@ -385,7 +367,7 @@ impl YtmClient {
 
     /// Acquires the per-playlist async lock deduplicating concurrent full-playlist reads.
     pub async fn playlist_fetch_lock(&self, playlist_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let bare = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let bare = strip_vl_prefix(playlist_id);
         let mut locks = self.playlist_fetch_locks.lock().await;
         if locks.len() >= 128 {
             locks.retain(|_, lock| Arc::strong_count(lock) > 1);

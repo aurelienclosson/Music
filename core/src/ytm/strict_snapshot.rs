@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use crate::catalog::model::{Entry, Kind, Page};
 use crate::catalog::parse;
 
-use super::client::{valid_id, valid_token, CancelHandle, YtmClient};
+use super::client::{page_browse_id, strip_vl_prefix, valid_id, valid_token, CancelHandle, YtmClient};
 use super::playlist_loader::{PLAYLIST_MAX_TRACKS, PLAYLIST_TRACKS_MAX_PAGES};
 
 fn strict_snapshot_error(reason: &str) -> String {
@@ -240,7 +240,7 @@ fn strict_playlist_shelf(shelf: &Value, playlist: &str) -> Result<StrictPlaylist
         let id = id
             .as_str()
             .ok_or_else(|| strict_snapshot_error("playlist_id"))?;
-        if id.strip_prefix("VL").unwrap_or(id) != playlist {
+        if strip_vl_prefix(id) != playlist {
             return Err(strict_snapshot_error("playlist_id"));
         }
     }
@@ -444,7 +444,7 @@ impl YtmClient {
         lang: &str,
         cancel: Option<Arc<CancelHandle>>,
     ) -> Result<Page, String> {
-        let playlist = playlist.strip_prefix("VL").unwrap_or(playlist);
+        let playlist = strip_vl_prefix(playlist);
         if !valid_id(playlist) {
             return Err("invalid id".into());
         }
@@ -467,11 +467,7 @@ impl YtmClient {
             .wait_playlist_snapshot(account_epoch, snapshot_epoch, cancel, fetch_lock.lock())
             .await?;
 
-        let browse_id = if playlist.starts_with("MPSP") {
-            playlist.to_owned()
-        } else {
-            format!("VL{playlist}")
-        };
+        let browse_id = page_browse_id("playlist", playlist)?;
         let first = self
             .wait_playlist_snapshot(
                 account_epoch,

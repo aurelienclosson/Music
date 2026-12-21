@@ -10,230 +10,16 @@
 
 use serde_json::Value;
 
-use crate::catalog::model::{ArtistRef, Entry, Header, Kind, Page, Shelf};
+use crate::catalog::model::{ArtistRef, Entry, Kind, Page, Shelf};
+use crate::ytm::strip_vl_prefix;
 
+pub(super) use super::header::header;
 use super::items::{any_list_item, list_item, two_row};
 use super::navigation::{
-    cover, credits, find_all, find_key, fix_comma_spacing, is_stat, is_valid_id, parse_duration,
-    runs, text, SEPARATOR,
+    find_all, find_key, is_stat, is_valid_id, parse_duration, text, SEPARATOR,
 };
-use super::playlist::playlist_order;
 
-fn like_playlist_id(endpoint: &Value) -> Option<&str> {
-    endpoint
-        .pointer("/likeEndpoint/target/playlistId")
-        .and_then(Value::as_str)
-        .map(|id| id.strip_prefix("VL").unwrap_or(id))
-        .filter(|id| is_valid_id(id))
-}
-
-fn header_audio_playlist_id(h: &Value) -> Option<String> {
-    let mut toggles = Vec::new();
-    find_all(h, "toggleButtonRenderer", &mut toggles);
-    find_all(h, "toggleMenuServiceItemRenderer", &mut toggles);
-    for btn in toggles {
-        if let Some(id) = btn
-            .get("defaultServiceEndpoint")
-            .and_then(like_playlist_id)
-            .or_else(|| btn.get("toggledServiceEndpoint").and_then(like_playlist_id))
-        {
-            return Some(id.to_owned());
-        }
-    }
-    if let Some(play) = find_key(h, "playNavigationEndpoint") {
-        if let Some(id) = play
-            .pointer("/watchEndpoint/playlistId")
-            .or_else(|| play.pointer("/watchPlaylistEndpoint/playlistId"))
-            .and_then(Value::as_str)
-            .map(|id| id.strip_prefix("VL").unwrap_or(id))
-            .filter(|id| is_valid_id(id))
-        {
-            return Some(id.to_owned());
-        }
-    }
-    None
-}
-
-fn header_in_library(h: &Value) -> Option<bool> {
-    let mut buttons = Vec::new();
-    find_all(h, "toggleButtonRenderer", &mut buttons);
-    for btn in buttons {
-        let icon = btn
-            .pointer("/defaultIcon/iconType")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let has_playlist_like = btn
-            .get("defaultServiceEndpoint")
-            .and_then(like_playlist_id)
-            .is_some()
-            || btn
-                .get("toggledServiceEndpoint")
-                .and_then(like_playlist_id)
-                .is_some();
-        let is_library_icon = matches!(
-            icon,
-            "LIBRARY_ADD" | "LIBRARY_SAVED" | "BOOKMARK_BORDER" | "BOOKMARK"
-        );
-        if has_playlist_like || is_library_icon {
-            if let Some(toggled) = btn.get("isToggled").and_then(Value::as_bool) {
-                return Some(toggled);
-            }
-            if let Some(status) = btn
-                .pointer("/defaultServiceEndpoint/likeEndpoint/status")
-                .and_then(Value::as_str)
-            {
-                if status == "INDIFFERENT" {
-                    return Some(true);
-                }
-                if status == "LIKE" {
-                    return Some(false);
-                }
-            }
-            if matches!(icon, "LIBRARY_SAVED" | "BOOKMARK") {
-                return Some(true);
-            }
-            if matches!(icon, "LIBRARY_ADD" | "BOOKMARK_BORDER") {
-                return Some(false);
-            }
-        }
-    }
-
-    let mut menu_items = Vec::new();
-    find_all(h, "toggleMenuServiceItemRenderer", &mut menu_items);
-    for item in menu_items {
-        let icon = item
-            .pointer("/defaultIcon/iconType")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let has_playlist_like = item
-            .get("defaultServiceEndpoint")
-            .and_then(like_playlist_id)
-            .is_some()
-            || item
-                .get("toggledServiceEndpoint")
-                .and_then(like_playlist_id)
-                .is_some();
-        let is_library_icon = matches!(
-            icon,
-            "LIBRARY_ADD" | "LIBRARY_SAVED" | "BOOKMARK_BORDER" | "BOOKMARK"
-        );
-        if has_playlist_like || is_library_icon {
-            if let Some(status) = item
-                .pointer("/defaultServiceEndpoint/likeEndpoint/status")
-                .and_then(Value::as_str)
-            {
-                if status == "INDIFFERENT" {
-                    return Some(true);
-                }
-                if status == "LIKE" {
-                    return Some(false);
-                }
-            }
-            if matches!(icon, "LIBRARY_SAVED" | "BOOKMARK") {
-                return Some(true);
-            }
-            if matches!(icon, "LIBRARY_ADD" | "BOOKMARK_BORDER") {
-                return Some(false);
-            }
-        }
-    }
-    None
-}
-
-fn header_subscribed(h: &Value) -> Option<bool> {
-    find_key(h, "subscribeButtonRenderer")
-        .and_then(|btn| btn.get("subscribed"))
-        .and_then(Value::as_bool)
-}
-
-fn plain_header_author(h: &Value) -> Option<String> {
-    let raw = h.get("straplineTextOne").map(text).or_else(|| {
-        h.pointer("/facepile/avatarStackViewModel/text/content")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    })?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || is_stat(trimmed)
-        || parse_duration(trimmed).is_some()
-        || (trimmed.len() == 4 && trimmed.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return None;
-    }
-    let lower = trimmed.to_lowercase();
-    if matches!(
-        lower.as_str(),
-        "playlist"
-            | "privée"
-            | "privee"
-            | "publique"
-            | "non répertoriée"
-            | "non repertoriee"
-            | "private"
-            | "public"
-            | "unlisted"
-            | "album"
-            | "single"
-            | "ep"
-    ) {
-        return None;
-    }
-    Some(fix_comma_spacing(trimmed))
-}
-
-pub(super) fn header(v: &Value) -> Option<Header> {
-    let h = [
-        "musicResponsiveHeaderRenderer",
-        "musicImmersiveHeaderRenderer",
-        "musicDetailHeaderRenderer",
-        "musicVisualHeaderRenderer",
-    ]
-    .iter()
-    .find_map(|k| find_key(v, k))?;
-    let sub = h.get("subtitle");
-    let description = h
-        .pointer("/description/musicDescriptionShelfRenderer/description")
-        .or_else(|| h.get("description"));
-    let mut who = Entry::default();
-    credits(h.get("straplineTextOne").map(runs).unwrap_or(&[]), &mut who);
-    if who.artist.is_empty() {
-        credits(sub.map(runs).unwrap_or(&[]), &mut who);
-    }
-    if who.artist.is_empty() {
-        if let Some(author) = plain_header_author(h) {
-            who.artist = author;
-        }
-    }
-    Some(Header {
-        title: h
-            .get("title")
-            .map(text)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
-        subtitle: sub.map(text).unwrap_or_default().trim().to_owned(),
-        description: description.map(text).unwrap_or_default().trim().to_owned(),
-        cover: h
-            .get("thumbnail")
-            .or_else(|| h.get("foregroundThumbnail"))
-            .or_else(|| h.get("thumbnailRenderer"))
-            .and_then(cover),
-        artist: who.artist,
-        artist_id: who.artist_id,
-        stats: h
-            .get("secondSubtitle")
-            .map(text)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
-        order: playlist_order(v),
-        audio_playlist_id: header_audio_playlist_id(h),
-        in_library: header_in_library(h),
-        subscribed: header_subscribed(h),
-    })
-}
-
-fn is_suggestions_shelf(shelf: &Value) -> bool {
+pub(crate) fn is_suggestions_shelf(shelf: &Value) -> bool {
     let t = shelf
         .get("title")
         .map(text)
@@ -369,7 +155,7 @@ pub fn artist_songs_playlist(v: &Value) -> Option<String> {
             .or_else(|| ep.pointer("/watchEndpoint/playlistId"))
             .and_then(Value::as_str)?;
         if id.starts_with("VL") || id.starts_with("PL") || id.starts_with("OLAK") {
-            let bare = id.strip_prefix("VL").unwrap_or(id);
+            let bare = strip_vl_prefix(id);
             if is_valid_id(bare) {
                 return Some(bare.to_owned());
             }

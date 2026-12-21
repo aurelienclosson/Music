@@ -20,10 +20,13 @@ use reqwest::{redirect, Client, Url};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::model::{Entry, Header, Page};
+use crate::library::fs_secure;
 use crate::offline::seao::{
     is_allowed_cover_mime, is_allowed_media_redirect, is_safe_id, OfflineSource,
 };
-use crate::ytm::USER_AGENT;
+use crate::ytm::{strip_vl_prefix, USER_AGENT};
+
+use super::title::resolve_safe_collection_title;
 
 pub(crate) const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const ORIGIN: &str = "https://music.youtube.com";
@@ -198,16 +201,43 @@ impl OfflineIndex {
         index.tracks.retain(|t| seen.insert(t.entry.id.clone()));
         index.tracks.reverse();
 
+        let mut dirty = false;
+        let track_albums: HashMap<String, String> = index
+            .tracks
+            .iter()
+            .filter(|t| !t.entry.album.trim().is_empty())
+            .map(|t| (t.entry.id.clone(), t.entry.album.clone()))
+            .collect();
+
         for collection in &mut index.collections {
-            collection.id = collection
-                .id
-                .strip_prefix("VL")
-                .unwrap_or(&collection.id)
-                .to_owned();
+            let stripped = strip_vl_prefix(&collection.id);
+            if stripped != collection.id {
+                collection.id = stripped.to_owned();
+                dirty = true;
+            }
             let mut seen_tracks = HashSet::new();
+            let before_len = collection.track_ids.len();
             collection
                 .track_ids
                 .retain(|id| is_safe_id(id) && seen_tracks.insert(id.clone()));
+            if collection.track_ids.len() != before_len {
+                dirty = true;
+            }
+            let first_track_album = collection
+                .track_ids
+                .iter()
+                .find_map(|tid| track_albums.get(tid).map(String::as_str));
+            let safe_title = resolve_safe_collection_title(
+                Some(&collection.title),
+                None,
+                first_track_album,
+                &collection.kind,
+                &collection.id,
+            );
+            if safe_title != collection.title {
+                collection.title = safe_title;
+                dirty = true;
+            }
         }
 
         let mut seen_cols = HashSet::new();
@@ -237,6 +267,11 @@ impl OfflineIndex {
         }
         index.suppressed_track_ids.retain(|id| is_safe_id(id));
         index.unplayable_track_ids.retain(|id| is_safe_id(id));
+        if dirty && index_file.is_file() {
+            if let Ok(raw) = serde_json::to_string(&index) {
+                let _ = fs_secure::write_private_atomic(&index_file, raw.as_bytes());
+            }
+        }
         index
     }
 
@@ -282,6 +317,13 @@ impl OfflineIndex {
             .collect();
         tracks.sort_by_key(|t| std::cmp::Reverse(t.downloaded_at));
 
+        let track_albums: HashMap<&str, &str> = self
+            .tracks
+            .iter()
+            .filter(|t| !t.entry.album.trim().is_empty())
+            .map(|t| (t.entry.id.as_str(), t.entry.album.as_str()))
+            .collect();
+
         let mut collections: Vec<OfflineCollectionSnapshot> = self
             .collections
             .iter()
@@ -291,10 +333,21 @@ impl OfflineIndex {
                     .iter()
                     .filter(|id| downloaded_ids.contains(id.as_str()))
                     .count();
+                let first_track_album = col
+                    .track_ids
+                    .iter()
+                    .find_map(|tid| track_albums.get(tid.as_str()).copied());
+                let safe_title = resolve_safe_collection_title(
+                    Some(&col.title),
+                    None,
+                    first_track_album,
+                    &col.kind,
+                    &col.id,
+                );
                 OfflineCollectionSnapshot {
                     id: col.id.clone(),
                     kind: col.kind.clone(),
-                    title: col.title.clone(),
+                    title: safe_title,
                     subtitle: col.subtitle.clone(),
                     artist: col.artist.clone(),
                     artist_id: col.artist_id.clone(),
@@ -342,7 +395,7 @@ impl OfflineIndex {
     }
 
     pub(crate) fn collection_page(&self, kind: &str, id: &str) -> Option<Page> {
-        let bare_id = id.strip_prefix("VL").unwrap_or(id);
+        let bare_id = strip_vl_prefix(id);
         let track_map: HashMap<&str, &OfflineTrackRecord> = self
             .tracks
             .iter()
@@ -360,7 +413,13 @@ impl OfflineIndex {
                 .filter_map(|tid| track_map.get(tid.as_str()).map(|rec| rec.entry.clone()))
                 .collect();
             let header = Header {
-                title: col.title.clone(),
+                title: resolve_safe_collection_title(
+                    Some(&col.title),
+                    None,
+                    tracks.first().map(|t| t.album.as_str()),
+                    &col.kind,
+                    &col.id,
+                ),
                 subtitle: col.subtitle.clone(),
                 description: col.description.clone(),
                 cover: col.cover.clone(),
@@ -385,12 +444,19 @@ impl OfflineIndex {
                 .collect();
             if !album_tracks.is_empty() {
                 let first = &album_tracks[0];
+                let raw_album = if first.album.trim().is_empty() {
+                    first.title.as_str()
+                } else {
+                    first.album.as_str()
+                };
                 let header = Header {
-                    title: if first.album.is_empty() {
-                        first.title.clone()
-                    } else {
-                        first.album.clone()
-                    },
+                    title: resolve_safe_collection_title(
+                        Some(raw_album),
+                        None,
+                        None,
+                        "album",
+                        bare_id,
+                    ),
                     subtitle: first.artist.clone(),
                     cover: first.cover.clone(),
                     artist: first.artist.clone(),

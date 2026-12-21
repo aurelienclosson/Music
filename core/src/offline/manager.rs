@@ -23,6 +23,7 @@ use crate::offline::seao::{
     is_allowed_cover_url, is_allowed_stream_url, is_safe_id, normalize_cover_url,
     read_container_header, read_encrypted_blob, read_encrypted_range, SeaoHeader,
 };
+use crate::ytm::strip_vl_prefix;
 
 pub use super::store::{
     OfflineCollectionRecord, OfflineCollectionSnapshot, OfflineSnapshot, OfflineTrackRecord,
@@ -32,6 +33,7 @@ use super::store::{
     build_media_http_client, cleanup_stale_temps, locked, remove_track_files, OfflineIndex,
     QueueState,
 };
+use super::title::resolve_safe_collection_title;
 
 /// Decoupled provider for the active account's 32-byte `.seao` offline vault master key.
 pub trait OfflineVaultKeyProvider: Send + Sync {
@@ -320,7 +322,7 @@ impl OfflineManager {
 
     /// Inserts or updates a collection record (`album`, `playlist`, `podcast`), pruning orphaned tracks.
     pub fn upsert_collection(&self, mut record: OfflineCollectionRecord) -> Result<(), String> {
-        record.id = record.id.strip_prefix("VL").unwrap_or(&record.id).to_owned();
+        record.id = strip_vl_prefix(&record.id).to_owned();
         if !is_safe_id(&record.id) {
             return Err("invalid collection id".into());
         }
@@ -333,14 +335,31 @@ impl OfflineManager {
         let removed_tracks = {
             let mut idx = locked(&self.index);
             let mut previous = Vec::new();
+            let mut existing_title: Option<String> = None;
             idx.collections.retain(|old| {
                 if old.id == record.id {
+                    if existing_title.is_none() {
+                        existing_title = Some(old.title.clone());
+                    }
                     previous.extend(old.track_ids.iter().cloned());
                     false
                 } else {
                     true
                 }
             });
+            let first_track_album = record.track_ids.iter().find_map(|tid| {
+                idx.tracks
+                    .iter()
+                    .find(|t| t.entry.id == *tid && !t.entry.album.trim().is_empty())
+                    .map(|t| t.entry.album.as_str())
+            });
+            record.title = resolve_safe_collection_title(
+                Some(&record.title),
+                existing_title.as_deref(),
+                first_track_album,
+                &record.kind,
+                &record.id,
+            );
             idx.collections.push(record);
             let orphans = idx.detach_orphans(previous);
             self.save_index(&idx);
@@ -389,7 +408,7 @@ impl OfflineManager {
 
     /// Removes a downloaded collection and deletes ONLY tracks with zero remaining owners.
     pub fn remove_collection(&self, collection_id: &str) {
-        let bare = collection_id.strip_prefix("VL").unwrap_or(collection_id);
+        let bare = strip_vl_prefix(collection_id);
         let _mutation = locked(&self.mutation);
         let removed_tracks = {
             let mut idx = locked(&self.index);

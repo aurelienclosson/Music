@@ -384,3 +384,89 @@ fn lyrics_are_read_timed_or_plain() {
     assert_eq!(l.source.as_deref(), Some("Source : X"));
     assert!(lyrics_plain(&serde_json::json!({"messageRenderer": {}})).is_none());
 }
+
+#[test]
+fn sanitize_unicode_spaces_normalizes_all_special_spaces_and_strips_zwsp_bom() {
+    let raw = "\u{FEFF}1\u{202F}506\u{00A0}titres\u{2009}•\u{200A}2\u{2007}h\u{2008}30\u{200B}";
+    assert_eq!(sanitize_unicode_spaces(raw), "1 506 titres • 2 h 30");
+
+    let mut entry = Entry::default();
+    let runs = [
+        artist_run("\u{00A0}YouTube\u{00A0}Charts\u{202F}", "UC_ytc"),
+        album_run("\u{00A0}Top\u{202F}100\u{200B}\u{202F}", "MPREb_100"),
+    ];
+    credits(runs.iter(), &mut entry);
+    assert_eq!(entry.artist, "YouTube Charts");
+    assert_eq!(entry.artists[0].name, "YouTube Charts");
+    assert_eq!(entry.album, "Top 100");
+
+    let played_payload = json!({
+        "playlistPanelRenderer": {
+            "contents": [{
+                "playlistPanelVideoRenderer": {
+                    "videoId": "dQw4w9WgXcQ",
+                    "title": { "runs": [{ "text": "Title\u{00A0}One" }] },
+                    "longBylineText": { "runs": [{ "text": "Artist\u{202F}One" }] },
+                    "lengthText": { "runs": [{ "text": "3:10\u{200B}" }] }
+                }
+            }]
+        }
+    });
+    let pl = played(&played_payload).expect("played entry");
+    assert_eq!(pl.title, "Title One");
+    assert_eq!(pl.artist, "Artist One");
+    assert_eq!(pl.seconds, 190);
+
+    let timed = json!({
+        "timedLyricsData": [
+            { "lyricLine": "Hello\u{202F}world\u{00A0}\u{200B}", "cueRange": { "startTimeMilliseconds": "500" } }
+        ],
+        "sourceMessage": "Source:\u{00A0}LyricFind"
+    });
+    let lyrics = lyrics_timed(&timed).expect("timed lyrics");
+    assert_eq!(lyrics.lines[0].text, "Hello world");
+    assert_eq!(lyrics.source.as_deref(), Some("Source: LyricFind"));
+}
+
+#[test]
+fn classify_with_clip_maps_olak_rd_se_to_playlist_and_strips_repeated_vl() {
+    let make_card = |browse_id: &str| {
+        json!({
+            "musicTwoRowItemRenderer": {
+                "title": { "runs": [{ "text": "Item" }] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": browse_id } }
+            }
+        })
+    };
+
+    let olak = two_row(&make_card("OLAK5uy_abc123")).expect("OLAK card");
+    assert_eq!(olak.kind, Kind::Playlist);
+    assert_eq!(olak.id, "OLAK5uy_abc123");
+
+    let rd = two_row(&make_card("RDAMVMdQw4w9WgXcQ")).expect("RD card");
+    assert_eq!(rd.kind, Kind::Playlist);
+    assert_eq!(rd.id, "RDAMVMdQw4w9WgXcQ");
+
+    let se = two_row(&make_card("SE")).expect("SE card");
+    assert_eq!(se.kind, Kind::Playlist);
+    assert_eq!(se.id, "SE");
+
+    let double_vl = two_row(&make_card("VLVLPL123456")).expect("VLVLPL card");
+    assert_eq!(double_vl.kind, Kind::Playlist);
+    assert_eq!(double_vl.id, "PL123456");
+
+    let vl_podcast = two_row(&make_card("VLMPSP123456")).expect("VLMPSP card");
+    assert_eq!(vl_podcast.kind, Kind::Podcast);
+    assert_eq!(vl_podcast.id, "MPSP123456");
+
+    let repeated_vl_podcast = two_row(&make_card("VLVLMPSP888")).expect("VLVLMPSP card");
+    assert_eq!(repeated_vl_podcast.kind, Kind::Podcast);
+    assert_eq!(repeated_vl_podcast.id, "MPSP888");
+
+    let vl_album = two_row(&make_card("VLMPREb_777")).expect("VLMPREb card");
+    assert_eq!(vl_album.kind, Kind::Album);
+    assert_eq!(vl_album.id, "MPREb_777");
+
+    assert!(two_row(&make_card("VLVL")).is_none());
+}
+

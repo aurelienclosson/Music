@@ -69,8 +69,25 @@ impl From<CoreError> for FfiCoreError {
     }
 }
 
+impl FfiCoreError {
+    /// Returns the canonical PascalCase variant name used in C-ABI error envelopes.
+    pub(crate) const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::SignInRequired { .. } => "SignInRequired",
+            Self::PremiumRequired { .. } => "PremiumRequired",
+            Self::AuthRejected { .. } => "AuthRejected",
+            Self::InvalidArgument { .. } => "InvalidArgument",
+            Self::InvalidJson { .. } => "InvalidJson",
+            Self::Network { .. } => "Network",
+            Self::Crypto { .. } => "Crypto",
+            Self::Runtime { .. } => "Runtime",
+        }
+    }
+}
+
 /// Subscription plan classification matching [`crate::sync::account_guard::SubscriptionPlan`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
 pub enum FfiSubscriptionPlan {
     Premium,
     Free,
@@ -88,7 +105,8 @@ impl From<SubscriptionPlan> for FfiSubscriptionPlan {
 }
 
 /// Verified authentication snapshot exported across UniFFI (intentionally omits raw cookies).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiAuthSnapshot {
     pub signed_in: bool,
     pub account_id: Option<String>,
@@ -120,7 +138,8 @@ impl From<AuthSnapshot> for FfiAuthSnapshot {
 }
 
 /// Resolved audio source for native playback (`is_offline == true` => local offline file).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiResolvedStream {
     pub track_id: String,
     pub is_offline: bool,
@@ -178,7 +197,8 @@ impl From<ResolvedPlaybackSource> for FfiResolvedStream {
 }
 
 /// Resolved video clip streams (`video_url` plus optional adaptive `audio_url`).
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiResolvedVideoStream {
     pub video_url: String,
     pub audio_url: Option<String>,
@@ -198,7 +218,8 @@ impl From<ResolvedVideoStream> for FfiResolvedVideoStream {
 }
 
 /// Strongly typed lyrics payload returned by the 4-tier lyrics cascade.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiLyricsResult {
     pub lines: Vec<FfiLyricsLine>,
     pub synced: bool,

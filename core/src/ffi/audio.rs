@@ -9,10 +9,13 @@
 
 use std::f64::consts::FRAC_PI_2;
 
+use serde::Serialize;
+
 use crate::audio::{Audio, Quality, BANDS, CROSSFADE_MAX, CROSSFADE_MIN, MAX_GAIN};
 
 /// Streaming bitrate tier matching [`crate::audio::Quality`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
 pub enum FfiStreamQuality {
     Low,
     Normal,
@@ -46,7 +49,8 @@ impl FfiStreamQuality {
 }
 
 /// Built-in 10-band equalizer preset identifiers matching Seaow Music's UI presets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
 pub enum FfiEqPresetId {
     Flat,
     Bass,
@@ -75,7 +79,8 @@ impl FfiEqPresetId {
 }
 
 /// Single sanitized 10-band EQ stage with center frequency, clamped dB gain, and millibels.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiEqBand {
     pub index: u32,
     pub center_hz: u32,
@@ -84,7 +89,8 @@ pub struct FfiEqBand {
 }
 
 /// Named 10-band equalizer preset curve.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiEqPreset {
     pub id: FfiEqPresetId,
     pub name: String,
@@ -92,7 +98,8 @@ pub struct FfiEqPreset {
 }
 
 /// FFI-safe projection of [`crate::audio::Audio`].
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiAudioSettings {
     pub bands_db: Vec<f64>,
     pub crossfade: bool,
@@ -112,7 +119,7 @@ impl FfiAudioSettings {
         }
     }
 
-    fn from_domain(audio: Audio) -> Self {
+    pub(crate) fn from_domain(audio: Audio) -> Self {
         let quality = FfiStreamQuality::from_domain(audio.quality_level());
         Self {
             bands_db: audio.bands,
@@ -125,7 +132,8 @@ impl FfiAudioSettings {
 }
 
 /// Calculated loudness normalization gain and headroom protection envelope.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiLoudnessGain {
     pub target_lufs: f64,
     pub true_peak_ceiling_db: f64,
@@ -135,7 +143,8 @@ pub struct FfiLoudnessGain {
 }
 
 /// Sampled point along an equal-power dual-deck crossfade ramp.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
 pub struct FfiCrossfadePoint {
     pub progress: f64,
     pub elapsed_seconds: f64,

@@ -19,6 +19,7 @@
 
 pub mod browse;
 pub mod cache;
+mod cancel;
 pub mod client;
 pub mod library;
 pub mod lyrics;
@@ -28,13 +29,15 @@ pub mod strict_snapshot;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pages;
 
 pub use browse::{validate_innertube_request, ALLOWED_INNERTUBE_ENDPOINTS, MAX_INNERTUBE_BODY_BYTES};
 pub use cache::{MAX_CACHE_ENTRIES, PAGE_CACHE_TTL};
 pub use client::{
-    locale, page_browse_id, valid_id, valid_token, AnonymousAuthProvider, CancelGuard,
-    CancelHandle, YtmAuthHeaders, YtmAuthProvider, YtmClient, DEFAULT_API_BASE, ORIGIN, USER_AGENT,
-    WEB_REMIX_CLIENT_NAME_HEADER,
+    is_playlist_backed_id, locale, page_browse_id, strip_vl_prefix, valid_id, valid_token,
+    AnonymousAuthProvider, CancelGuard, CancelHandle, YtmAuthHeaders, YtmAuthProvider, YtmClient,
+    DEFAULT_API_BASE, ORIGIN, USER_AGENT, WEB_REMIX_CLIENT_NAME_HEADER,
 };
 pub use library::{LikeStatus, LIBRARY_MAX_PAGES};
 pub use lyrics::{parse_lrc, parse_plain_lyrics, LyricsTrackMeta};

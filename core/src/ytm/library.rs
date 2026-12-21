@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::catalog::model::{Entry, Kind};
 use crate::catalog::parse;
 
-use super::client::{valid_id, valid_token, YtmClient};
+use super::client::{strip_vl_prefix, valid_id, valid_token, YtmClient};
 
 /// Maximum number of `FEmusic_liked_playlists` continuation pages fetched by [`YtmClient::library`].
 pub const LIBRARY_MAX_PAGES: usize = 40;
@@ -60,15 +60,14 @@ impl YtmClient {
             for entry in all_entries {
                 let is_pl = entry.kind == Kind::Playlist
                     || entry.id.starts_with("PL")
+                    || entry.id.starts_with("OLAK")
                     || entry.id.starts_with("RD")
                     || entry.id.starts_with("VL")
-                    || entry.id == "LM";
+                    || matches!(entry.id.as_str(), "LM" | "SE");
                 if is_pl {
                     let mut pl = entry.clone();
                     pl.kind = Kind::Playlist;
-                    if let Some(stripped) = pl.id.strip_prefix("VL") {
-                        pl.id = stripped.to_owned();
-                    }
+                    pl.id = strip_vl_prefix(&pl.id).to_owned();
                     if !found.iter().any(|f| f.id == pl.id) {
                         found.push(pl);
                     }
@@ -137,7 +136,7 @@ impl YtmClient {
         save: bool,
         lang: &str,
     ) -> Result<(), String> {
-        let bare = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
+        let bare = strip_vl_prefix(playlist_id);
         if !valid_id(bare) {
             return Err("invalid id".into());
         }

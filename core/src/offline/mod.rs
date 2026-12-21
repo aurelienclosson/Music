@@ -5,3 +5,6 @@ mod download;
 pub mod manager;
 pub mod seao;
 mod store;
+mod title;
+
+pub(crate) use title::resolve_safe_collection_title;

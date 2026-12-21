@@ -514,6 +514,8 @@ fn ffi_runtime_taste_signal_ranking_rerank_shelf_and_reset() {
         Err(FfiCoreError::SignInRequired { .. } | FfiCoreError::Runtime { .. })
     ));
 
+    drop(rt);
+
     fs::write(
         local_dir.join("lastfm_session.json"),
         json!({"username": "AurelLfm", "sessionKey": "sk_persisted", "connectedAt": 1_760_000_000})
