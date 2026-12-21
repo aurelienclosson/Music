@@ -1,4 +1,4 @@
-# Seaow Music — Agent Calibration & Cloud Handoff (v2.0.0 Full Native)
+# Seaow Music — Agent Calibration & Cloud Handoff (v2.4.0 Unified Flutter Material Design 3)
 
 This file is the entry point for **Full Stack / Mobile AI coding agents** working in `https://github.com/aurelienclosson/Music` (including **Antigravity Cloud Remote Agents** in the shared Remote project `Seaow`). Infrastructure work is tracked separately in `AGENT.infra.md` — do not overwrite or merge into `AGENT.infra.md`.
 
@@ -8,29 +8,29 @@ This file is the entry point for **Full Stack / Mobile AI coding agents** workin
 
 Before editing code, read:
 1. [CONTRIBUTING.md](./CONTRIBUTING.md) — licensing (`PolyForm Noncommercial 1.0.0`), strict naming rules (no hyphens/spaces in code paths), `<= 700` lines/file budget, 100% English engineering surface, and zero-secret hygiene.
-2. [docs/architecture.md](./docs/architecture.md) — v2.0.0 Full Native monorepo layout (`core/` `seaowcore`, 1-process `apps/desktop/native/` `seaowdesktop`, pure-native `apps/android/`), storage hierarchy (`Seaow/Music`), playback/auth/security invariants, and verification commands.
-3. Platform guide for your task: [docs/desktop.md](./docs/desktop.md) and [docs/native_desktop.md](./docs/native_desktop.md) (Windows/Linux) or [docs/mobile.md](./docs/mobile.md) (Android), plus [docs/agents/README.md](./docs/agents/README.md) for specialized subagent boundaries.
+2. [docs/architecture.md](./docs/architecture.md) — v2.4.0 Unified Flutter Material Design 3 monorepo layout (`core/` `seaowcore` with C-ABI + UniFFI + desktop engine, unified `apps/flutter/` targeting Android Mobile + Windows/Linux Desktop, plus legacy Cargo workspace continuity), storage hierarchy (`Seaow/Music`), playback/auth/security invariants, and verification commands.
+3. Platform guide for your task: [docs/desktop.md](./docs/desktop.md) (Windows/Linux) or [docs/mobile.md](./docs/mobile.md) (Android), plus [docs/agents/README.md](./docs/agents/README.md) for specialized subagent boundaries.
 
 ---
 
-## 2. v2.0.0 Full Native Stack & Cloud Workflow (`Seaow`)
+## 2. v2.4.0 Unified Flutter Material Design 3 Stack & Cloud Workflow (`Seaow`)
 
-- **Shared Rust Core (`core/`, `seaowcore`)**: Unified `SeaowRuntime` + stateful UniFFI `FfiSeaowRuntime` (54 methods) powering `oxc_parser` + persistent QuickJS-NG (`rquickjs`) 185 ms JS solving, automatic stereo FLAC/ALAC Lossless readiness, on-device `TasteEngine` Smart Flow (Anti-15-Skips session pivot, Markov transitions, search re-ranking), InnerTube HTTP, `.seao` v2 offline manager, Connect/Together E2E WebSockets, and Last.fm scrobbling.
-- **Production Clients**:
-  - **Desktop (`apps/desktop/native/`, `seaowdesktop`)**: 1-process pure-Rust `iced 0.13 + wgpu + libmpv` (in-RAM `seao://` decryption, zero WebView2/WebKit2GTK/Deno/`yt-dlp`), packaged on Linux via `tools/desktop/build_native_linux.sh` and `tools/desktop/build_native_windows_nsis.sh` (`makensis`).
-  - **Android (`apps/android/`, `com.seaow.music`, `versionCode: 2000000`)**: Pure Kotlin + Jetpack Compose + Media3 `ExoPlayer` / `MediaLibraryService` + Coil 3 + UniFFI `libseaowcore.so` (16 KB ELF alignment, zero Tauri, zero startup WebView).
-  - **Legacy Compatibility (`apps/desktop/shell/`, `apps/desktop/web/`)**: Retained version-aligned (`2.0.0`) so workspace checks, `manifest_verifier`, and web tests remain green.
+- **Shared Rust Core (`core/`, `seaowcore`)**: Unified `SeaowRuntime` + process-wide `Weak`-cached `FfiSeaowRuntime` exposed via BOTH UniFFI (`seaowcore_bindgen`) AND the panic-guarded C-ABI JSON bridge (`seaow_c_open`, `seaow_c_invoke`, `seaow_c_close`, `seaow_c_free_string`, `seaow_c_version`), plus target-gated desktop engine (`core/src/desktop/` for `libmpv` FFI + RAM-only `seao://` AEAD stream + dual-deck equal-power crossfade, CDP Google auth, `souvlaki` SMTC/MPRIS2, Discord RPC IPC, `SingleInstanceGuard`, autostart, and Minisign+SHA-256 updater).
+- **Production Client (`apps/flutter/`, `2.4.0+2040000`)**:
+  - **Mobile Android (`apps/flutter/lib/mobile/` + `apps/flutter/android/`, `com.seaow.music`, `versionCode: 2040000`)**: Unified Flutter 3.50 Material Design 3 UI paired with hardened native Kotlin Media3 `SeaowMediaService` (`onTaskRemoved` instant stop), `SeaowExoPlayerEngine`, `SeaowSeaoDataSource` (in-RAM `.seao` v2 decryption), `AndroidAuthFlow`, `AndroidBluetoothRouter`, `AndroidUpdateController`, and `16 KB` aligned `arm64-v8a` `libseaowcore.so`.
+  - **Desktop Windows & Linux (`apps/flutter/lib/desktop/` + `apps/flutter/{windows,linux}/runner/`)**: Responsive Flutter M3 Desktop shell (`1440x900` + `372x128` Mini-Player) with lean C++ `MethodChannel("com.seaow.music/desktop_window")` (Win11 DWM rounded corners, raw `HWND` SMTC binding, unmaximize-before-mini-resize, close intercept, native tray). Packaged via `.github/workflows/build_flutter_windows.yml` (Flutter-only, zero Rust/signing on CI), `tools/desktop/build_flutter_windows_nsis.sh` + `flutter_installer.nsi` (`SEAOW_UPDATE_RESTART` silent OTA), and `tools/desktop/build_flutter_linux.sh` (`.deb` + self-extracting `seaow-music-linux-x86_64`).
+  - **Legacy Compatibility (`apps/desktop/native/`, `apps/desktop/shell/`, `apps/desktop/web/`, `apps/android/`)**: Retained version-aligned (`2.4.0`) so workspace checks, native packaging, Android native tests, and web tests remain green.
 - **Private Specs & Roadmap (Outline)**: Use the personal `seaowoutline` skill to read and update the **`Seaow Music`** master document (collection `Projects`).
-- **Design Source of Truth (Penpot-First)**: Never alter production UI before updating and visually auditing (`export_shape`) the corresponding screen on self-hosted Penpot (`seaowpenpot` skill, team `Seaow`, project `Seaow Music`: `Seaow Music · Desktop UI` and `Seaow Music · Mobile UI`) and getting explicit user approval. Never use Penpot Cloud.
-- **Zero-Trust Delivery, Cloud VM Release & GitHub Releases**: Operator signing keys (Minisign, Android keystore) and production SSH credentials are never stored inside the Cloud sandbox. Deliver verified changes via modular SSH-signed commits and tags on `main`, sign release artifacts out-of-tree via `seaowsign` (`desktop`, `androidui`, `androidapk`, `discordid`), publish atomically to `music.seaow.com` / `cdn.seaow.com`, **and always publish a matching GitHub Release (`vX.Y.Z`) via `gh workflow run publish_github_release.yml -f tag=vX.Y.Z` attaching the signed Windows Setup `.exe`, Android `.apk`, Linux `.deb`, and `SHA256SUMS.txt`**.
+- **Design Source of Truth (Penpot-First)**: Match approved self-hosted Penpot boards (`seaowpenpot` skill, team `Seaow`, project `Seaow Music`: `Seaow Music · Desktop UI` and `Seaow Music · Mobile UI`). Never use Penpot Cloud.
+- **Zero-Trust Delivery, Cloud VM Release & GitHub Releases**: Operator signing keys never enter the repo or GitHub Actions. Cross-compile Rust locally (`cargo-xwin` / NDK), sign artifacts locally via `seaowsign` (`desktop`, `androidapk`, `discordid`), deploy atomically to `cdn.seaow.com` / `music.seaow.com` and verify HTTPS **before** pushing SSH-signed tag `vX.Y.Z`, then mirror via `gh workflow run publish_github_release.yml -f tag=vX.Y.Z`.
 
 ---
 
 ## 3. Non-Negotiable Product & Engineering Invariants
 
-- **Design craft**: Minimalist premium UI, strict Espresso Dark / Crema Light parity, static `Google Sans` (SIL OFL 1.1) font everywhere, zero `"Seaow"` / `"Seaow Music"` text in main UI chrome (reserved for Settings -> About), zero marketing tags, zero AI UI or user API key fields.
-- **Platform separation**: Keep `apps/desktop/native/`, `apps/android/`, and `core/` strictly isolated. Desktop player uses 2 tabs (`Lyrics · Queue`, no Focus/SleepTimer); Mobile player uses 3 tabs (`Lyrics · Focus · Queue`).
-- **Security & playback**: Hermetic `oxc_parser` + QuickJS-NG solver (zero `deno`/`yt-dlp`), `.seao` v2 AEAD encryption (`ChaCha20-Poly1305`, RAM-only decryption), Listen Together E2E (`AES-256-GCM`), private on-device `TasteEngine` (`taste.json` `0600`, wiped on sign-out/account switch), strict CSP (`script-src 'self'`, 0 inline `<script>` in legacy web build), and Media3 `ExoPlayer` inside `SeaowMediaService` as the sole Android `AudioFocus` owner.
+- **Design craft**: Minimalist premium M3 UI, strict Espresso Dark (`#161210`/`#F2B880`) / Crema Light (`#FFF8F4`/`#784922`) parity, static `Google Sans` (`400/500/600/700`) everywhere, GPU `ClipRRect` rounded geometry, zero `"Seaow"` / `"Seaow Music"` text in main chrome (reserved for `Settings -> About`), zero marketing tags, zero Car Mode, zero technical jargon, zero AI UI or user API key fields.
+- **Platform separation**: Mobile uses 3 tabs (`Lyrics · Focus · Queue`, conditional `Track | Video` strictly when `has_video_clip == true`, `Sleep Timer` inside `···`); Desktop uses 2 tabs (`Lyrics · Queue`, no video toggle, no Focus/Sleep Timer).
+- **Security & playback**: Hermetic `oxc_parser` + QuickJS-NG solver (zero `deno`/`yt-dlp`), `.seao` v2 AEAD encryption (`ChaCha20-Poly1305`, RAM-only decryption), Listen Together E2E (`AES-256-GCM`), private on-device `TasteEngine` (`taste.json` `0600`, wiped on sign-out/account switch), and Media3 `ExoPlayer` inside `SeaowMediaService` as sole Android `AudioFocus` owner.
 
 ---
 
@@ -40,9 +40,11 @@ Before editing code, read:
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace
 cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc
+cargo xwin build --release -p seaowcore --target x86_64-pc-windows-msvc
+(cd apps/flutter && flutter analyze && flutter test)
 bash apps/android/tests/run_native_tests.sh
 node --test services/api/*.test.mjs services/together/*.test.mjs services/updates/*.test.mjs
-node --test tools/desktop/tests/native_packaging.test.mjs
+node --test tools/desktop/tests/native_packaging.test.mjs tools/desktop/tests/flutter_packaging.test.mjs
 node --test tools/android/tests/*.test.cjs
 pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test
 ```

@@ -6114,7 +6114,7 @@ dependencies = [
 
 [[package]]
 name = "seaow-music"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -6146,7 +6146,7 @@ dependencies = [
 
 [[package]]
 name = "seaowcore"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -6154,7 +6154,9 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "hkdf",
+ "libloading 0.8.9",
  "log",
+ "minisign-verify",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -6167,6 +6169,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "souvlaki",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -6176,7 +6179,7 @@ dependencies = [
 
 [[package]]
 name = "seaowdesktop"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "base64 0.22.1",
  "iced",
