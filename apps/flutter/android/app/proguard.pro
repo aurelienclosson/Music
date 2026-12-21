@@ -1,0 +1,23 @@
+# ProGuard / R8 rules for Seaow Music Flutter Android Host.
+# Preserves JNA / UniFFI FFI bridges, Media3 classes, and Flutter Android embedding.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.Library { *; }
+-keep class * extends com.sun.jna.Structure { *; }
+-keep class uniffi.** { *; }
+-keep class com.seaow.music.bridge.** { *; }
+-keep class com.seaow.music.SeaowMediaService { *; }
+-keep class com.seaow.music.SeaowMediaButtonReceiver { *; }
+-keep class com.seaow.music.AndroidUpdateReceiver { *; }
+-keep class com.seaow.music.MainActivity { *; }
+-keep class io.flutter.app.** { *; }
+-keep class io.flutter.plugin.** { *; }
+-keep class io.flutter.util.** { *; }
+-keep class io.flutter.view.** { *; }
+-keep class io.flutter.embedding.** { *; }
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+-dontwarn javax.naming.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn org.bouncycastle.**
+-dontwarn com.google.android.play.core.**

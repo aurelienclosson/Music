@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Direct APK distribution flavor (self-hosted on music.seaow.com):
+         Permits user-confirmed PackageInstaller updates for non-store installations. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <application>
+        <meta-data
+            android:name="com.seaow.music.DISTRIBUTION"
+            android:value="direct"
+            tools:replace="android:value" />
+    </application>
+</manifest>
