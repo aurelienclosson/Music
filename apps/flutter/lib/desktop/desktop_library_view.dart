@@ -384,9 +384,9 @@ class DesktopLibraryView extends StatelessWidget {
                       padding: isDropTarget
                           ? const EdgeInsets.all(4.0)
                           : EdgeInsets.zero,
-                      child: LongPressDraggable<int>(
+                      child: DesktopSlopDraggable<int>(
                         data: index,
-                        delay: const Duration(milliseconds: 220),
+                        maxSimultaneousDrags: 1,
                         feedback: Material(
                           color: Colors.transparent,
                           child: SizedBox(width: 176.0, child: card),

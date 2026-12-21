@@ -6114,7 +6114,7 @@ dependencies = [
 
 [[package]]
 name = "seaow-music"
-version = "2.4.4"
+version = "2.4.5"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -6146,7 +6146,7 @@ dependencies = [
 
 [[package]]
 name = "seaowcore"
-version = "2.4.4"
+version = "2.4.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -6179,7 +6179,7 @@ dependencies = [
 
 [[package]]
 name = "seaowdesktop"
-version = "2.4.4"
+version = "2.4.5"
 dependencies = [
  "base64 0.22.1",
  "iced",

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/seaow_core_bridge.dart';
@@ -120,8 +122,7 @@ class DesktopSidebar extends StatelessWidget {
                       const SizedBox(height: 10.0),
                       _SidebarNavPill(
                         key: const ValueKey<String>('desktop_nav_liked'),
-                        glyph: SeaowIcons.heartFilled,
-                        iconColor: scheme.primary,
+                        glyph: SeaowIcons.heartOutline,
                         label: strings.navLiked,
                         badgeCount: likedCount,
                         active: currentEntry.section == DesktopSection.liked,
@@ -132,8 +133,7 @@ class DesktopSidebar extends StatelessWidget {
                       const SizedBox(height: 2.0),
                       _SidebarNavPill(
                         key: const ValueKey<String>('desktop_nav_downloads'),
-                        glyph: SeaowIcons.downloadDone,
-                        iconColor: ext.success,
+                        glyph: SeaowIcons.download,
                         label: strings.navDownloads,
                         badgeCount: downloadedCount,
                         active:
@@ -141,16 +141,6 @@ class DesktopSidebar extends StatelessWidget {
                         collapsed: collapsed,
                         onTap: () =>
                             actions.onNavigateSection(DesktopSection.downloads),
-                      ),
-                      const SizedBox(height: 2.0),
-                      _SidebarNavPill(
-                        key: const ValueKey<String>('desktop_nav_podcasts'),
-                        glyph: SeaowIcons.podcasts,
-                        label: strings.navPodcasts,
-                        active: currentEntry.section == DesktopSection.podcasts,
-                        collapsed: collapsed,
-                        onTap: () =>
-                            actions.onNavigateSection(DesktopSection.podcasts),
                       ),
                     ],
                   ),
@@ -226,7 +216,7 @@ class DesktopSidebar extends StatelessWidget {
                                 activeColId.isNotEmpty &&
                                 activeColId == cleanId;
                             final isOffline = offlineColIds.contains(cleanId);
-                            return _SidebarPlaylistTile(
+                            final tile = _SidebarPlaylistTile(
                               playlist: pl,
                               displayTitle: resolveDesktopSafeTitle(
                                 pl,
@@ -248,6 +238,87 @@ class DesktopSidebar extends StatelessWidget {
                                   seedCover: pl.cover,
                                 );
                               },
+                            );
+                            if (playlists.length <= 1) {
+                              return tile;
+                            }
+                            final feedbackWidth = collapsed
+                                ? (width - 20.0).clamp(44.0, 56.0)
+                                : (width - 24.0).clamp(160.0, 320.0);
+                            return DragTarget<int>(
+                              onWillAcceptWithDetails:
+                                  (DragTargetDetails<int> details) =>
+                                      details.data != index &&
+                                      details.data >= 0 &&
+                                      details.data < playlists.length,
+                              onAcceptWithDetails:
+                                  (DragTargetDetails<int> details) {
+                                    unawaited(
+                                      controller.library.reorderPlaylist(
+                                        details.data,
+                                        index,
+                                      ),
+                                    );
+                                  },
+                              builder:
+                                  (
+                                    BuildContext ctx,
+                                    List<int?> candidateData,
+                                    List<dynamic> _,
+                                  ) {
+                                    final isDropTarget =
+                                        candidateData.isNotEmpty;
+                                    return AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 140,
+                                      ),
+                                      curve: Curves.easeOutCubic,
+                                      decoration: isDropTarget
+                                          ? BoxDecoration(
+                                              borderRadius:
+                                                  SeaowShapes.mdRadius,
+                                              border: Border.all(
+                                                color: scheme.primary,
+                                                width: 1.5,
+                                              ),
+                                              color: scheme.primaryContainer
+                                                  .withValues(alpha: 0.22),
+                                            )
+                                          : const BoxDecoration(),
+                                      child: DesktopSlopDraggable<int>(
+                                        data: index,
+                                        axis: Axis.vertical,
+                                        maxSimultaneousDrags: 1,
+                                        feedback: Material(
+                                          color: Colors.transparent,
+                                          child: SizedBox(
+                                            width: feedbackWidth,
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    scheme.surfaceContainerHigh,
+                                                borderRadius:
+                                                    SeaowShapes.mdRadius,
+                                                boxShadow: const <BoxShadow>[
+                                                  BoxShadow(
+                                                    color: Color(0x4D000000),
+                                                    blurRadius: 16.0,
+                                                    offset: Offset(0.0, 6.0),
+                                                  ),
+                                                ],
+                                              ),
+                                              child: tile,
+                                            ),
+                                          ),
+                                        ),
+                                        childWhenDragging: Opacity(
+                                          opacity: 0.34,
+                                          child: tile,
+                                        ),
+                                        child: tile,
+                                      ),
+                                    );
+                                  },
                             );
                           },
                         ),
@@ -338,7 +409,6 @@ class _SidebarNavPill extends StatelessWidget {
     required this.active,
     required this.collapsed,
     required this.onTap,
-    this.iconColor,
     this.badgeCount = 0,
   });
 
@@ -347,7 +417,6 @@ class _SidebarNavPill extends StatelessWidget {
   final bool active;
   final bool collapsed;
   final VoidCallback onTap;
-  final Color? iconColor;
   final int badgeCount;
 
   @override
@@ -355,7 +424,7 @@ class _SidebarNavPill extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final fg = active ? scheme.onSecondaryContainer : scheme.onSurface;
     final resolvedIconColor =
-        iconColor ?? (active ? scheme.primary : scheme.onSurfaceVariant);
+        active ? scheme.primary : scheme.onSurfaceVariant;
 
     final content = Material(
       color: active ? scheme.secondaryContainer : Colors.transparent,

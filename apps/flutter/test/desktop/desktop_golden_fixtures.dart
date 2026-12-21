@@ -60,15 +60,24 @@ class DesktopTestHarness {
     required this.controller,
     required this.transport,
     required this.windowGateway,
+    this.tempDir,
   });
 
   final AppController controller;
   final FakeCoreTransport transport;
   final FakeDesktopWindowGateway windowGateway;
+  final Directory? tempDir;
 
   Future<void> dispose() async {
     await controller.shutdown();
     controller.dispose();
+    if (tempDir != null) {
+      try {
+        if (tempDir!.existsSync()) {
+          tempDir!.deleteSync(recursive: true);
+        }
+      } catch (_) {}
+    }
   }
 }
 
@@ -107,10 +116,11 @@ Future<DesktopTestHarness> createDesktopTestHarness({
       volume: 78,
     ),
   );
+  final tempDir = Directory.systemTemp.createTempSync('seaow_test_desktop_');
   if (autoInitialize) {
     await controller.initialize(
-      localDir: '/tmp/test_desktop_local',
-      configDir: '/tmp/test_desktop_config',
+      localDir: '${tempDir.path}${Platform.pathSeparator}local',
+      configDir: '${tempDir.path}${Platform.pathSeparator}config',
       enableBackgroundTimers: false,
     );
     if (signedIn && autoLoadQueue) {
@@ -127,6 +137,7 @@ Future<DesktopTestHarness> createDesktopTestHarness({
     controller: controller,
     transport: transport,
     windowGateway: windowGateway,
+    tempDir: tempDir,
   );
 }
 

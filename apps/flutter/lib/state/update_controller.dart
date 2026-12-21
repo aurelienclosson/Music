@@ -14,7 +14,7 @@ class UpdateController extends ChangeNotifier {
     required this._bridge,
     required this._stringsProvider,
     required this.isDesktop,
-    this.currentVersion = '2.4.4',
+    this.currentVersion = '2.4.5',
     this._mobilePlatform,
   }) {
     if (!isDesktop && _mobilePlatform != null) {

@@ -39,6 +39,100 @@ class SeaowArtwork extends StatelessWidget {
   );
 
   static final RegExp _offlineHexHashPattern = RegExp(r'^[0-9a-fA-F]{16,64}$');
+  static final RegExp _googleSizeSuffixPattern = RegExp(
+    r'=(?:w\d+(?:-h\d+)?|s\d+)(?:-[^/?#]*)?$',
+    caseSensitive: false,
+  );
+
+  static bool _isGoogleArtworkHost(String host) {
+    final h = host.toLowerCase();
+    return h == 'googleusercontent.com' ||
+        h.endsWith('.googleusercontent.com') ||
+        h == 'ggpht.com' ||
+        h.endsWith('.ggpht.com');
+  }
+
+  static bool _isYtImgHost(String host) {
+    final h = host.toLowerCase();
+    return h == 'ytimg.com' || h.endsWith('.ytimg.com');
+  }
+
+  /// Upgrades Google (`googleusercontent.com`, `ggpht.com`) and YouTube
+  /// (`ytimg.com`) low-res thumbnail URLs (`=w60-h60`, `=w120-h120`, `=s120`,
+  /// `default.jpg`, `mqdefault.jpg`) to crisp high-resolution artwork.
+  static String upgradeCoverUrlHiRes(String url, {int targetPx = 1200}) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      return trimmed;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return trimmed;
+    }
+    final dim = targetPx.clamp(256, 1200);
+    if (_isGoogleArtworkHost(uri.host)) {
+      final path = uri.path;
+      final lastSlash = path.lastIndexOf('/');
+      final prefix = lastSlash >= 0 ? path.substring(0, lastSlash + 1) : '';
+      final tail = lastSlash >= 0 ? path.substring(lastSlash + 1) : path;
+      final suffix = '=w$dim-h$dim-l92-rj';
+      String updatedTail;
+      if (_googleSizeSuffixPattern.hasMatch(tail)) {
+        updatedTail = tail.replaceFirst(_googleSizeSuffixPattern, suffix);
+      } else if (!tail.contains('=') && tail.isNotEmpty) {
+        updatedTail = '$tail$suffix';
+      } else {
+        return trimmed;
+      }
+      return uri.replace(path: '$prefix$updatedTail').toString();
+    }
+    if (_isYtImgHost(uri.host)) {
+      final segments = uri.pathSegments;
+      if (segments.length == 3 &&
+          (segments[0].toLowerCase() == 'vi' ||
+              segments[0].toLowerCase() == 'vi_webp') &&
+          segments[1].isNotEmpty) {
+        final file = segments[2];
+        final dot = file.lastIndexOf('.');
+        if (dot > 0) {
+          final stem = file.substring(0, dot).toLowerCase();
+          final ext = file.substring(dot + 1).toLowerCase();
+          if ((stem == 'default' ||
+                  stem == 'mqdefault' ||
+                  (stem == 'hqdefault' && uri.hasQuery)) &&
+              (ext == 'jpg' || ext == 'webp')) {
+            return Uri(
+              scheme: uri.scheme,
+              host: uri.host,
+              port: uri.hasPort ? uri.port : null,
+              path: '/${segments[0]}/${segments[1]}/hqdefault.$ext',
+            ).toString();
+          }
+        }
+      }
+    }
+    return trimmed;
+  }
+
+  static int _targetCoverPixels(double? width, double? height) {
+    final double? maxDim;
+    if (width != null && height != null) {
+      maxDim = math.max(width, height);
+    } else {
+      maxDim = width ?? height;
+    }
+    if (maxDim == null || maxDim > 200.0) {
+      return 1200;
+    }
+    if (maxDim > 72.0) {
+      return 544;
+    }
+    return 256;
+  }
 
   final String? coverUrl;
   final ImageProvider<Object>? imageProvider;
@@ -65,6 +159,7 @@ class SeaowArtwork extends StatelessWidget {
     SeaowCoreBridge? bridge,
     OfflineCoverLoader? offlineCoverLoader,
     Object? offlineLoaderKey,
+    int targetPixels = 1200,
   }) {
     if (imageProvider != null) {
       return imageProvider;
@@ -99,7 +194,7 @@ class SeaowArtwork extends StatelessWidget {
         uri.hasAuthority &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty) {
-      return NetworkImage(trimmed);
+      return NetworkImage(upgradeCoverUrlHiRes(trimmed, targetPx: targetPixels));
     }
     return null;
   }
@@ -108,12 +203,14 @@ class SeaowArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveWidth = width ?? size;
     final effectiveHeight = height ?? size;
+    final targetPixels = _targetCoverPixels(effectiveWidth, effectiveHeight);
     final effectiveProvider = resolveImageProvider(
       coverUrl: coverUrl,
       imageProvider: imageProvider,
       bridge: bridge,
       offlineCoverLoader: offlineCoverLoader,
       offlineLoaderKey: offlineLoaderKey,
+      targetPixels: targetPixels,
     );
     final effectiveHue =
         hue ??
@@ -128,6 +225,9 @@ class SeaowArtwork extends StatelessWidget {
     }
     final shouldShowGlyph =
         showFallbackGlyph && (minDim == null || minDim >= 28.0);
+    final filterQuality = (minDim == null || minDim >= 140.0)
+        ? FilterQuality.high
+        : FilterQuality.medium;
 
     final stack = Stack(
       fit: StackFit.expand,
@@ -141,7 +241,7 @@ class SeaowArtwork extends StatelessWidget {
           Image(
             image: effectiveProvider,
             fit: fit,
-            filterQuality: FilterQuality.medium,
+            filterQuality: filterQuality,
             gaplessPlayback: true,
             frameBuilder:
                 (

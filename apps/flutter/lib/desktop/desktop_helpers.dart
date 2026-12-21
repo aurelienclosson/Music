@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../core/text_sanitizer.dart';
 import '../l10n/seaow_strings.dart';
 import '../models/social.dart';
@@ -189,3 +192,82 @@ List<TrackItem> sortDesktopLibraryTracks({
   });
   return List<TrackItem>.unmodifiable(copy);
 }
+
+class _DesktopSlopPointerState extends MultiDragPointerState {
+  _DesktopSlopPointerState(
+    super.initialPosition,
+    super.kind,
+    super.gestureSettings,
+  );
+
+  @override
+  void checkForResolutionAfterMove() {
+    assert(pendingDelta != null);
+    final slop = kind == PointerDeviceKind.mouse
+        ? 6.0
+        : computeHitSlop(kind, gestureSettings);
+    if (pendingDelta!.distance > slop) {
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) {
+    starter(initialPosition);
+  }
+}
+
+class _DesktopSlopMultiDragGestureRecognizer
+    extends MultiDragGestureRecognizer {
+  _DesktopSlopMultiDragGestureRecognizer({super.allowedButtonsFilter})
+    : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) {
+    return _DesktopSlopPointerState(
+      event.position,
+      event.kind,
+      gestureSettings,
+    );
+  }
+
+  @override
+  String get debugDescription => 'desktop slop multidrag';
+}
+
+/// Mouse-friendly [Draggable] that preserves normal [InkWell] clicks while
+/// starting a drag immediately once the pointer moves past a small slop in any
+/// direction (1D sidebar list or 2D library grid).
+class DesktopSlopDraggable<T extends Object> extends Draggable<T> {
+  const DesktopSlopDraggable({
+    super.key,
+    required super.child,
+    required super.feedback,
+    super.data,
+    super.axis,
+    super.childWhenDragging,
+    super.feedbackOffset,
+    super.dragAnchorStrategy,
+    super.maxSimultaneousDrags,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDraggableCanceled,
+    super.onDragEnd,
+    super.onDragCompleted,
+    super.ignoringFeedbackSemantics,
+    super.ignoringFeedbackPointer,
+    super.rootOverlay,
+    super.hitTestBehavior,
+    super.allowedButtonsFilter,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) {
+    return _DesktopSlopMultiDragGestureRecognizer(
+      allowedButtonsFilter: allowedButtonsFilter,
+    )..onStart = onStart;
+  }
+}
+
