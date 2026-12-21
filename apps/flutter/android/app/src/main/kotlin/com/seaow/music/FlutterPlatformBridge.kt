@@ -106,12 +106,11 @@ internal class FlutterPlatformBridge(
     init {
         methodChannel.setMethodCallHandler(this)
         setupEventChannels()
-        SeaowMediaService.controller().addListener(controllerListener)
-        bluetoothRouter.register()
-        AndroidMediaDispatch.consumePendingDeepLink()?.let { dispatchDeeplink(it) }
-        startDeeplinkCollector()
-        startUpdateCollector()
-        startErrorCollector()
+        runCatching { SeaowMediaService.controller().addListener(controllerListener) }
+        runCatching { bluetoothRouter.register() }
+        runCatching { AndroidMediaDispatch.consumePendingDeepLink()?.let { dispatchDeeplink(it) } }
+        runCatching { startDeeplinkCollector() }
+        runCatching { startUpdateCollector() }
     }
 
     fun onResume() {

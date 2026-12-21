@@ -2,7 +2,7 @@ name: seaow_music
 description: Unified Material 3 music client for Mobile and Desktop.
 publish_to: 'none'
 
-version: 2.4.0+2040000
+version: 2.4.1+2040100
 
 environment:
   sdk: ^3.14.0

@@ -72,6 +72,11 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- Use stable Skia OpenGL ES backend to prevent Impeller Vulkan crashes on Samsung Exynos/Xclipse -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
+
         <!-- Foreground Media3 MediaLibraryService owning ExoPlayer, AudioFocus, lockscreen controls, Android Auto, Bluetooth AVRCP & voice commands -->
         <service
             android:name=".SeaowMediaService"

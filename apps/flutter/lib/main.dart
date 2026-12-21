@@ -60,6 +60,13 @@ class SeaowNoScrollbarBehavior extends MaterialScrollBehavior {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    debugPrint('Seaow uncaught async error: $error');
+    return true;
+  };
   final platform = defaultTargetPlatform;
   final isDesktop = _isDesktopPlatform(platform);
   final bridge = SeaowCoreBridge(transport: FfiCoreTransport());
@@ -70,7 +77,11 @@ void main() {
     desktopWindow: isDesktop ? MethodChannelDesktopWindow() : null,
     localPlatform: _connectPlatformFor(platform),
   );
-  unawaited(controller.initialize());
+  unawaited(
+    controller.initialize().catchError((Object error, StackTrace stack) {
+      debugPrint('Seaow initialize error: $error');
+    }),
+  );
   runApp(SeaowApp(controller: controller));
 }
 

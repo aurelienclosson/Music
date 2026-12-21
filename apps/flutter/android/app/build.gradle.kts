@@ -88,8 +88,8 @@ android {
         applicationId = "com.seaow.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2_040_000
-        versionName = "2.4.0"
+        versionCode = 2_040_100
+        versionName = "2.4.1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -129,18 +129,16 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Keep R8 Full Mode disabled under AGP 9 + Flutter 3.50 + Media3 + JNA so
+            // Flutter embedding, Coroutines ServiceLoader, Media3, and UniFFI stay intact.
+            isMinifyEnabled = false
+            isShrinkResources = false
             val envSigning = signingConfigs.findByName("releaseEnv")
             signingConfig = if (envSigning?.storeFile != null) {
                 envSigning
             } else {
                 signingConfigs.getByName("debug")
             }
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard.pro"
-            )
         }
     }
 
