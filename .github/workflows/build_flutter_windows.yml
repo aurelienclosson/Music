@@ -1,0 +1,100 @@
+# Fast Windows x64 Flutter release bundle builder for Seaow Music.
+# Builds strictly the Flutter Windows runner + Dart AOT bundle (`seaow-music.exe`,
+# `flutter_windows.dll`, `data/app.so`, `data/icudtl.dat`, `data/flutter_assets/`).
+# Zero Rust, zero Cargo, and zero signing keys ever run on GitHub Actions:
+# `seaowcore.dll` is cross-compiled locally via `cargo-xwin`, NSIS packaging runs
+# locally via `makensis`, and signatures are produced locally via `seaowsign`.
+name: Build Flutter Windows Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (branch, tag, or commit SHA) to build"
+        required: false
+        default: "main"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-flutter-windows-${{ inputs.ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  build_flutter_windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'main' }}
+          fetch-depth: 1
+
+      - name: Set up Flutter 3.50.0 (stable, cached)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.0"
+          channel: "stable"
+          cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.LOCALAPPDATA }}\Pub\Cache
+          key: flutter-pub-windows-${{ hashFiles('apps/flutter/pubspec.lock') }}
+          restore-keys: |
+            flutter-pub-windows-
+
+      - name: Fetch Dart dependencies and build Windows release bundle
+        working-directory: apps/flutter
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter --version
+          flutter pub get
+          flutter build windows --release
+
+      - name: Verify Flutter Windows release bundle integrity
+        working-directory: apps/flutter/build/windows/x64/runner/Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $requiredFiles = @(
+            'seaow-music.exe',
+            'flutter_windows.dll',
+            'data\app.so',
+            'data\icudtl.dat'
+          )
+          foreach ($rel in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $rel -PathType Leaf)) {
+              throw "Missing required bundle file: $rel"
+            }
+            if ((Get-Item -LiteralPath $rel).Length -le 0) {
+              throw "Empty required bundle file: $rel"
+            }
+          }
+          if (-not (Test-Path -LiteralPath 'data\flutter_assets' -PathType Container)) {
+            throw "Missing required bundle directory: data\flutter_assets"
+          }
+          $assetCount = (Get-ChildItem -LiteralPath 'data\flutter_assets' -Recurse -File).Count
+          if ($assetCount -le 0) {
+            throw "Empty bundle directory: data\flutter_assets"
+          }
+          $forbidden = Get-ChildItem -Recurse -File | Where-Object {
+            $_.Name -match '^(WebView2Loader\.dll|MicrosoftEdgeWebview2Setup\.exe|deno\.exe|yt-dlp\.exe)$'
+          }
+          if ($forbidden) {
+            throw "Forbidden legacy artifact found in bundle: $($forbidden.FullName -join ', ')"
+          }
+          Get-ChildItem -Recurse -File | Select-Object FullName, Length
+
+      - name: Upload Flutter Windows release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: seaow-flutter-windows-x64
+          path: apps/flutter/build/windows/x64/runner/Release
+          retention-days: 3
+          if-no-files-found: error
