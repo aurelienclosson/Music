@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/text_sanitizer.dart';
@@ -537,6 +538,85 @@ class MobilePillChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Long-press draggable & drop-target wrapper enabling tactile 2-column
+/// playlist grid reordering with haptic feedback and elevated drag preview.
+class MobileReorderablePlaylistSlot extends StatelessWidget {
+  const MobileReorderablePlaylistSlot({
+    super.key,
+    required this.index,
+    required this.totalCount,
+    required this.tileWidth,
+    required this.onReorder,
+    required this.child,
+  });
+
+  final int index;
+  final int totalCount;
+  final double tileWidth;
+  final void Function(int oldIndex, int newIndex) onReorder;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (DragTargetDetails<int> details) =>
+          details.data != index &&
+          details.data >= 0 &&
+          details.data < totalCount,
+      onAcceptWithDetails: (DragTargetDetails<int> details) {
+        unawaited(HapticFeedback.selectionClick());
+        onReorder(details.data, index);
+      },
+      builder: (BuildContext ctx, List<int?> candidateData, List<dynamic> _) {
+        final isDropTarget = candidateData.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          decoration: isDropTarget
+              ? BoxDecoration(
+                  borderRadius: SeaowShapes.xlRadius,
+                  border: Border.all(color: scheme.primary, width: 2.0),
+                  color: scheme.primaryContainer.withValues(alpha: 0.18),
+                )
+              : const BoxDecoration(),
+          padding: isDropTarget ? const EdgeInsets.all(4.0) : EdgeInsets.zero,
+          child: LongPressDraggable<int>(
+            data: index,
+            delay: const Duration(milliseconds: 280),
+            onDragStarted: () => unawaited(HapticFeedback.mediumImpact()),
+            feedback: Material(
+              color: Colors.transparent,
+              child: Transform.scale(
+                scale: 1.04,
+                child: SizedBox(
+                  width: tileWidth,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHigh,
+                      borderRadius: SeaowShapes.xlRadius,
+                      boxShadow: const <BoxShadow>[
+                        BoxShadow(
+                          color: Color(0x55000000),
+                          blurRadius: 20.0,
+                          offset: Offset(0.0, 8.0),
+                        ),
+                      ],
+                    ),
+                    child: Padding(padding: const EdgeInsets.all(6.0), child: child),
+                  ),
+                ),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: 0.34, child: child),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

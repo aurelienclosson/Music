@@ -159,8 +159,6 @@ ThemeData _buildTheme({
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: scheme.primary,
-        foregroundColor: scheme.onPrimary,
         minimumSize: const Size(0, SeaowTypography.primaryCtaHeight),
         shape: SeaowShapes.pillShape,
         textStyle: SeaowTypography.pillButton,

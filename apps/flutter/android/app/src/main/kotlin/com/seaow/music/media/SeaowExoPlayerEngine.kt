@@ -94,6 +94,7 @@ class SeaowExoPlayerEngine(
     private var audioDeviceCallback: AudioDeviceCallback? = null
 
     @Volatile private var activeStreamUserAgent: String = DEFAULT_USER_AGENT
+    @Volatile private var syncingPlayWhenReady: Boolean = false
     private var activeTrackIdLoadingOrLoaded: String? = null
     private var activeTrackFailedOnce: Boolean = false
     private var activePingUrl: String? = null
@@ -103,6 +104,7 @@ class SeaowExoPlayerEngine(
     private var playbackPingJob: Job? = null
 
     var onPlaybackBusyChanged: ((playing: Boolean, buffering: Boolean) -> Unit)? = null
+    var onMediaStateChanged: ((requireForeground: Boolean) -> Unit)? = null
 
     val playerOrNull: ExoPlayer? get() = exoPlayer
 
@@ -110,6 +112,7 @@ class SeaowExoPlayerEngine(
         _stateFlow.value = next
         syncSnapshotToExoPlayer(next)
         onPlaybackBusyChanged?.invoke(next.playing, next.buffering)
+        onMediaStateChanged?.invoke(next.playing || next.buffering)
     }
 
     fun initialize(): ExoPlayer {
@@ -117,7 +120,18 @@ class SeaowExoPlayerEngine(
         controller.addListener(controllerListener)
         controller.onSeekRequested = { seconds ->
             val targetMs = (seconds * 1000.0).toLong().coerceAtLeast(0L)
-            exoPlayer?.seekTo(targetMs)
+            exoPlayer?.let { player ->
+                val wantPlay = controller.snapshot.playing && !controller.snapshot.isRemoteConnectActive
+                syncingPlayWhenReady = true
+                try {
+                    player.seekTo(targetMs)
+                    if (wantPlay && !player.playWhenReady) {
+                        player.playWhenReady = true
+                    }
+                } finally {
+                    syncingPlayWhenReady = false
+                }
+            }
         }
 
         val seaoFactory = SeaowSeaoDataSource.Factory(
@@ -159,14 +173,29 @@ class SeaowExoPlayerEngine(
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(routingDataSourceFactory))
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 volume = SeaowPlayerSnapshot.UNITY_PLAYER_VOLUME
                 addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying != controller.snapshot.playing && !controller.snapshot.isRemoteConnectActive) {
-                            if (isPlaying) controller.play() else controller.pause()
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (syncingPlayWhenReady || controller.snapshot.isRemoteConnectActive) {
+                            return
                         }
+                        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                            return
+                        }
+                        // Only mirror genuine external play/pause transitions (audio focus loss,
+                        // headset unplug, lockscreen/Bluetooth MediaSession commands) into state.
+                        if (playWhenReady != controller.snapshot.playing) {
+                            if (playWhenReady) controller.play() else controller.pause()
+                        }
+                        onMediaStateChanged?.invoke(playWhenReady)
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        // Never call controller.pause() here: ExoPlayer sets isPlaying=false during
+                        // every seek, buffer stall, and track switch while playWhenReady stays true.
                         if (isPlaying) {
                             startProgressTicker()
                             schedulePlaybackPingIfNeeded()
@@ -174,6 +203,7 @@ class SeaowExoPlayerEngine(
                             cancelPlaybackPing()
                             if (playbackState != Player.STATE_BUFFERING) stopProgressTicker()
                         }
+                        onMediaStateChanged?.invoke(isPlaying || playWhenReady)
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -184,6 +214,18 @@ class SeaowExoPlayerEngine(
                         if (buffering || isPlaying) startProgressTicker() else stopProgressTicker()
                         if (playbackState == Player.STATE_READY) {
                             _playbackError.value = null
+                            if (controller.snapshot.playing &&
+                                !controller.snapshot.isRemoteConnectActive &&
+                                !playWhenReady
+                            ) {
+                                syncingPlayWhenReady = true
+                                try {
+                                    playWhenReady = true
+                                } finally {
+                                    syncingPlayWhenReady = false
+                                }
+                            }
+                            onMediaStateChanged?.invoke(playWhenReady)
                         } else if (playbackState == Player.STATE_ENDED) {
                             stopProgressTicker()
                             controller.next(autoTriggered = true)
@@ -321,7 +363,12 @@ class SeaowExoPlayerEngine(
         }
         val current = state.currentTrack
         if (current != null) {
-            if (activeTrackIdLoadingOrLoaded != current.id) {
+            val sameTrack = activeTrackIdLoadingOrLoaded == current.id
+            val needsInitialOrRetryLoad = !sameTrack ||
+                (state.playing &&
+                    resolveJob?.isActive != true &&
+                    player.currentMediaItem?.mediaId != current.id)
+            if (needsInitialOrRetryLoad) {
                 activeTrackFailedOnce = false
                 pingSentForTrackId = null
                 activePingUrl = null
@@ -335,15 +382,38 @@ class SeaowExoPlayerEngine(
             resolveJob?.cancel()
             stopProgressTicker()
             cancelPlaybackPing()
-            player.stop()
-            player.clearMediaItems()
+            syncingPlayWhenReady = true
+            try {
+                player.playWhenReady = false
+                player.stop()
+                player.clearMediaItems()
+            } finally {
+                syncingPlayWhenReady = false
+            }
         }
 
         if (state.isRemoteConnectActive) {
-            if (player.isPlaying) player.pause()
+            if (player.isPlaying || player.playWhenReady) {
+                syncingPlayWhenReady = true
+                try {
+                    player.pause()
+                } finally {
+                    syncingPlayWhenReady = false
+                }
+            }
         } else if (current != null && player.currentMediaItem?.mediaId == current.id) {
-            if (state.playing != player.playWhenReady) {
-                player.playWhenReady = state.playing
+            syncingPlayWhenReady = true
+            try {
+                if (state.playing && player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                } else if (state.playing && player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                if (state.playing != player.playWhenReady) {
+                    player.playWhenReady = state.playing
+                }
+            } finally {
+                syncingPlayWhenReady = false
             }
         }
 
@@ -421,23 +491,34 @@ class SeaowExoPlayerEngine(
     ) {
         activeStreamUserAgent = userAgent
         activePingUrl = pingUrl
+        val metadataBuilder = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setDisplayTitle(track.title)
+            .setSubtitle(track.artist)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+        if (track.album.isNotBlank()) {
+            metadataBuilder.setAlbumTitle(track.album)
+        }
+        track.cover?.takeIf { it.isNotBlank() }?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
         val item = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .setArtworkUri(track.cover?.let(Uri::parse))
-                    .build()
-            )
+            .setMediaMetadata(metadataBuilder.build())
             .build()
-        player.setMediaItem(item)
-        player.prepare()
         val wantPlay = controller.snapshot.playing && !controller.snapshot.isRemoteConnectActive
-        player.playWhenReady = wantPlay
+        syncingPlayWhenReady = true
+        try {
+            player.setMediaItem(item)
+            player.prepare()
+            player.playWhenReady = wantPlay
+        } finally {
+            syncingPlayWhenReady = false
+        }
         if (wantPlay) startProgressTicker()
+        onMediaStateChanged?.invoke(wantPlay)
     }
 
     private fun startProgressTicker() {

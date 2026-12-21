@@ -58,6 +58,7 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
     with WidgetsBindingObserver {
   FusedPillTab? _activeSideTab;
   double _dragOffsetX = 0.0;
+  double _dragOffsetY = 0.0;
   bool _clipLifecyclePaused = false;
 
   @override
@@ -119,6 +120,27 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
   void _handleHorizontalDragCancel() {
     if (_dragOffsetX != 0.0) {
       setState(() => _dragOffsetX = 0.0);
+    }
+  }
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details) {
+    final next = (_dragOffsetY + details.delta.dy).clamp(0.0, 220.0);
+    setState(() => _dragOffsetY = next);
+  }
+
+  void _handleVerticalDragEnd(DragEndDetails details) {
+    final dy = _dragOffsetY;
+    final velocity = details.primaryVelocity ?? 0.0;
+    final shouldCollapse = dy >= 84.0 || (velocity > 380.0 && dy >= 32.0);
+    setState(() => _dragOffsetY = 0.0);
+    if (shouldCollapse) {
+      widget.onCollapse();
+    }
+  }
+
+  void _handleVerticalDragCancel() {
+    if (_dragOffsetY != 0.0) {
+      setState(() => _dragOffsetY = 0.0);
     }
   }
 
@@ -252,110 +274,134 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
     return Material(
       key: const ValueKey<String>('mobile_now_playing_screen'),
       color: scheme.surface,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final coverHeight = constraints.maxHeight * 0.62;
-          final compactHeight = constraints.maxHeight < 680.0;
+      child: Transform.translate(
+        offset: Offset(0.0, _dragOffsetY * 0.45),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final coverHeight = constraints.maxHeight * 0.62;
+            final compactHeight = constraints.maxHeight < 680.0;
 
-          return Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              MobileNowPlayingAmbientBackdrop(
+            final Widget activeBody;
+            if (showCoverView) {
+              activeBody = _buildCoverControlsStage(
+                context,
+                track: track,
+                playerState: playerState,
+                clipActive: clipActive,
+                isLiked: isLiked,
+                isInPlaylist: isInPlaylist,
+                isDownloaded: isDownloaded,
+                isDownloading: isDownloading,
+                overLightArtwork: stagePalette.usesDarkInk,
+                compactHeight: compactHeight,
+              );
+            } else if (_activeSideTab == FusedPillTab.lyrics) {
+              activeBody = MobileNowPlayingLyricsPanel(
                 controller: controller,
                 track: track,
-                coverTint: coverTint,
-                stagePalette: stagePalette,
-                isDark: isDark,
-              ),
-              if (showCoverView && !clipActive)
-                Positioned(
-                  top: 0.0,
-                  left: 0.0,
-                  right: 0.0,
-                  height: coverHeight,
-                  child: MobileNowPlayingCoverStage(
-                    controller: controller,
-                    track: track,
-                    coverTint: coverTint,
-                    isDark: isDark,
-                    dragOffsetX: _dragOffsetX,
-                    onHorizontalDragUpdate: _handleHorizontalDragUpdate,
-                    onHorizontalDragEnd: _handleHorizontalDragEnd,
-                    onHorizontalDragCancel: _handleHorizontalDragCancel,
-                  ),
+                playerState: playerState,
+                isLiked: isLiked,
+                isInPlaylist: isInPlaylist,
+                onClosePanel: () => setState(() => _activeSideTab = null),
+                onOpenPlaylistPicker: () => widget.onOpenPlaylistPicker(track),
+              );
+            } else {
+              activeBody = MobileNowPlayingQueuePanel(
+                controller: controller,
+                track: track,
+                playerState: playerState,
+                knownInPlaylistIds: widget.knownInPlaylistIds,
+                onClosePanel: () => setState(() => _activeSideTab = null),
+                onOpenOverflow: widget.onOpenOverflow,
+                onOpenPlaylistPicker: widget.onOpenPlaylistPicker,
+              );
+            }
+
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                MobileNowPlayingAmbientBackdrop(
+                  controller: controller,
+                  track: track,
+                  coverTint: coverTint,
+                  stagePalette: stagePalette,
+                  isDark: isDark,
                 ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (showCoverView)
-                    Expanded(
-                      child: _buildCoverControlsStage(
-                        context,
-                        track: track,
-                        playerState: playerState,
-                        clipActive: clipActive,
-                        isLiked: isLiked,
-                        isInPlaylist: isInPlaylist,
-                        isDownloaded: isDownloaded,
-                        isDownloading: isDownloading,
-                        overLightArtwork: stagePalette.usesDarkInk,
-                        compactHeight: compactHeight,
-                      ),
-                    )
-                  else if (_activeSideTab == FusedPillTab.lyrics)
-                    Expanded(
-                      child: MobileNowPlayingLyricsPanel(
+                if (showCoverView && !clipActive)
+                  Positioned(
+                    top: 0.0,
+                    left: 0.0,
+                    right: 0.0,
+                    height: coverHeight,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 260),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: MobileNowPlayingCoverStage(
+                        key: ValueKey<String>('mobile_np_cover_${track.id}'),
                         controller: controller,
                         track: track,
-                        playerState: playerState,
-                        isLiked: isLiked,
-                        isInPlaylist: isInPlaylist,
-                        onClosePanel: () =>
-                            setState(() => _activeSideTab = null),
-                        onOpenPlaylistPicker: () =>
-                            widget.onOpenPlaylistPicker(track),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: MobileNowPlayingQueuePanel(
-                        controller: controller,
-                        track: track,
-                        playerState: playerState,
-                        knownInPlaylistIds: widget.knownInPlaylistIds,
-                        onClosePanel: () =>
-                            setState(() => _activeSideTab = null),
-                        onOpenOverflow: widget.onOpenOverflow,
-                        onOpenPlaylistPicker: widget.onOpenPlaylistPicker,
-                      ),
-                    ),
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        24.0,
-                        8.0,
-                        24.0,
-                        12.0,
-                      ),
-                      child: FusedNowPlayingPill(
-                        activeSideTab: _activeSideTab,
-                        focusActive: playerState.focusMode,
-                        strings: strings,
-                        onToggleLyrics: () =>
-                            _toggleSideTab(FusedPillTab.lyrics),
-                        onToggleFocus: () => controller.player.setFocusMode(
-                          !playerState.focusMode,
-                        ),
-                        onToggleQueue: () => _toggleSideTab(FusedPillTab.queue),
+                        coverTint: coverTint,
+                        isDark: isDark,
+                        dragOffsetX: _dragOffsetX,
+                        onHorizontalDragUpdate: _handleHorizontalDragUpdate,
+                        onHorizontalDragEnd: _handleHorizontalDragEnd,
+                        onHorizontalDragCancel: _handleHorizontalDragCancel,
                       ),
                     ),
                   ),
-                ],
-              ),
-            ],
-          );
-        },
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey<String>(
+                          'mobile_np_panel_${_activeSideTab?.name ?? 'cover'}',
+                        ),
+                        tween: Tween<double>(begin: 0.0, end: 1.0),
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        builder: (BuildContext ctx, double t, Widget? child) {
+                          return Opacity(
+                            opacity: t.clamp(0.0, 1.0),
+                            child: FractionalTranslation(
+                              translation: Offset(0.0, 0.025 * (1.0 - t)),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: activeBody,
+                      ),
+                    ),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          24.0,
+                          8.0,
+                          24.0,
+                          12.0,
+                        ),
+                        child: FusedNowPlayingPill(
+                          activeSideTab: _activeSideTab,
+                          focusActive: playerState.focusMode,
+                          strings: strings,
+                          onToggleLyrics: () =>
+                              _toggleSideTab(FusedPillTab.lyrics),
+                          onToggleFocus: () => controller.player.setFocusMode(
+                            !playerState.focusMode,
+                          ),
+                          onToggleQueue: () =>
+                              _toggleSideTab(FusedPillTab.queue),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -589,6 +635,9 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
               onHorizontalDragUpdate: _handleHorizontalDragUpdate,
               onHorizontalDragEnd: _handleHorizontalDragEnd,
               onHorizontalDragCancel: _handleHorizontalDragCancel,
+              onVerticalDragUpdate: _handleVerticalDragUpdate,
+              onVerticalDragEnd: _handleVerticalDragEnd,
+              onVerticalDragCancel: _handleVerticalDragCancel,
               child: const SizedBox.expand(),
             ),
           ),

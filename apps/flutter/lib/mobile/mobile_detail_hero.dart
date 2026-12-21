@@ -105,6 +105,7 @@ class MobileDetailFullBleedHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final tint = coverTint ?? resolveDetailAmbientTint(seedId, isDark: isDark);
 
@@ -117,6 +118,7 @@ class MobileDetailFullBleedHero extends StatelessWidget {
         bottomLocalizedOnly: true,
         backdropColor: Colors.transparent,
         coverSampleColor: tint,
+        foregroundTextColor: scheme.onSurface,
         background: SeaowArtwork(
           coverUrl: coverUrl,
           bridge: bridge,

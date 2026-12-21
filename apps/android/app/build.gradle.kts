@@ -26,12 +26,12 @@ fun resolveSeaowAndroidVersion(projectDir: File): SeaowAndroidVersion {
         File(projectDir, "../../desktop/shell/tauri.android.conf.json")
     )
     val confFile = candidates.firstOrNull { it.isFile }
-        ?: return SeaowAndroidVersion("2.4.2", 2_040_200)
+        ?: return SeaowAndroidVersion("2.4.3", 2_040_300)
     val raw = confFile.readText(Charsets.UTF_8)
     val versionMatch = Regex(""""version"\s*:\s*"([^"]+)"""").find(raw)
     val codeMatch = Regex(""""versionCode"\s*:\s*(\d+)""").find(raw)
-    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "2.4.2"
-    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2_040_200
+    val vName = versionMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "2.4.3"
+    val vCode = codeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2_040_300
     return SeaowAndroidVersion(vName, vCode)
 }
 

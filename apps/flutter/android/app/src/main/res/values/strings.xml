@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Seaow Music</string>
     <string name="launcher_name">Music</string>
+    <string name="playback_notification_channel_name">Lecture audio</string>
 </resources>

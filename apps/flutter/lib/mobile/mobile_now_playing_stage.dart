@@ -561,8 +561,8 @@ class MobileNowPlayingOutputPill extends StatelessWidget {
   }
 }
 
-/// Primary Now Playing transport row with Repeat, Previous, 64dp 100% round
-/// [SeaowPlayFab], Next, and Shuffle controls.
+/// Primary Now Playing transport row with Shuffle, Previous, 64dp 100% round
+/// [SeaowPlayFab], Next, and Repeat controls.
 class MobileNowPlayingTransportRow extends StatelessWidget {
   const MobileNowPlayingTransportRow({
     super.key,
@@ -584,19 +584,17 @@ class MobileNowPlayingTransportRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
           IconButton(
-            key: const ValueKey<String>('mobile_np_repeat_btn'),
-            tooltip: MobileTooltips.repeat(strings),
-            onPressed: () => unawaited(controller.player.cycleRepeatMode()),
+            key: const ValueKey<String>('mobile_np_shuffle_btn'),
+            tooltip: MobileTooltips.shuffle(strings),
+            onPressed: () => unawaited(controller.player.toggleShuffle()),
             style: IconButton.styleFrom(
               minimumSize: const Size.square(44.0),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: SeaowIcon(
-              playerState.repeatMode == RepeatMode.one
-                  ? SeaowIcons.repeatOne
-                  : SeaowIcons.repeat,
+              SeaowIcons.shuffle,
               size: 20.0,
-              color: playerState.repeatMode != RepeatMode.off
+              color: playerState.shuffleMode != ShuffleMode.off
                   ? scheme.primary
                   : scheme.onSurfaceVariant,
             ),
@@ -640,17 +638,19 @@ class MobileNowPlayingTransportRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            key: const ValueKey<String>('mobile_np_shuffle_btn'),
-            tooltip: MobileTooltips.shuffle(strings),
-            onPressed: () => unawaited(controller.player.toggleShuffle()),
+            key: const ValueKey<String>('mobile_np_repeat_btn'),
+            tooltip: MobileTooltips.repeat(strings),
+            onPressed: () => unawaited(controller.player.cycleRepeatMode()),
             style: IconButton.styleFrom(
               minimumSize: const Size.square(44.0),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: SeaowIcon(
-              SeaowIcons.shuffle,
+              playerState.repeatMode == RepeatMode.one
+                  ? SeaowIcons.repeatOne
+                  : SeaowIcons.repeat,
               size: 20.0,
-              color: playerState.shuffleMode != ShuffleMode.off
+              color: playerState.repeatMode != RepeatMode.off
                   ? scheme.primary
                   : scheme.onSurfaceVariant,
             ),

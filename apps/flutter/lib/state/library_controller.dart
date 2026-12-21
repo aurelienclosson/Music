@@ -25,15 +25,18 @@ class LibraryController extends ChangeNotifier {
     required this._stringsProvider,
     StreamQuality Function()? qualityProvider,
     this._onEntriesLoaded,
+    this.onPlaylistOrderChanged,
   }) : _qualityProvider = qualityProvider ?? (() => StreamQuality.high);
 
   final SeaowCoreBridge _bridge;
   final SeaowStrings Function() _stringsProvider;
   final StreamQuality Function() _qualityProvider;
   final void Function(Iterable<TrackItem>)? _onEntriesLoaded;
+  Future<void> Function(List<String> orderedIds)? onPlaylistOrderChanged;
 
   LibraryTab _activeTab = LibraryTab.playlists;
   LibrarySortMode _sortMode = LibrarySortMode.recentlyAdded;
+  List<String> _customPlaylistOrder = const <String>[];
   List<TrackItem> _libraryEntries = const <TrackItem>[];
   List<TrackItem> _likedTracks = const <TrackItem>[];
   Set<String> _likedIds = <String>{};
@@ -56,6 +59,7 @@ class LibraryController extends ChangeNotifier {
 
   LibraryTab get activeTab => _activeTab;
   LibrarySortMode get sortMode => _sortMode;
+  List<String> get customPlaylistOrder => _customPlaylistOrder;
   List<TrackItem> get libraryEntries => _libraryEntries;
   List<TrackItem> get likedTracks => _likedTracks;
   Set<String> get likedIds => Set<String>.unmodifiable(_likedIds);
@@ -84,9 +88,40 @@ class LibraryController extends ChangeNotifier {
   bool isDownloading(String id) =>
       _downloadingIds.contains(id) || _offlineSnapshot.queue.contains(id);
 
-  List<TrackItem> get playlists => _sortedEntries(
-    _libraryEntries.where((e) => e.kind == CatalogItemKind.playlist),
-  );
+  List<TrackItem> get playlists {
+    final raw = _libraryEntries
+        .where((e) => e.kind == CatalogItemKind.playlist)
+        .toList();
+    if (_sortMode == LibrarySortMode.alphabetical) {
+      raw.sort(
+        (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      );
+      return List<TrackItem>.unmodifiable(raw);
+    }
+    if (_customPlaylistOrder.isEmpty) {
+      return List<TrackItem>.unmodifiable(raw);
+    }
+    final rankById = <String, int>{};
+    for (var i = 0; i < _customPlaylistOrder.length; i++) {
+      rankById[_customPlaylistOrder[i]] = i;
+    }
+    final indexed = raw.asMap().entries.toList()
+      ..sort((a, b) {
+        final rankA = rankById[normalizeCollectionId(a.value.id)];
+        final rankB = rankById[normalizeCollectionId(b.value.id)];
+        if (rankA != null && rankB != null) {
+          return rankA.compareTo(rankB);
+        }
+        if (rankA != null) {
+          return -1;
+        }
+        if (rankB != null) {
+          return 1;
+        }
+        return a.key.compareTo(b.key);
+      });
+    return List<TrackItem>.unmodifiable(indexed.map((e) => e.value));
+  }
 
   List<TrackItem> get albums => _sortedEntries(
     _libraryEntries.where((e) => e.kind == CatalogItemKind.album),
@@ -130,6 +165,51 @@ class LibraryController extends ChangeNotifier {
     if (_sortMode != mode) {
       _sortMode = mode;
       _safeNotify();
+    }
+  }
+
+  /// Hydrates a persisted custom playlist order without triggering persistence.
+  void setCustomPlaylistOrder(Iterable<String> orderedIds) {
+    final cleaned = <String>[];
+    final seen = <String>{};
+    for (final raw in orderedIds) {
+      final norm = normalizeCollectionId(raw);
+      if (norm.isNotEmpty && seen.add(norm)) {
+        cleaned.add(norm);
+      }
+    }
+    if (!listEquals(_customPlaylistOrder, cleaned)) {
+      _customPlaylistOrder = List<String>.unmodifiable(cleaned);
+      _safeNotify();
+    }
+  }
+
+  /// Moves the playlist at [oldIndex] to [newIndex] in the visible playlists
+  /// grid and persists the resulting custom order.
+  Future<void> reorderPlaylist(int oldIndex, int newIndex) async {
+    final current = playlists.toList();
+    if (oldIndex < 0 ||
+        oldIndex >= current.length ||
+        newIndex < 0 ||
+        newIndex >= current.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+    final moved = current.removeAt(oldIndex);
+    current.insert(newIndex, moved);
+    if (_sortMode == LibrarySortMode.alphabetical) {
+      _sortMode = LibrarySortMode.recentlyAdded;
+    }
+    _customPlaylistOrder = List<String>.unmodifiable(
+      current
+          .map((e) => normalizeCollectionId(e.id))
+          .where((id) => id.isNotEmpty),
+    );
+    _safeNotify();
+    try {
+      await onPlaylistOrderChanged?.call(_customPlaylistOrder);
+    } catch (_) {
+      // Persistence errors are non-fatal for in-memory UI reordering.
     }
   }
 
@@ -530,6 +610,7 @@ class LibraryController extends ChangeNotifier {
     _loading = false;
     _pickerLoading = false;
     _libraryEntries = const <TrackItem>[];
+    _customPlaylistOrder = const <String>[];
     _likedTracks = const <TrackItem>[];
     _likedIds = <String>{};
     _offlineSnapshot = const OfflineSnapshot();

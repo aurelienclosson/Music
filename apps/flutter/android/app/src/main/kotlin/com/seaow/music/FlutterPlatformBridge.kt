@@ -184,7 +184,7 @@ internal class FlutterPlatformBridge(
             "shareTrack" -> handleShareTrack(args, result)
             "playerLoadQueue" -> handlePlayerLoadQueue(args, result)
             "playerPlay" -> {
-                SeaowMediaService.startServiceIfNeeded(appContext)
+                SeaowMediaService.startServiceIfNeeded(appContext, promoteForeground = true)
                 ensureEngine().controller.play()
                 result.success(null)
             }
@@ -198,10 +198,12 @@ internal class FlutterPlatformBridge(
                 result.success(null)
             }
             "playerSkipNext" -> {
+                SeaowMediaService.startServiceIfNeeded(appContext, promoteForeground = true)
                 ensureEngine().controller.next(autoTriggered = false)
                 result.success(null)
             }
             "playerSkipPrevious" -> {
+                SeaowMediaService.startServiceIfNeeded(appContext, promoteForeground = true)
                 ensureEngine().controller.previous()
                 result.success(null)
             }
@@ -425,7 +427,7 @@ internal class FlutterPlatformBridge(
         val autoPlay = args["autoPlay"] != false
         val qualityRaw = args["quality"]
         if (tracks.isNotEmpty()) {
-            SeaowMediaService.startServiceIfNeeded(appContext)
+            SeaowMediaService.startServiceIfNeeded(appContext, promoteForeground = autoPlay)
         }
         val engine = ensureEngine()
         engine.clearPlaybackError()

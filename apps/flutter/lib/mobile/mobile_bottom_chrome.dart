@@ -63,49 +63,97 @@ class MobileBottomChromeStack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final showBanner = showUpdateBanner && !updateState.isStoreManaged;
     final hasTrack = playerState.currentTrack != null;
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14.0, 0.0, 14.0, 10.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            if (showBanner) ...<Widget>[
-              MobileOtaUpdateBanner(
-                state: updateState,
-                strings: strings,
-                onAction: onUpdateAction,
-                onDismiss: onDismissUpdate,
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      children: <Widget>[
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const <double>[0.0, 0.34, 0.72, 1.0],
+                  colors: <Color>[
+                    scheme.surface.withValues(alpha: 0.0),
+                    scheme.surface.withValues(alpha: 0.78),
+                    scheme.surface.withValues(alpha: 0.96),
+                    scheme.surface,
+                  ],
+                ),
               ),
-              const SizedBox(height: 8.0),
-            ],
-            if (hasTrack) ...<Widget>[
-              MobileFloatingMiniPlayer(
-                snapshot: playerState,
-                strings: strings,
-                bridge: bridge,
-                isOfflineTrack: isCurrentTrackOffline,
-                activeRemoteDeviceLabel: activeRemoteDeviceLabel,
-                onExpand: onExpandPlayer,
-                onTogglePlayPause: onTogglePlayPause,
-                onSkipNext: onSkipNext,
-                onSkipPrevious: onSkipPrevious,
-                onOpenDevices: onOpenDevices,
-              ),
-              const SizedBox(height: 8.0),
-            ],
-            MobileFloatingNavCapsule(
-              activeTab: activeTab,
-              strings: strings,
-              onSelectTab: onSelectTab,
             ),
-          ],
+          ),
         ),
-      ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 10.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                if (showBanner) ...<Widget>[
+                  MobileOtaUpdateBanner(
+                    state: updateState,
+                    strings: strings,
+                    onAction: onUpdateAction,
+                    onDismiss: onDismissUpdate,
+                  ),
+                  const SizedBox(height: 8.0),
+                ],
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder:
+                      (Widget child, Animation<double> animation) {
+                        final slide = Tween<Offset>(
+                          begin: const Offset(0.0, 0.25),
+                          end: Offset.zero,
+                        ).animate(animation);
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(position: slide, child: child),
+                        );
+                      },
+                  child: hasTrack
+                      ? Padding(
+                          key: const ValueKey<String>(
+                            'mobile_mini_player_slot',
+                          ),
+                          padding: const EdgeInsets.only(bottom: 8.0),
+                          child: MobileFloatingMiniPlayer(
+                            snapshot: playerState,
+                            strings: strings,
+                            bridge: bridge,
+                            isOfflineTrack: isCurrentTrackOffline,
+                            activeRemoteDeviceLabel: activeRemoteDeviceLabel,
+                            onExpand: onExpandPlayer,
+                            onTogglePlayPause: onTogglePlayPause,
+                            onSkipNext: onSkipNext,
+                            onSkipPrevious: onSkipPrevious,
+                            onOpenDevices: onOpenDevices,
+                          ),
+                        )
+                      : const SizedBox.shrink(
+                          key: ValueKey<String>('mobile_mini_player_empty'),
+                        ),
+                ),
+                MobileFloatingNavCapsule(
+                  activeTab: activeTab,
+                  strings: strings,
+                  onSelectTab: onSelectTab,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -193,15 +241,15 @@ class _MobileFloatingMiniPlayerState extends State<MobileFloatingMiniPlayer> {
       constraints: const BoxConstraints(maxWidth: 460.0),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh.withValues(alpha: 0.94),
+          color: scheme.surfaceContainerHigh,
           borderRadius: SeaowShapes.miniPlayerRadius,
           border: Border.all(
-            color: scheme.outlineVariant.withValues(alpha: 0.55),
+            color: scheme.outlineVariant.withValues(alpha: 0.62),
           ),
           boxShadow: const <BoxShadow>[
             BoxShadow(
-              color: Color(0x38000000),
-              blurRadius: 14.0,
+              color: Color(0x42000000),
+              blurRadius: 16.0,
               offset: Offset(0.0, 5.0),
             ),
           ],
@@ -415,12 +463,12 @@ class MobileFloatingNavCapsule extends StatelessWidget {
         height: 58.0,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: ext.navCapsuleBackground,
+            color: ext.navCapsuleBackground.withValues(alpha: 1.0),
             borderRadius: SeaowShapes.xlRadius,
             border: Border.all(color: ext.navCapsuleRim),
             boxShadow: const <BoxShadow>[
               BoxShadow(
-                color: Color(0x40000000),
+                color: Color(0x47000000),
                 blurRadius: 18.0,
                 offset: Offset(0.0, 6.0),
               ),

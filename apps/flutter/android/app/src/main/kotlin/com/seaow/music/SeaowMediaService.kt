@@ -4,15 +4,19 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -24,6 +28,7 @@ import com.seaow.music.bridge.FfiTrack
 import com.seaow.music.bridge.SeaowRuntimeHost
 import com.seaow.music.bridge.SeaowRuntimeJson
 import com.seaow.music.media.NativePlayerTrack
+import com.seaow.music.media.NativeRepeatMode
 import com.seaow.music.media.SeaowExoPlayerEngine
 import com.seaow.music.media.SeaowNativePlayerController
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +51,7 @@ class SeaowMediaService : MediaLibraryService() {
 
     companion object {
         const val ACTION_MEDIA_BUTTON = "com.seaow.music.action.MEDIA_BUTTON"
+        const val ACTION_SYNC_PLAYBACK = "com.seaow.music.action.SYNC_PLAYBACK"
         const val EXTRA_STARTED_FOREGROUND = "started_foreground"
         private const val TAG = "SeaowMediaService"
 
@@ -80,10 +86,27 @@ class SeaowMediaService : MediaLibraryService() {
             return snap.currentTrack != null || activeService != null
         }
 
-        fun startServiceIfNeeded(context: Context) {
-            if (activeService != null) return
-            runCatching {
-                context.applicationContext.startService(Intent(context.applicationContext, SeaowMediaService::class.java))
+        fun startServiceIfNeeded(context: Context, promoteForeground: Boolean = false) {
+            val running = activeService
+            if (running != null) {
+                running.refreshNotification(requireForeground = promoteForeground)
+                return
+            }
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, SeaowMediaService::class.java).apply {
+                action = ACTION_SYNC_PLAYBACK
+                putExtra(EXTRA_STARTED_FOREGROUND, promoteForeground)
+            }
+            val started = if (promoteForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    ContextCompat.startForegroundService(appCtx, intent)
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!started) {
+                runCatching { appCtx.startService(intent) }
             }
         }
     }
@@ -101,6 +124,7 @@ class SeaowMediaService : MediaLibraryService() {
         activeService = this
         engine = ensureEngine(applicationContext)
         val player = engine.initialize()
+        val sessionPlayer = SeaowSessionPlayer(player)
 
         locks = SeaowMediaLocks(
             context = this,
@@ -111,25 +135,15 @@ class SeaowMediaService : MediaLibraryService() {
             onBecomingNoisy = { engine.controller.pause() }
         )
         engine.onPlaybackBusyChanged = { playing, buffering ->
-            when (AndroidMediaPolicy.decideLockTransition(
-                playing = playing,
-                hasTitle = engine.controller.snapshot.currentTrack != null,
-                buffering = buffering
-            )) {
-                AndroidMediaPolicy.LockTransition.ACQUIRE -> {
-                    locks.acquireLocks()
-                    locks.registerNoisyReceiver()
-                }
-                AndroidMediaPolicy.LockTransition.HOLD_IN_GRACE -> locks.scheduleGraceLockRelease()
-                AndroidMediaPolicy.LockTransition.RELEASE_NOW -> {
-                    locks.unregisterNoisyReceiver()
-                    locks.releaseLocks()
-                }
-            }
+            applyLockTransition(playing, buffering)
+        }
+        engine.onMediaStateChanged = { requireForeground ->
+            refreshNotification(requireForeground = requireForeground)
         }
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId("seaow_playback_channel")
+            .setChannelName(R.string.playback_notification_channel_name)
             .build()
             .apply {
                 setSmallIcon(R.drawable.ic_stat_seaow)
@@ -147,24 +161,80 @@ class SeaowMediaService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, SeaowLibraryCallback())
+        val session = MediaLibrarySession.Builder(this, sessionPlayer, SeaowLibraryCallback())
             .setId("seaow_native_media_session")
             .setSessionActivity(sessionIntent)
             .build()
+        mediaLibrarySession = session
+        addSession(session)
 
         AndroidMediaDispatch.setMediaActionListener { ev ->
             mainHandler.post { handleNativeMediaAction(ev) }
         }
+
+        val snap = engine.controller.snapshot
+        applyLockTransition(snap.playing, snap.buffering)
+        if (snap.currentTrack != null) {
+            refreshNotification(requireForeground = snap.playing || snap.buffering)
+        }
+    }
+
+    private fun applyLockTransition(playing: Boolean, buffering: Boolean) {
+        if (!::locks.isInitialized) return
+        when (AndroidMediaPolicy.decideLockTransition(
+            playing = playing,
+            hasTitle = engine.controller.snapshot.currentTrack != null,
+            buffering = buffering
+        )) {
+            AndroidMediaPolicy.LockTransition.ACQUIRE -> {
+                locks.acquireLocks()
+                locks.registerNoisyReceiver()
+            }
+            AndroidMediaPolicy.LockTransition.HOLD_IN_GRACE -> locks.scheduleGraceLockRelease()
+            AndroidMediaPolicy.LockTransition.RELEASE_NOW -> {
+                locks.unregisterNoisyReceiver()
+                locks.releaseLocks()
+            }
+        }
+    }
+
+    fun refreshNotification(requireForeground: Boolean) {
+        if (destroyed || taskRemoved) return
+        val update = Runnable {
+            if (destroyed || taskRemoved) return@Runnable
+            val session = mediaLibrarySession ?: return@Runnable
+            val snap = engine.controller.snapshot
+            val promote = requireForeground || snap.playing || snap.buffering
+            if (snap.currentTrack != null || promote) {
+                runCatching {
+                    onUpdateNotification(session, promote)
+                }.onFailure { err ->
+                    Log.w(TAG, "Failed to update media notification: ${err.message}")
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            update.run()
+        } else {
+            mainHandler.post(update)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
-        if (!AndroidMediaPolicy.isAllowedMediaBrowserClient(
-                controllerInfo.packageName,
+        val pkg = controllerInfo.packageName.trim()
+        val allowed = controllerInfo.isTrusted ||
+            controllerInfo.uid < 10_000 ||
+            pkg.startsWith("com.samsung.") ||
+            pkg.startsWith("com.sec.") ||
+            pkg.startsWith("com.android.") ||
+            pkg.startsWith("com.google.android.") ||
+            AndroidMediaPolicy.isAllowedMediaBrowserClient(
+                pkg,
                 controllerInfo.uid,
                 applicationInfo.uid
             )
-        ) {
-            Log.w(TAG, "Rejected untrusted MediaLibraryService client=${controllerInfo.packageName}")
+        if (!allowed) {
+            Log.w(TAG, "Rejected untrusted MediaLibraryService client=$pkg")
             return null
         }
         return mediaLibrarySession
@@ -176,6 +246,10 @@ class SeaowMediaService : MediaLibraryService() {
             if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
                 engine.controller.handleHardwareMediaButton(keyEvent.keyCode)
             }
+        }
+        val startedFg = intent?.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false) == true
+        if (startedFg || intent?.action == ACTION_SYNC_PLAYBACK) {
+            refreshNotification(requireForeground = startedFg || engine.controller.snapshot.playing)
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -198,6 +272,7 @@ class SeaowMediaService : MediaLibraryService() {
         if (activeService === this) activeService = null
         AndroidMediaDispatch.setMediaActionListener(null)
         engine.onPlaybackBusyChanged = null
+        engine.onMediaStateChanged = null
         if (::locks.isInitialized) {
             locks.unregisterNoisyReceiver()
             locks.releaseLocks()
@@ -215,6 +290,90 @@ class SeaowMediaService : MediaLibraryService() {
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    /**
+     * Bridges Media3 [MediaLibrarySession] transport commands (lockscreen, notification,
+     * Samsung One UI Now Bar, Bluetooth AVRCP, Android Auto) directly to Seaow's full
+     * queue controller while preserving ExoPlayer's timeline and AudioFocus state.
+     */
+    private inner class SeaowSessionPlayer(player: ExoPlayer) : ForwardingPlayer(player) {
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands().buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_STOP)
+                .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_GET_METADATA)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean =
+            availableCommands.contains(command)
+
+        override fun hasNextMediaItem(): Boolean {
+            val snap = engine.controller.snapshot
+            return snap.queue.size > 1 || snap.repeatMode != NativeRepeatMode.OFF
+        }
+
+        override fun hasPreviousMediaItem(): Boolean =
+            engine.controller.snapshot.queue.isNotEmpty()
+
+        override fun play() {
+            engine.controller.play()
+        }
+
+        override fun pause() {
+            engine.controller.pause()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) engine.controller.play() else engine.controller.pause()
+        }
+
+        override fun seekTo(positionMs: Long) {
+            engine.controller.seekToSeconds(positionMs.coerceAtLeast(0L) / 1000.0)
+        }
+
+        override fun seekToDefaultPosition() {
+            engine.controller.seekToSeconds(0.0)
+        }
+
+        override fun seekToNext() {
+            engine.controller.next(autoTriggered = false)
+        }
+
+        override fun seekToNextMediaItem() {
+            engine.controller.next(autoTriggered = false)
+        }
+
+        override fun seekToPrevious() {
+            engine.controller.previous()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            engine.controller.previous()
+        }
+
+        override fun getMediaMetadata(): MediaMetadata {
+            val tr = engine.controller.snapshot.currentTrack ?: return super.getMediaMetadata()
+            val builder = MediaMetadata.Builder()
+                .setTitle(tr.title)
+                .setArtist(tr.artist)
+                .setDisplayTitle(tr.title)
+                .setSubtitle(tr.artist)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setIsPlayable(true)
+                .setIsBrowsable(false)
+            if (tr.album.isNotBlank()) builder.setAlbumTitle(tr.album)
+            tr.cover?.takeIf { it.isNotBlank() }?.let { builder.setArtworkUri(Uri.parse(it)) }
+            return builder.build()
+        }
     }
 
     private fun handleNativeMediaAction(ev: AndroidMediaDispatch.NativeMediaAction) {

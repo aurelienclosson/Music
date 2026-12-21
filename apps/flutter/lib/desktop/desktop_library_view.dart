@@ -239,6 +239,7 @@ class DesktopLibraryView extends StatelessWidget {
           context: context,
           items: library.playlists,
           isArtist: false,
+          allowReorder: true,
         );
       case LibraryTab.albums:
         return _buildCardGrid(
@@ -283,6 +284,7 @@ class DesktopLibraryView extends StatelessWidget {
     required BuildContext context,
     required List<TrackItem> items,
     required bool isArtist,
+    bool allowReorder = false,
   }) {
     final strings = controller.strings;
     final scheme = Theme.of(context).colorScheme;
@@ -299,6 +301,7 @@ class DesktopLibraryView extends StatelessWidget {
       );
     }
 
+    final canReorder = allowReorder && items.length > 1;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints gridBox) {
         return GridView.builder(
@@ -315,7 +318,7 @@ class DesktopLibraryView extends StatelessWidget {
               normalizeCollectionId(item.id),
             );
             final safeSeed = desktopSafeSeedTitle(item);
-            return SeaowMediaCard(
+            final card = SeaowMediaCard(
               title: resolveDesktopSafeTitle(item, strings),
               subtitle: item.subtitle.isNotEmpty
                   ? item.subtitle
@@ -347,6 +350,52 @@ class DesktopLibraryView extends StatelessWidget {
               onQuickPlay: isArtist
                   ? null
                   : () => actions.onPlayCollection(item),
+            );
+            if (!canReorder) {
+              return card;
+            }
+            return DragTarget<int>(
+              onWillAcceptWithDetails: (DragTargetDetails<int> details) =>
+                  details.data != index &&
+                  details.data >= 0 &&
+                  details.data < items.length,
+              onAcceptWithDetails: (DragTargetDetails<int> details) {
+                controller.library.reorderPlaylist(details.data, index);
+              },
+              builder:
+                  (
+                    BuildContext ctx,
+                    List<int?> candidateData,
+                    List<dynamic> rejectedData,
+                  ) {
+                    final isDropTarget = candidateData.isNotEmpty;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOutCubic,
+                      decoration: isDropTarget
+                          ? BoxDecoration(
+                              borderRadius: SeaowShapes.xlRadius,
+                              border: Border.all(
+                                color: scheme.primary,
+                                width: 2.0,
+                              ),
+                            )
+                          : const BoxDecoration(),
+                      padding: isDropTarget
+                          ? const EdgeInsets.all(4.0)
+                          : EdgeInsets.zero,
+                      child: LongPressDraggable<int>(
+                        data: index,
+                        delay: const Duration(milliseconds: 220),
+                        feedback: Material(
+                          color: Colors.transparent,
+                          child: SizedBox(width: 176.0, child: card),
+                        ),
+                        childWhenDragging: Opacity(opacity: 0.34, child: card),
+                        child: card,
+                      ),
+                    );
+                  },
             );
           },
         );

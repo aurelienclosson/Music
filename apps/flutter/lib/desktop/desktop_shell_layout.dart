@@ -96,11 +96,29 @@ class DesktopShellMainScaffold extends StatelessWidget {
             constraints.maxWidth >= kDesktopRightDockSideBySideWindowMinWidth &&
             bodyWidth >= kDesktopRightDockSideBySideBodyMinWidth;
 
-        final mainContent = buildDesktopMainContent(
-          controller: controller,
-          entry: currentEntry,
-          actions: actions,
-          currentHourOverride: currentHourOverride,
+        final routeAnimKey = ValueKey<String>(
+          'desktop_route_${currentEntry.section.name}_${currentEntry.targetId ?? ''}',
+        );
+        final mainContent = TweenAnimationBuilder<double>(
+          key: routeAnimKey,
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          builder: (BuildContext ctx, double t, Widget? built) {
+            return Opacity(
+              opacity: t.clamp(0.0, 1.0),
+              child: FractionalTranslation(
+                translation: Offset(0.0, 0.012 * (1.0 - t)),
+                child: built,
+              ),
+            );
+          },
+          child: buildDesktopMainContent(
+            controller: controller,
+            entry: currentEntry,
+            actions: actions,
+            currentHourOverride: currentHourOverride,
+          ),
         );
 
         final Widget bodyRegion;

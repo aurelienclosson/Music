@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -93,6 +95,7 @@ class AppController extends ChangeNotifier {
   late final SocialController social;
   late final UpdateController updates;
 
+  String? _localStorageDir;
   bool _initialized = false;
   bool _isSecondaryInstance = false;
   bool _isMiniMode = false;
@@ -147,6 +150,8 @@ class AppController extends ChangeNotifier {
         social.refreshLastFmStatus(),
       ]);
     };
+
+    library.onPlaylistOrderChanged = _savePersistedPlaylistOrder;
 
     auth.onSignedOut = () async {
       if (_isInactive) {
@@ -345,6 +350,11 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    if (resolvedLocal != null && resolvedLocal.isNotEmpty) {
+      _localStorageDir = resolvedLocal;
+      await _loadPersistedPlaylistOrder(resolvedLocal);
+    }
+
     if (isDesktop) {
       await _initDesktopPlatform(
         enableBackgroundTimers: enableBackgroundTimers,
@@ -375,6 +385,43 @@ class AppController extends ChangeNotifier {
     _safeNotify();
     if (!_isSecondaryInstance) {
       unawaited(updates.checkOnLaunchOnce());
+    }
+  }
+
+  File _playlistOrderFile(String dir) =>
+      File('$dir${Platform.pathSeparator}playlist_order.json');
+
+  Future<void> _loadPersistedPlaylistOrder(String dir) async {
+    try {
+      final file = _playlistOrderFile(dir);
+      if (!file.existsSync()) {
+        return;
+      }
+      final raw = file.readAsStringSync();
+      final decoded = jsonDecode(raw);
+      if (decoded is List<dynamic> && !_disposed) {
+        library.setCustomPlaylistOrder(
+          decoded.map((dynamic e) => e?.toString() ?? ''),
+        );
+      }
+    } catch (_) {
+      // Ignore corrupt or unavailable playlist order file.
+    }
+  }
+
+  Future<void> _savePersistedPlaylistOrder(List<String> orderedIds) async {
+    final dir = _localStorageDir?.trim() ?? '';
+    if (dir.isEmpty || _isInactive) {
+      return;
+    }
+    try {
+      final target = _playlistOrderFile(dir);
+      target.parent.createSync(recursive: true);
+      final tmp = File('${target.path}.tmp');
+      tmp.writeAsStringSync(jsonEncode(orderedIds), flush: true);
+      tmp.renameSync(target.path);
+    } catch (_) {
+      // Non-fatal if storage directory is unavailable in headless/test runs.
     }
   }
 

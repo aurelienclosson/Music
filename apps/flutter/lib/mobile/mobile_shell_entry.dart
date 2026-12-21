@@ -10,6 +10,7 @@ import '../state/app_controller.dart';
 import '../state/catalog_controller.dart';
 import 'mobile_bottom_chrome.dart';
 import 'mobile_browse_widgets.dart';
+import 'mobile_overlay_wiring.dart';
 import 'mobile_shell_helpers.dart';
 import 'mobile_sign_in_screen.dart';
 
@@ -83,6 +84,7 @@ class _MobileShellState extends State<MobileShell> {
   bool _settingsOpen = false;
   bool _sleepTimerOpen = false;
   TrackItem? _overflowTrack;
+  int _navTransitionDir = 0; // 0 = tab fade-through, 1 = push, -1 = pop
 
   @override
   void initState() {
@@ -310,6 +312,7 @@ class _MobileShellState extends State<MobileShell> {
   void _selectTab(MobileNavTab tab) {
     final catalog = widget.controller.catalog;
     setState(() {
+      _navTransitionDir = 0;
       _activeTab = tab;
       _detailStack.clear();
       _dismissActiveExternalDetails(catalog);
@@ -340,6 +343,7 @@ class _MobileShellState extends State<MobileShell> {
         ? ''
         : sanitizeDisplayText(title).trim();
     setState(() {
+      _navTransitionDir = 1;
       _nowPlayingOpen = false;
       _overflowTrack = null;
       _dismissedCollectionId = null;
@@ -370,6 +374,7 @@ class _MobileShellState extends State<MobileShell> {
     final cleanId = id.trim();
     final cleanName = sanitizeDisplayText(name).trim();
     setState(() {
+      _navTransitionDir = 1;
       _nowPlayingOpen = false;
       _overflowTrack = null;
       _dismissedArtistId = null;
@@ -398,6 +403,7 @@ class _MobileShellState extends State<MobileShell> {
     if (_detailStack.isNotEmpty) {
       MobileDetailStackEntry? revealed;
       setState(() {
+        _navTransitionDir = -1;
         _detailStack.removeLast();
         if (_detailStack.isNotEmpty) {
           revealed = _detailStack.last;
@@ -410,7 +416,10 @@ class _MobileShellState extends State<MobileShell> {
       }
       return;
     }
-    setState(() => _dismissActiveExternalDetails(catalog));
+    setState(() {
+      _navTransitionDir = -1;
+      _dismissActiveExternalDetails(catalog);
+    });
   }
 
   void _unwindBack() {
@@ -580,6 +589,15 @@ class _MobileShellState extends State<MobileShell> {
           onOpenTrackOverflow: _triggerTrackOverflow,
         );
 
+        final String activeRouteKey = _detailStack.isNotEmpty
+            ? 'detail_${_detailStack.last.isArtist ? 'artist' : _detailStack.last.kind}_${_detailStack.last.id}_${_detailStack.length}'
+            : ((_lastExternalDetailIsArtist && _hasExternalArtist) ||
+                      (!_hasExternalCollection && _hasExternalArtist))
+            ? 'ext_artist_${controller.catalog.activeArtist!.id}'
+            : _hasExternalCollection
+            ? 'ext_col_${_activeCollectionId(controller.catalog)}'
+            : 'tab_${_activeTab.name}';
+
         return PopScope<void>(
           canPop: !_hasBackTarget,
           onPopInvokedWithResult: (bool didPop, void _) {
@@ -593,19 +611,23 @@ class _MobileShellState extends State<MobileShell> {
             body: Stack(
               fit: StackFit.expand,
               children: <Widget>[
-                buildMobileActiveShellView(
-                  controller: controller,
-                  activeTab: _activeTab,
-                  detailStack: _detailStack,
-                  hasExternalCollection: _hasExternalCollection,
-                  hasExternalArtist: _hasExternalArtist,
-                  lastExternalDetailIsArtist: _lastExternalDetailIsArtist,
-                  bottomPadding: bottomPadding,
-                  actions: actions,
-                  showIdleNoTrackHint: showIdleNoTrackHint,
-                  currentHourOverride: widget.currentHourOverride,
-                  onPopDetail: _popDetail,
-                  onPlaylistRenamed: _syncRenamedPlaylistInStack,
+                MobileRouteTransition(
+                  key: ValueKey<String>('mobile_route_anim_$activeRouteKey'),
+                  direction: _navTransitionDir,
+                  child: buildMobileActiveShellView(
+                    controller: controller,
+                    activeTab: _activeTab,
+                    detailStack: _detailStack,
+                    hasExternalCollection: _hasExternalCollection,
+                    hasExternalArtist: _hasExternalArtist,
+                    lastExternalDetailIsArtist: _lastExternalDetailIsArtist,
+                    bottomPadding: bottomPadding,
+                    actions: actions,
+                    showIdleNoTrackHint: showIdleNoTrackHint,
+                    currentHourOverride: widget.currentHourOverride,
+                    onPopDetail: _popDetail,
+                    onPlaylistRenamed: _syncRenamedPlaylistInStack,
+                  ),
                 ),
                 if (!_nowPlayingOpen)
                   Positioned(

@@ -18,8 +18,8 @@ import 'mobile_browse_widgets.dart';
 import 'mobile_playlist_dialogs.dart';
 
 /// Mobile Library screen with 5 typographic Espresso-accented tabs, sort &
-/// create playlist bar, true 2-column borderless cover grids, liked songs, and
-/// offline downloads.
+/// create playlist bar, true 2-column borderless cover grids (with long-press
+/// drag reordering for playlists), liked songs, and offline downloads.
 class MobileLibraryScreen extends StatelessWidget {
   const MobileLibraryScreen({
     super.key,
@@ -46,9 +46,13 @@ class MobileLibraryScreen extends StatelessWidget {
     LibrarySortMode.recentlyPlayed => s.libSortPlayed,
   };
 
-  double _computeGridExtent(BuildContext context) {
+  double _computeTileWidth(BuildContext context) {
     final mediaWidth = MediaQuery.sizeOf(context).width;
-    final tileWidth = math.max(120.0, (mediaWidth - 32.0 - 14.0) / 2.0);
+    return math.max(120.0, (mediaWidth - 32.0 - 14.0) / 2.0);
+  }
+
+  double _computeGridExtent(BuildContext context) {
+    final tileWidth = _computeTileWidth(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     return tileWidth + 12.0 + 44.0 * textScale;
   }
@@ -204,6 +208,8 @@ class MobileLibraryScreen extends StatelessWidget {
       return _buildEmptyList(context, controller.strings.commonNothingHere);
     }
     final isArtistTab = tab == LibraryTab.artists;
+    final canReorder = tab == LibraryTab.playlists && entries.length > 1;
+    final tileWidth = _computeTileWidth(context);
     return GridView.builder(
       key: ValueKey<String>('mobile_lib_grid_${tab.name}'),
       physics: const AlwaysScrollableScrollPhysics(),
@@ -216,7 +222,7 @@ class MobileLibraryScreen extends StatelessWidget {
       ),
       itemCount: entries.length,
       itemBuilder: (BuildContext context, int index) {
-        return buildMobileMediaCard(
+        final card = buildMobileMediaCard(
           controller: controller,
           actions: actions,
           entry: entries[index],
@@ -225,6 +231,19 @@ class MobileLibraryScreen extends StatelessWidget {
           forceArtist: isArtistTab,
           titleMaxLines: 1,
           subtitleMaxLines: 1,
+        );
+        if (!canReorder) {
+          return card;
+        }
+        return MobileReorderablePlaylistSlot(
+          key: ValueKey<String>('mobile_lib_playlist_slot_${entries[index].id}'),
+          index: index,
+          totalCount: entries.length,
+          tileWidth: tileWidth,
+          onReorder: (int oldIdx, int newIdx) {
+            unawaited(controller.library.reorderPlaylist(oldIdx, newIdx));
+          },
+          child: card,
         );
       },
     );
@@ -582,7 +601,22 @@ class MobileLibraryScreen extends StatelessWidget {
             child: RefreshIndicator(
               color: scheme.primary,
               onRefresh: library.refreshAll,
-              child: content,
+              child: TweenAnimationBuilder<double>(
+                key: ValueKey<String>('mobile_lib_tab_anim_${activeTab.name}'),
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 190),
+                curve: Curves.easeOutCubic,
+                builder: (BuildContext ctx, double t, Widget? child) {
+                  return Opacity(
+                    opacity: t.clamp(0.0, 1.0),
+                    child: FractionalTranslation(
+                      translation: Offset(0.0, 0.018 * (1.0 - t)),
+                      child: child,
+                    ),
+                  );
+                },
+                child: content,
+              ),
             ),
           ),
         ],
