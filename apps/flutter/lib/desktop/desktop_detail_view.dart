@@ -13,6 +13,7 @@ import '../theme/seaow_colors.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import 'desktop_detail_banner.dart';
 import 'desktop_detail_sections.dart';
 import 'desktop_nav_models.dart';
@@ -147,9 +148,9 @@ class _DesktopCollectionDetail extends StatelessWidget {
           ? activeDetail!.subtitle
           : (activeDetail?.stats ?? entry.seedSubtitle ?? ''),
     ).trim();
-    final description = sanitizeDisplayText(
-      activeDetail?.description ?? '',
-    ).trim();
+    final description = sanitizeCollectionDescription(
+      activeDetail?.description,
+    );
 
     final isEditablePlaylist =
         kind == 'playlist' &&
@@ -403,16 +404,9 @@ class _DesktopCollectionDetail extends StatelessWidget {
                     tracks.isEmpty &&
                     (activeDetail?.error == null ||
                         activeDetail!.error!.isEmpty))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40.0),
-                    child: Center(
-                      child: Text(
-                        strings.collectionLoading,
-                        style: SeaowTypography.body.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
+                  const SeaowSkeletonTrackList(
+                    itemCount: 7,
+                    horizontalPadding: 0.0,
                   )
                 else if (tracks.isEmpty)
                   Padding(

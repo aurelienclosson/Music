@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/text_sanitizer.dart';
 import '../models/track.dart';
 import '../state/app_controller.dart';
 import '../state/library_controller.dart';
@@ -207,7 +208,9 @@ class _DesktopPlaylistFormDialogState
   void initState() {
     super.initState();
     _titleCtrl = TextEditingController(text: widget.initialTitle);
-    _descCtrl = TextEditingController(text: widget.initialDescription);
+    _descCtrl = TextEditingController(
+      text: sanitizeCollectionDescription(widget.initialDescription),
+    );
   }
 
   @override

@@ -8,6 +8,7 @@ import '../core/cover_disk_cache.dart';
 import '../core/platform_channels.dart';
 import '../core/seaow_core_bridge.dart';
 import '../core/startup_cache.dart';
+import '../core/startup_cache_wiring.dart';
 import '../l10n/seaow_strings.dart';
 import '../models/settings.dart';
 import '../models/social.dart';
@@ -101,6 +102,7 @@ class AppController extends ChangeNotifier {
 
   String? _localStorageDir;
   StartupCacheStore? _startupCache;
+  bool _backgroundPrefetchEnabled = false;
   bool _initialized = false;
   bool _isSecondaryInstance = false;
   bool _isMiniMode = false;
@@ -154,32 +156,20 @@ class AppController extends ChangeNotifier {
         library.refreshAll(),
         social.refreshLastFmStatus(),
       ]);
-    };
-
-    auth.onAuthSnapshotResolved = (AuthSnapshot snap) {
-      _startupCache?.writeAuthSync(snap);
-    };
-
-    catalog.onHomeLoaded = (page, forYou) {
-      if (auth.signedIn) {
-        _startupCache?.writeHomeSync(
-          accountKey: StartupCacheStore.accountKeyFor(auth.snapshot),
-          lang: settings.locale.code,
-          homePage: page,
-          forYouNow: forYou,
+      if (!_isInactive && _backgroundPrefetchEnabled) {
+        unawaited(
+          catalog.warmPrefetch(libraryPlaylists: library.playlists),
         );
       }
     };
 
-    library.onLibraryRefreshed = (entries, liked) {
-      if (auth.signedIn) {
-        _startupCache?.writeLibrarySync(
-          accountKey: StartupCacheStore.accountKeyFor(auth.snapshot),
-          entries: entries,
-          likedTracks: liked,
-        );
-      }
-    };
+    bindStartupCacheToControllers(
+      cacheProvider: () => _startupCache,
+      auth: auth,
+      catalog: catalog,
+      library: library,
+      settings: settings,
+    );
 
     library.onPlaylistOrderChanged = _savePersistedPlaylistOrder;
 
@@ -348,6 +338,8 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    _backgroundPrefetchEnabled = enableBackgroundTimers;
+
     var resolvedLocal = localDir;
     var resolvedConfig = configDir;
     var resolvedCache = '';
@@ -388,19 +380,13 @@ class AppController extends ChangeNotifier {
     if (resolvedCache.isNotEmpty) {
       final cache = StartupCacheStore(resolvedCache);
       _startupCache = cache;
-      final cachedAuth = cache.readAuthSync();
-      if (cachedAuth != null) {
-        final key = StartupCacheStore.accountKeyFor(cachedAuth);
-        auth.hydrateCachedSnapshot(cachedAuth);
-        final cachedHome = cache.readHomeSync(accountKey: key, lang: settings.locale.code);
-        if (cachedHome != null) {
-          catalog.hydrateCachedHome(cachedHome.homePage, cachedHome.forYouNow);
-        }
-        final cachedLib = cache.readLibrarySync(accountKey: key);
-        if (cachedLib != null) {
-          library.hydrateCachedLibrary(cachedLib.entries, cachedLib.likedTracks);
-        }
-      }
+      hydrateStartupCacheSync(
+        cache: cache,
+        auth: auth,
+        catalog: catalog,
+        library: library,
+        settings: settings,
+      );
     }
 
     if (!bridge.isOpen &&

@@ -12,6 +12,7 @@ import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import '../widgets/seaow_track_row.dart';
 import 'desktop_detail_banner.dart';
 import 'desktop_helpers.dart';
@@ -491,16 +492,9 @@ class DesktopArtistDetail extends StatelessWidget {
                 if (artist!.loading &&
                     artist!.tracks.isEmpty &&
                     artist!.shelves.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32.0),
-                    child: Center(
-                      child: Text(
-                        strings.artistLoading,
-                        style: SeaowTypography.body.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
+                  const SeaowSkeletonTrackList(
+                    itemCount: 6,
+                    horizontalPadding: 0.0,
                   )
                 else if (artist!.tracks.isEmpty &&
                     artist!.shelves.isEmpty &&

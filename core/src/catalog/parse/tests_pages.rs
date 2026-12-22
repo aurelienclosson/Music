@@ -358,6 +358,26 @@ fn header_parses_editable_playlist_edit_header_fallback() {
     assert_eq!(h2.title, "Backfilled Title");
     assert_eq!(h2.description, "Backfilled Desc");
     assert_eq!(h2.stats, "12 titres");
+
+    let placeholder_edit = json!({
+        "header": {
+            "musicEditablePlaylistDetailHeaderRenderer": {
+                "header": {
+                    "musicResponsiveHeaderRenderer": {
+                        "title": { "runs": [{ "text": "Ma Playlist" }] }
+                    }
+                },
+                "editHeader": {
+                    "musicPlaylistEditHeaderRenderer": {
+                        "editDescription": { "runs": [{ "text": "Ajouter une description" }] }
+                    }
+                }
+            }
+        }
+    });
+    let h3 = header(&placeholder_edit).expect("placeholder edit header");
+    assert_eq!(h3.title, "Ma Playlist");
+    assert_eq!(h3.description, "");
 }
 
 #[test]

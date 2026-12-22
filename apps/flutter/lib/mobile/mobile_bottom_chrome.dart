@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/seaow_core_bridge.dart';
@@ -21,8 +24,8 @@ export 'mobile_browse_widgets.dart'
 /// Top-level mobile navigation tabs housed inside the floating bottom capsule.
 enum MobileNavTab { home, search, library }
 
-/// Stacked floating bottom chrome: discreet OTA banner, swipe-to-skip
-/// Mini-Player, and the 3-tab navigation capsule.
+/// Stacked floating bottom chrome: discreet OTA banner, swipe-to-skip &
+/// swipe-up-to-expand Mini-Player, and the 3-tab navigation capsule.
 class MobileBottomChromeStack extends StatelessWidget {
   const MobileBottomChromeStack({
     super.key,
@@ -40,6 +43,7 @@ class MobileBottomChromeStack extends StatelessWidget {
     required this.onOpenDevices,
     required this.onUpdateAction,
     required this.onDismissUpdate,
+    this.tabPageProgress,
     this.isCurrentTrackOffline = false,
     this.activeRemoteDeviceLabel,
   });
@@ -51,6 +55,7 @@ class MobileBottomChromeStack extends StatelessWidget {
   final bool showUpdateBanner;
   final SeaowStrings strings;
   final SeaowCoreBridge bridge;
+  final double? tabPageProgress;
   final bool isCurrentTrackOffline;
   final String? activeRemoteDeviceLabel;
   final VoidCallback onExpandPlayer;
@@ -107,7 +112,7 @@ class MobileBottomChromeStack extends StatelessWidget {
                   const SizedBox(height: 8.0),
                 ],
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
+                  duration: const Duration(milliseconds: 240),
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder:
@@ -146,6 +151,7 @@ class MobileBottomChromeStack extends StatelessWidget {
                 ),
                 MobileFloatingNavCapsule(
                   activeTab: activeTab,
+                  tabPageProgress: tabPageProgress,
                   strings: strings,
                   onSelectTab: onSelectTab,
                 ),
@@ -158,8 +164,9 @@ class MobileBottomChromeStack extends StatelessWidget {
   }
 }
 
-/// Floating 24dp rounded Mini-Player supporting horizontal swipe-to-skip,
-/// round 42dp Play/Pause FAB, devices trigger, and slim wavy progress bar.
+/// Floating 24dp rounded Mini-Player supporting 1:1 horizontal swipe-to-skip,
+/// vertical swipe-up-to-expand, round 42dp Play/Pause FAB, devices trigger,
+/// and harmoniously inset slim wavy progress bar.
 class MobileFloatingMiniPlayer extends StatefulWidget {
   const MobileFloatingMiniPlayer({
     super.key,
@@ -193,22 +200,76 @@ class MobileFloatingMiniPlayer extends StatefulWidget {
 
 class _MobileFloatingMiniPlayerState extends State<MobileFloatingMiniPlayer> {
   static const double _swipeThreshold = 52.0;
-  static const double _minFlickDistance = 32.0;
-  static const double _swipeVelocityThreshold = 400.0;
+  static const double _minFlickDistance = 30.0;
+  static const double _swipeVelocityThreshold = 380.0;
   double? _dragStartX;
   double _dragDx = 0.0;
+  double _dragDy = 0.0;
+  bool _draggingHorizontal = false;
+  bool _draggingVertical = false;
+  bool _hapticFired = false;
+  int _lastSwipeDirection = 1;
 
-  void _handleDragEnd(DragEndDetails details) {
+  void _handleHorizontalUpdate(DragUpdateDetails details) {
+    final rawDx = _dragStartX != null
+        ? (details.globalPosition.dx - _dragStartX!)
+        : (_dragDx + details.delta.dx);
+    final clamped = rawDx.clamp(-140.0, 140.0);
+    if (clamped.abs() >= _swipeThreshold && !_hapticFired) {
+      _hapticFired = true;
+      unawaited(HapticFeedback.selectionClick());
+    } else if (clamped.abs() < _swipeThreshold - 10.0 && _hapticFired) {
+      _hapticFired = false;
+    }
+    setState(() {
+      _draggingHorizontal = true;
+      _dragDx = clamped;
+    });
+  }
+
+  void _handleHorizontalEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0.0;
     final dx = _dragDx;
     _dragStartX = null;
-    _dragDx = 0.0;
-    if (dx <= -_swipeThreshold ||
-        (dx <= -_minFlickDistance && velocity < -_swipeVelocityThreshold)) {
+    _hapticFired = false;
+    final next =
+        dx <= -_swipeThreshold ||
+        (dx <= -_minFlickDistance && velocity < -_swipeVelocityThreshold);
+    final prev =
+        dx >= _swipeThreshold ||
+        (dx >= _minFlickDistance && velocity > _swipeVelocityThreshold);
+    setState(() {
+      _draggingHorizontal = false;
+      _dragDx = 0.0;
+      if (next) _lastSwipeDirection = 1;
+      if (prev) _lastSwipeDirection = -1;
+    });
+    if (next) {
       widget.onSkipNext();
-    } else if (dx >= _swipeThreshold ||
-        (dx >= _minFlickDistance && velocity > _swipeVelocityThreshold)) {
+    } else if (prev) {
       widget.onSkipPrevious();
+    }
+  }
+
+  void _handleVerticalUpdate(DragUpdateDetails details) {
+    final next = (_dragDy + details.delta.dy).clamp(-48.0, 8.0);
+    setState(() {
+      _draggingVertical = true;
+      _dragDy = next;
+    });
+  }
+
+  void _handleVerticalEnd(DragEndDetails details) {
+    final dy = _dragDy;
+    final vy = details.primaryVelocity ?? 0.0;
+    final shouldExpand = dy <= -24.0 || vy < -300.0;
+    setState(() {
+      _draggingVertical = false;
+      _dragDy = 0.0;
+    });
+    if (shouldExpand) {
+      unawaited(HapticFeedback.selectionClick());
+      widget.onExpand();
     }
   }
 
@@ -236,187 +297,266 @@ class _MobileFloatingMiniPlayerState extends State<MobileFloatingMiniPlayer> {
         isRemote || outputKind == 'bluetooth' || outputKind == 'wired';
     final isOffline = !isRemote && (widget.isOfflineTrack || track.isOffline);
 
-    return ConstrainedBox(
-      key: const ValueKey<String>('mobile_mini_player'),
-      constraints: const BoxConstraints(maxWidth: 460.0),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: SeaowShapes.miniPlayerRadius,
-          border: Border.all(
-            color: scheme.outlineVariant.withValues(alpha: 0.62),
-          ),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-              color: Color(0x42000000),
-              blurRadius: 16.0,
-              offset: Offset(0.0, 5.0),
+    return AnimatedContainer(
+      duration: _draggingVertical
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      transform: Matrix4.translationValues(0.0, _dragDy * 0.45, 0.0),
+      child: ConstrainedBox(
+        key: const ValueKey<String>('mobile_mini_player'),
+        constraints: const BoxConstraints(maxWidth: 460.0),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: SeaowShapes.miniPlayerRadius,
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.62),
             ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: SeaowShapes.miniPlayerRadius,
-          clipBehavior: Clip.antiAlias,
-          child: Material(
-            type: MaterialType.transparency,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              dragStartBehavior: DragStartBehavior.down,
-              onTap: widget.onExpand,
-              onHorizontalDragDown: (DragDownDetails d) {
-                _dragStartX = d.globalPosition.dx;
-                _dragDx = 0.0;
-              },
-              onHorizontalDragUpdate: (DragUpdateDetails d) {
-                _dragDx = _dragStartX != null
-                    ? (d.globalPosition.dx - _dragStartX!)
-                    : (_dragDx + d.delta.dx);
-              },
-              onHorizontalDragCancel: () {
-                _dragStartX = null;
-                _dragDx = 0.0;
-              },
-              onHorizontalDragEnd: _handleDragEnd,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10.0, 8.0, 8.0, 4.0),
-                    child: Row(
-                      children: <Widget>[
-                        SeaowArtwork(
-                          coverUrl: track.cover,
-                          bridge: widget.bridge,
-                          size: 44.0,
-                          borderRadius: SeaowShapes.md,
-                          seedId: track.id,
-                          hue: track.hue.toDouble(),
-                          overlay: widget.snapshot.playing
-                              ? ColoredBox(
-                                  color: SeaowDarkColors.background.withValues(
-                                    alpha: 0.52,
-                                  ),
-                                  child: const Center(
-                                    child: SeaowEqualizerBars(
-                                      playing: true,
-                                      size: 14.0,
-                                      color: SeaowDarkColors.primary,
+            boxShadow: const <BoxShadow>[
+              BoxShadow(
+                color: Color(0x42000000),
+                blurRadius: 16.0,
+                offset: Offset(0.0, 5.0),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: SeaowShapes.miniPlayerRadius,
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
+                onTap: widget.onExpand,
+                onHorizontalDragDown: (DragDownDetails d) {
+                  _dragStartX = d.globalPosition.dx;
+                  _dragDx = 0.0;
+                  _hapticFired = false;
+                },
+                onHorizontalDragUpdate: _handleHorizontalUpdate,
+                onHorizontalDragCancel: () {
+                  _dragStartX = null;
+                  _hapticFired = false;
+                  if (_dragDx != 0.0 || _draggingHorizontal) {
+                    setState(() {
+                      _draggingHorizontal = false;
+                      _dragDx = 0.0;
+                    });
+                  }
+                },
+                onHorizontalDragEnd: _handleHorizontalEnd,
+                onVerticalDragUpdate: _handleVerticalUpdate,
+                onVerticalDragEnd: _handleVerticalEnd,
+                onVerticalDragCancel: () {
+                  if (_dragDy != 0.0 || _draggingVertical) {
+                    setState(() {
+                      _draggingVertical = false;
+                      _dragDy = 0.0;
+                    });
+                  }
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10.0, 8.0, 8.0, 4.0),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: ClipRect(
+                              child: AnimatedContainer(
+                                duration: _draggingHorizontal
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 220),
+                                curve: Curves.easeOutBack,
+                                transform: Matrix4.translationValues(
+                                  _dragDx * 0.42,
+                                  0.0,
+                                  0.0,
+                                ),
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  transitionBuilder:
+                                      (
+                                        Widget child,
+                                        Animation<double> animation,
+                                      ) {
+                                        final slide = Tween<Offset>(
+                                          begin: Offset(
+                                            0.14 * _lastSwipeDirection,
+                                            0.0,
+                                          ),
+                                          end: Offset.zero,
+                                        ).animate(animation);
+                                        return FadeTransition(
+                                          opacity: animation,
+                                          child: SlideTransition(
+                                            position: slide,
+                                            child: child,
+                                          ),
+                                        );
+                                      },
+                                  child: Row(
+                                    key: ValueKey<String>(
+                                      'mini_track_${track.id}',
                                     ),
+                                    children: <Widget>[
+                                      SeaowArtwork(
+                                        coverUrl: track.cover,
+                                        bridge: widget.bridge,
+                                        size: 44.0,
+                                        borderRadius: SeaowShapes.md,
+                                        seedId: track.id,
+                                        hue: track.hue.toDouble(),
+                                        overlay: widget.snapshot.playing
+                                            ? ColoredBox(
+                                                color: SeaowDarkColors
+                                                    .background
+                                                    .withValues(alpha: 0.52),
+                                                child: const Center(
+                                                  child: SeaowEqualizerBars(
+                                                    playing: true,
+                                                    size: 14.0,
+                                                    color:
+                                                        SeaowDarkColors.primary,
+                                                  ),
+                                                ),
+                                              )
+                                            : null,
+                                      ),
+                                      const SizedBox(width: 10.0),
+                                      Expanded(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Text(
+                                              sanitizeDisplayText(track.title),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: SeaowTypography.trackTitle
+                                                  .copyWith(
+                                                    color: scheme.onSurface,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 1.0),
+                                            Row(
+                                              children: <Widget>[
+                                                if (isOffline)
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(
+                                                      right: 4.0,
+                                                    ),
+                                                    child: SeaowIcon(
+                                                      SeaowIcons.downloadDone,
+                                                      key: ValueKey<String>(
+                                                        'mobile_mini_offline_badge',
+                                                      ),
+                                                      size: 14.0,
+                                                    ),
+                                                  ),
+                                                Expanded(
+                                                  child: Text(
+                                                    isRemote
+                                                        ? remoteLabel
+                                                        : sanitizeDisplayText(
+                                                            track.artist,
+                                                          ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: SeaowTypography
+                                                        .trackSubtitle
+                                                        .copyWith(
+                                                          color: isRemote
+                                                              ? scheme.primary
+                                                              : scheme
+                                                                    .onSurfaceVariant,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 10.0),
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                sanitizeDisplayText(track.title),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: SeaowTypography.trackTitle.copyWith(
-                                  color: scheme.onSurface,
                                 ),
                               ),
-                              const SizedBox(height: 1.0),
-                              Row(
-                                children: <Widget>[
-                                  if (isOffline)
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 4.0),
-                                      child: SeaowIcon(
-                                        SeaowIcons.downloadDone,
-                                        key: ValueKey<String>(
-                                          'mobile_mini_offline_badge',
-                                        ),
-                                        size: 14.0,
-                                      ),
-                                    ),
-                                  Expanded(
-                                    child: Text(
-                                      isRemote
-                                          ? remoteLabel
-                                          : sanitizeDisplayText(track.artist),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: SeaowTypography.trackSubtitle
-                                          .copyWith(
-                                            color: isRemote
-                                                ? scheme.primary
-                                                : scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          key: const ValueKey<String>(
-                            'mobile_mini_devices_btn',
+                          IconButton(
+                            key: const ValueKey<String>(
+                              'mobile_mini_devices_btn',
+                            ),
+                            tooltip: widget.strings.navDevices,
+                            onPressed: widget.onOpenDevices,
+                            constraints: const BoxConstraints(
+                              minWidth: 40.0,
+                              minHeight: 40.0,
+                            ),
+                            padding: EdgeInsets.zero,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: SeaowIcon(
+                              _outputGlyph(isRemote, outputKind),
+                              size: 18.0,
+                              color: outputHighlighted
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
                           ),
-                          tooltip: widget.strings.navDevices,
-                          onPressed: widget.onOpenDevices,
-                          constraints: const BoxConstraints(
-                            minWidth: 40.0,
-                            minHeight: 40.0,
+                          const SizedBox(width: 2.0),
+                          SeaowPlayFab(
+                            key: const ValueKey<String>('mobile_mini_play_fab'),
+                            size: 42.0,
+                            playing: widget.snapshot.playing,
+                            buffering: widget.snapshot.buffering,
+                            useContainerWhenPaused: true,
+                            onPressed: widget.onTogglePlayPause,
                           ),
-                          padding: EdgeInsets.zero,
-                          style: IconButton.styleFrom(
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          const SizedBox(width: 2.0),
+                          IconButton(
+                            key: const ValueKey<String>('mobile_mini_next_btn'),
+                            onPressed: widget.onSkipNext,
+                            constraints: const BoxConstraints(
+                              minWidth: 40.0,
+                              minHeight: 40.0,
+                            ),
+                            padding: EdgeInsets.zero,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: SeaowIcon(
+                              SeaowIcons.skipNext,
+                              size: 18.0,
+                              color: scheme.onSurface,
+                            ),
                           ),
-                          icon: SeaowIcon(
-                            _outputGlyph(isRemote, outputKind),
-                            size: 18.0,
-                            color: outputHighlighted
-                                ? scheme.primary
-                                : scheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 2.0),
-                        SeaowPlayFab(
-                          key: const ValueKey<String>('mobile_mini_play_fab'),
-                          size: 42.0,
-                          playing: widget.snapshot.playing,
-                          buffering: widget.snapshot.buffering,
-                          useContainerWhenPaused: true,
-                          onPressed: widget.onTogglePlayPause,
-                        ),
-                        const SizedBox(width: 2.0),
-                        IconButton(
-                          key: const ValueKey<String>('mobile_mini_next_btn'),
-                          onPressed: widget.onSkipNext,
-                          constraints: const BoxConstraints(
-                            minWidth: 40.0,
-                            minHeight: 40.0,
-                          ),
-                          padding: EdgeInsets.zero,
-                          style: IconButton.styleFrom(
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: SeaowIcon(
-                            SeaowIcons.skipNext,
-                            size: 18.0,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6.0, 0.0, 6.0, 4.0),
-                    child: PixelWaveScrubber(
-                      positionSeconds: widget.snapshot.positionSeconds,
-                      durationSeconds: widget.snapshot.durationSeconds,
-                      playing: widget.snapshot.playing,
-                      buffering: widget.snapshot.buffering,
-                      mini: true,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22.0, 0.0, 22.0, 6.0),
+                      child: PixelWaveScrubber(
+                        key: const ValueKey<String>('mobile_mini_player_progress'),
+                        positionSeconds: widget.snapshot.positionSeconds,
+                        durationSeconds: widget.snapshot.durationSeconds,
+                        playing: widget.snapshot.playing,
+                        buffering: widget.snapshot.buffering,
+                        mini: true,
+                        height: 8.0,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -426,18 +566,20 @@ class _MobileFloatingMiniPlayerState extends State<MobileFloatingMiniPlayer> {
   }
 }
 
-/// Floating 3-tab bottom navigation capsule with animated pill indicator.
+/// Floating 3-tab bottom navigation capsule with continuous finger-tracked pill.
 class MobileFloatingNavCapsule extends StatelessWidget {
   const MobileFloatingNavCapsule({
     super.key,
     required this.activeTab,
     required this.strings,
     required this.onSelectTab,
+    this.tabPageProgress,
   });
 
   final MobileNavTab activeTab;
   final SeaowStrings strings;
   final ValueChanged<MobileNavTab> onSelectTab;
+  final double? tabPageProgress;
 
   String _label(MobileNavTab tab) => switch (tab) {
     MobileNavTab.home => strings.navHome,
@@ -455,6 +597,11 @@ class MobileFloatingNavCapsule extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final ext = context.seaowColors;
+    final pillX = tabPageProgress != null
+        ? (-1.0 + tabPageProgress!.clamp(0.0, 2.0))
+        : (-1.0 + activeTab.index * 1.0);
+    final isContinuous = tabPageProgress != null;
+
     return ConstrainedBox(
       key: const ValueKey<String>('mobile_bottom_nav_capsule'),
       constraints: const BoxConstraints(maxWidth: 324.0),
@@ -467,11 +614,7 @@ class MobileFloatingNavCapsule extends StatelessWidget {
             borderRadius: SeaowShapes.xlRadius,
             border: Border.all(color: ext.navCapsuleRim),
             boxShadow: const <BoxShadow>[
-              BoxShadow(
-                color: Color(0x47000000),
-                blurRadius: 18.0,
-                offset: Offset(0.0, 6.0),
-              ),
+              BoxShadow(color: Color(0x47000000), blurRadius: 18.0, offset: Offset(0.0, 6.0)),
             ],
           ),
           child: Padding(
@@ -479,9 +622,11 @@ class MobileFloatingNavCapsule extends StatelessWidget {
             child: Stack(
               children: <Widget>[
                 AnimatedAlign(
-                  duration: const Duration(milliseconds: 220),
+                  duration: isContinuous
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
-                  alignment: Alignment(-1.0 + activeTab.index * 1.0, 0.0),
+                  alignment: Alignment(pillX, 0.0),
                   child: FractionallySizedBox(
                     widthFactor: 1.0 / 3.0,
                     heightFactor: 1.0,
@@ -506,12 +651,13 @@ class MobileFloatingNavCapsule extends StatelessWidget {
                         child: InkWell(
                           key: ValueKey<String>('mobile_nav_tab_${tab.name}'),
                           customBorder: SeaowShapes.pillShape,
-                          onTap: () => onSelectTab(tab),
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            onSelectTab(tab);
+                          },
                           child: Center(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4.0,
-                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 4.0),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -523,13 +669,12 @@ class MobileFloatingNavCapsule extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,
-                                    style: SeaowTypography.pillTabLabel
-                                        .copyWith(
-                                          fontWeight: selected
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                          color: ink,
-                                        ),
+                                    style: SeaowTypography.pillTabLabel.copyWith(
+                                      fontWeight: selected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: ink,
+                                    ),
                                   ),
                                 ],
                               ),

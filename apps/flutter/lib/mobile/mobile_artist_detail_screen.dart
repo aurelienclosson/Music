@@ -11,6 +11,7 @@ import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import 'mobile_browse_widgets.dart';
 import 'mobile_detail_hero.dart';
 
@@ -146,7 +147,7 @@ class _MobileArtistDetailScreenState extends State<MobileArtistDetailScreen> {
         ? sanitizeDisplayText(state.name).trim()
         : strings.fallbackArtistTitle;
     final cleanSub = sanitizeDisplayText(state.subtitle).trim();
-    final cleanBio = sanitizeDisplayText(state.description).trim();
+    final cleanBio = sanitizeCollectionDescription(state.description);
     final visibleTracks = _showAllTracks
         ? state.tracks
         : state.tracks.take(5).toList(growable: false);
@@ -158,7 +159,13 @@ class _MobileArtistDetailScreenState extends State<MobileArtistDetailScreen> {
         fit: StackFit.expand,
         children: <Widget>[
           Positioned.fill(
-            child: MobileDetailRadialAura(tint: tint, isDark: isDark),
+            child: MobileDetailRadialAura(
+              tint: tint,
+              isDark: isDark,
+              coverUrl: state.cover,
+              bridge: controller.bridge,
+              seedId: state.id,
+            ),
           ),
           CustomScrollView(
             key: const ValueKey<String>('mobile_artist_detail_scroll'),
@@ -279,23 +286,8 @@ class _MobileArtistDetailScreenState extends State<MobileArtistDetailScreen> {
               if (state.loading &&
                   state.tracks.isEmpty &&
                   state.shelves.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32.0),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        CircularProgressIndicator(color: scheme.primary),
-                        const SizedBox(height: 12.0),
-                        Text(
-                          strings.artistLoading,
-                          style: SeaowTypography.body.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                const SliverToBoxAdapter(
+                  child: SeaowSkeletonTrackList(itemCount: 6),
                 )
               else if (state.error != null &&
                   state.tracks.isEmpty &&
@@ -379,6 +371,7 @@ class _MobileArtistDetailScreenState extends State<MobileArtistDetailScreen> {
                               queueTracks: state.tracks,
                               index: i,
                               rankNumber: i + 1,
+                              enableSwipeToQueue: true,
                             ),
                           ),
                         ],

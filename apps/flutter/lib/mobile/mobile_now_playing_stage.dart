@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -15,13 +13,14 @@ import '../theme/contrast_scrim.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/adaptive_contrast_scrim.dart';
+import '../widgets/animated_immersion_backdrop.dart';
 import '../widgets/play_fab.dart';
 import '../widgets/seaow_artwork.dart';
 import '../widgets/seaow_icons.dart';
 import 'mobile_sheet_chrome.dart';
 
-/// Plane 0: Blurred artwork layer + 4-zone radial ambient aura settling cleanly
-/// into the Espresso/Crema lower control stage.
+/// Plane 0: Living GPU-animated cover-color immersion backdrop with smooth
+/// 700ms cross-fade and counter-flowing ambient orbs that breathe with playback.
 class MobileNowPlayingAmbientBackdrop extends StatelessWidget {
   const MobileNowPlayingAmbientBackdrop({
     super.key,
@@ -30,6 +29,9 @@ class MobileNowPlayingAmbientBackdrop extends StatelessWidget {
     required this.coverTint,
     required this.stagePalette,
     required this.isDark,
+    this.playing = false,
+    this.buffering = false,
+    this.coverTintOverride,
   });
 
   final AppController controller;
@@ -37,50 +39,29 @@ class MobileNowPlayingAmbientBackdrop extends StatelessWidget {
   final Color coverTint;
   final AdaptiveStagePalette stagePalette;
   final bool isDark;
+  final bool playing;
+  final bool buffering;
+  final Color? coverTintOverride;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final blendedGlow = mixColor(coverTint, scheme.primary, 0.22);
-
-    return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          ColoredBox(color: scheme.surface),
-          ClipRect(
-            child: ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 52.0, sigmaY: 52.0),
-              child: Opacity(
-                opacity: isDark ? 0.22 : 0.12,
-                child: SeaowArtwork(
-                  coverUrl: track.cover,
-                  bridge: controller.bridge,
-                  borderRadius: 0.0,
-                  seedId: track.id,
-                  hue: track.hue.toDouble(),
-                  showFallbackGlyph: false,
-                ),
-              ),
-            ),
-          ),
-          CustomPaint(
-            painter: _FourZoneAmbientAuraPainter(
-              glowColor: blendedGlow,
-              surfaceColor: scheme.surface,
-              accentColor: scheme.primary,
-              isDark: isDark,
-              scrimBoost: stagePalette.scrimAlpha,
-            ),
-          ),
-        ],
-      ),
+    return SeaowAnimatedImmersionBackdrop(
+      seedId: track.id,
+      hue: track.hue.toDouble(),
+      coverUrl: track.cover,
+      bridge: controller.bridge,
+      playing: playing,
+      buffering: buffering,
+      isDark: isDark,
+      coverTintOverride: coverTintOverride,
+      isDesktop: false,
     );
   }
 }
 
-/// Plane 1: Edge-to-edge top 62% cover stage with swipe-to-skip translation,
-/// WCAG AA [AdaptiveContrastScrim], and seamless bottom dissolve.
+/// Plane 1: Edge-to-edge top 62% cover stage with elastic swipe-to-skip
+/// translation & tilt, WCAG AA top veil, and seamless alpha dissolve directly
+/// into the living animated immersion backdrop.
 class MobileNowPlayingCoverStage extends StatelessWidget {
   const MobileNowPlayingCoverStage({
     super.key,
@@ -106,7 +87,10 @@ class MobileNowPlayingCoverStage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final swipeOpacity = (1.0 - dragOffsetX.abs() / 820.0).clamp(0.52, 1.0);
+    final normDrag = (dragOffsetX / 220.0).clamp(-1.0, 1.0);
+    final swipeOpacity = (1.0 - dragOffsetX.abs() / 680.0).clamp(0.46, 1.0);
+    final swipeScale = (1.0 - dragOffsetX.abs() / 2200.0).clamp(0.92, 1.0);
+    final swipeTilt = normDrag * 0.032;
 
     return GestureDetector(
       key: const ValueKey<String>('mobile_np_cover_stage'),
@@ -115,51 +99,53 @@ class MobileNowPlayingCoverStage extends StatelessWidget {
       onHorizontalDragUpdate: onHorizontalDragUpdate,
       onHorizontalDragEnd: onHorizontalDragEnd,
       onHorizontalDragCancel: onHorizontalDragCancel,
-      child: Transform.translate(
-        offset: Offset(dragOffsetX * 0.42, 0.0),
+      child: AnimatedContainer(
+        duration: dragOffsetX == 0.0
+            ? const Duration(milliseconds: 240)
+            : Duration.zero,
+        curve: Curves.easeOutBack,
+        transformAlignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..translateByDouble(dragOffsetX * 0.56, 0.0, 0.0, 1.0)
+          ..rotateZ(swipeTilt)
+          ..scaleByDouble(swipeScale, swipeScale, 1.0, 1.0),
         child: Opacity(
           opacity: swipeOpacity,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              AdaptiveContrastScrim(
-                dissolve: ScrimDissolveDirection.bottom,
-                includeTopVeil: true,
-                bottomLocalizedOnly: true,
-                backdropColor: Colors.transparent,
-                coverSampleColor: coverTint,
-                foregroundTextColor: scheme.onSurface,
-                background: SeaowArtwork(
-                  coverUrl: track.cover,
-                  bridge: controller.bridge,
-                  borderRadius: 0.0,
-                  fit: BoxFit.cover,
-                  seedId: track.id,
-                  hue: track.hue.toDouble(),
-                  semanticLabel: sanitizeDisplayText(track.title),
-                ),
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (Rect bounds) {
+              return LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: isDark
+                    ? const <double>[0.0, 0.54, 0.74, 0.90, 1.0]
+                    : const <double>[0.0, 0.48, 0.70, 0.88, 1.0],
+                colors: const <Color>[
+                  Color(0xFF000000),
+                  Color(0xFF000000),
+                  Color(0xB8000000),
+                  Color(0x38000000),
+                  Color(0x00000000),
+                ],
+              ).createShader(bounds);
+            },
+            child: AdaptiveContrastScrim(
+              dissolve: ScrimDissolveDirection.bottom,
+              includeTopVeil: true,
+              bottomLocalizedOnly: true,
+              backdropColor: Colors.transparent,
+              coverSampleColor: coverTint,
+              foregroundTextColor: scheme.onSurface,
+              background: SeaowArtwork(
+                coverUrl: track.cover,
+                bridge: controller.bridge,
+                borderRadius: 0.0,
+                fit: BoxFit.cover,
+                seedId: track.id,
+                hue: track.hue.toDouble(),
+                semanticLabel: sanitizeDisplayText(track.title),
               ),
-              IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: isDark
-                          ? const <double>[0.0, 0.46, 0.68, 0.86, 1.0]
-                          : const <double>[0.0, 0.40, 0.62, 0.82, 1.0],
-                      colors: <Color>[
-                        Colors.transparent,
-                        Colors.transparent,
-                        scheme.surface.withValues(alpha: isDark ? 0.42 : 0.48),
-                        scheme.surface.withValues(alpha: isDark ? 0.84 : 0.88),
-                        scheme.surface,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -408,83 +394,6 @@ class _TrackClipTogglePill extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _FourZoneAmbientAuraPainter extends CustomPainter {
-  const _FourZoneAmbientAuraPainter({
-    required this.glowColor,
-    required this.surfaceColor,
-    required this.accentColor,
-    required this.isDark,
-    required this.scrimBoost,
-  });
-
-  final Color glowColor;
-  final Color surfaceColor;
-  final Color accentColor;
-  final bool isDark;
-  final double scrimBoost;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = math.max(1.0, size.width);
-    final h = math.max(1.0, size.height);
-    final rect = Offset.zero & size;
-
-    void paintGlow(Offset center, double radius, Color color, double alpha) {
-      final paint = Paint()
-        ..shader = RadialGradient(
-          colors: <Color>[
-            color.withValues(alpha: alpha),
-            color.withValues(alpha: 0.0),
-          ],
-        ).createShader(Rect.fromCircle(center: center, radius: radius));
-      canvas.drawRect(rect, paint);
-    }
-
-    paintGlow(
-      Offset(w * 0.16, h * 0.14),
-      w * 0.95,
-      glowColor,
-      isDark ? 0.22 : 0.12,
-    );
-    paintGlow(
-      Offset(w * 0.86, h * 0.24),
-      w * 0.90,
-      accentColor,
-      isDark ? 0.14 : 0.09,
-    );
-    paintGlow(
-      Offset(w * 0.50, h * 0.48),
-      w * 0.92,
-      glowColor,
-      isDark ? 0.16 : 0.10,
-    );
-
-    final topAlpha = (isDark ? 0.14 : 0.12) + (scrimBoost * 0.08);
-    final settlePaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        stops: const <double>[0.0, 0.38, 0.60, 1.0],
-        colors: <Color>[
-          surfaceColor.withValues(alpha: topAlpha.clamp(0.0, 0.35)),
-          surfaceColor.withValues(alpha: 0.52),
-          surfaceColor,
-          surfaceColor,
-        ],
-      ).createShader(rect);
-    canvas.drawRect(rect, settlePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _FourZoneAmbientAuraPainter oldDelegate) {
-    return oldDelegate.glowColor != glowColor ||
-        oldDelegate.surfaceColor != surfaceColor ||
-        oldDelegate.accentColor != accentColor ||
-        oldDelegate.isDark != isDark ||
-        oldDelegate.scrimBoost != scrimBoost;
   }
 }
 

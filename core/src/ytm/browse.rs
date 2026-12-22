@@ -109,19 +109,28 @@ impl YtmClient {
         let data = self
             .call("browse", json!({"browseId": "FEmusic_home"}), lang)
             .await?;
+        self.store_home_mood_params(&data);
         let page = parse::page(&data);
         self.set_cached_page_if_epoch(key, page.clone(), snapshot_epoch);
         Ok(page)
     }
 
-    /// Fetches a named browse section (`explore`, `new`, `charts`, `podcasts`, or `library_*`),
-    /// served from memory cache within TTL.
+    /// Fetches a named browse section (`explore`, `new`/`new_releases`, `charts`, `podcasts`,
+    /// `mood_chill`, `mood_focus`, `mood_night`, or `library_*`), served from memory cache within TTL.
     pub async fn browse(&self, section: &str, lang: &str) -> Result<Page, String> {
         let key = format!("browse:{section}:{lang}");
         if let Some(cached) = self.get_cached_page(&key) {
             return Ok(cached);
         }
         let snapshot_epoch = self.snapshot_epoch();
+
+        if matches!(section, "mood_chill" | "mood_focus" | "mood_night") {
+            let page = self.browse_home_mood(section, lang).await?;
+            if !page.shelves.is_empty() || !page.tracks.is_empty() {
+                self.set_cached_page_if_epoch(key, page.clone(), snapshot_epoch);
+            }
+            return Ok(page);
+        }
 
         if section == "podcasts" {
             let shows_fut = self.call(
@@ -213,7 +222,7 @@ impl YtmClient {
 
         let browse_id = match section {
             "explore" => "FEmusic_explore",
-            "new" => "FEmusic_new_releases_albums",
+            "new" | "new_releases" => "FEmusic_new_releases_albums",
             "charts" => "FEmusic_charts",
             "library" | "library_playlists" => "FEmusic_liked_playlists",
             "library_albums" => "FEmusic_liked_albums",

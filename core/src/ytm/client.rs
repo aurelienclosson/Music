@@ -80,6 +80,8 @@ pub struct YtmClient {
     playlist_fetch_locks: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Registry of active cancellation handles for interruptible continuation chains.
     pub(super) cancel_registry: Mutex<HashMap<String, Arc<CancelHandle>>>,
+    /// Captured YouTube Music `FEmusic_home` mood chip `browseEndpoint.params` tokens.
+    pub(super) mood_chip_params: Mutex<HashMap<String, String>>,
 }
 
 /// Maps UI language code to InnerTube `(hl, gl)`.
@@ -307,6 +309,7 @@ impl YtmClient {
             playlist_locks: tokio::sync::Mutex::new(HashMap::new()),
             playlist_fetch_locks: tokio::sync::Mutex::new(HashMap::new()),
             cancel_registry: Mutex::new(HashMap::new()),
+            mood_chip_params: Mutex::new(HashMap::new()),
         }
     }
 

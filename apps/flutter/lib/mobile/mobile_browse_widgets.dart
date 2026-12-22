@@ -13,6 +13,7 @@ import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
 import '../widgets/seaow_artwork.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import '../widgets/seaow_track_row.dart';
 
 /// Builder seam for the full-screen Now Playing overlay (wired in M3A-2).
@@ -350,9 +351,10 @@ Widget buildMobileTrackRow({
   required int index,
   int? rankNumber,
   bool forceOffline = false,
+  bool enableSwipeToQueue = false,
 }) {
   final isCurrent = controller.player.currentTrack?.id == track.id;
-  return Padding(
+  final row = Padding(
     padding: const EdgeInsets.symmetric(horizontal: 10.0),
     child: SeaowTrackRow(
       track: track,
@@ -373,6 +375,15 @@ Widget buildMobileTrackRow({
       onAddToPlaylist: () => actions.onAddToPlaylist(track),
       onOpenOverflow: () => actions.onOpenTrackOverflow(track),
     ),
+  );
+  if (!enableSwipeToQueue) {
+    return row;
+  }
+  return SeaowSwipeToQueueRow(
+    rowKey: ValueKey<String>('mobile_swipe_queue_${track.id}_$index'),
+    label: controller.strings.menuAddQueue,
+    onQueue: () => controller.player.addToQueue(track),
+    child: row,
   );
 }
 

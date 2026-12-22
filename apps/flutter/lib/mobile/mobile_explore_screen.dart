@@ -11,6 +11,7 @@ import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import 'mobile_browse_widgets.dart';
 import 'mobile_explore_widgets.dart';
 
@@ -240,24 +241,7 @@ class _MobileExploreScreenState extends State<MobileExploreScreen> {
 
     if (catalog.exploreLoading && page.isEmpty) {
       slivers.add(
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 36.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                CircularProgressIndicator(color: scheme.primary),
-                const SizedBox(height: 12.0),
-                Text(
-                  strings.exploreLoading,
-                  style: SeaowTypography.body.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        const SliverToBoxAdapter(child: SeaowSkeletonTrackList(itemCount: 6)),
       );
       return slivers;
     }
@@ -412,24 +396,7 @@ class _MobileExploreScreenState extends State<MobileExploreScreen> {
 
     if (catalog.searchLoading) {
       slivers.add(
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 42.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                CircularProgressIndicator(color: scheme.primary),
-                const SizedBox(height: 12.0),
-                Text(
-                  strings.searchLoading,
-                  style: SeaowTypography.body.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        const SliverToBoxAdapter(child: SeaowSkeletonTrackList(itemCount: 6)),
       );
       return slivers;
     }

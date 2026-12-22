@@ -23,6 +23,7 @@ mod cancel;
 pub mod client;
 pub mod library;
 pub mod lyrics;
+mod moods;
 pub mod playlist_loader;
 pub mod playlists;
 pub mod strict_snapshot;

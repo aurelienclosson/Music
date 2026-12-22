@@ -37,16 +37,16 @@ class MobileStoragePaths {
 @immutable
 class MobileAppInfo {
   const MobileAppInfo({
-    this.version = '2.4.7',
-    this.versionCode = 2040700,
+    this.version = '2.4.8',
+    this.versionCode = 2040800,
     this.distribution = 'direct',
     this.deviceName = '',
   });
 
   factory MobileAppInfo.fromJson(Map<String, dynamic> json) {
     return MobileAppInfo(
-      version: (json['version']?.toString() ?? '2.4.7').trim(),
-      versionCode: parseInt(json['versionCode'], fallback: 2040700),
+      version: (json['version']?.toString() ?? '2.4.8').trim(),
+      versionCode: parseInt(json['versionCode'], fallback: 2040800),
       distribution: (json['distribution']?.toString() ?? 'direct')
           .trim()
           .toLowerCase(),

@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import 'seaow_icons.dart';
+import 'seaow_motion.dart';
 
 /// Alias supporting both [SeaowPlayFab] and [PlayFab] references cleanly.
 typedef PlayFab = SeaowPlayFab;
 
 /// Permanently circular Play/Pause action button across playing, paused, and
-/// buffering states with an optically centered 50%-diameter Play triangle.
+/// buffering states with tactile spring press, smooth icon morph, and optically
+/// centered 50%-diameter Play triangle.
 class SeaowPlayFab extends StatelessWidget {
   const SeaowPlayFab({
     super.key,
@@ -98,23 +100,38 @@ class SeaowPlayFab extends StatelessWidget {
     }
 
     final canTap = enabled && onPressed != null;
-    Widget button = SizedBox.square(
-      dimension: safeSize,
-      child: ClipOval(
-        clipBehavior: Clip.antiAlias,
-        child: Material(
-          key: materialKey,
-          color: bg,
-          elevation: elevation,
-          shape: SeaowShapes.circleShape,
+    Widget button = SeaowPressableScale(
+      enabled: canTap,
+      pressedScale: 0.92,
+      child: SizedBox.square(
+        dimension: safeSize,
+        child: ClipOval(
           clipBehavior: Clip.antiAlias,
-          animationDuration: const Duration(milliseconds: 180),
-          child: InkWell(
-            customBorder: SeaowShapes.circleShape,
-            onTap: canTap ? onPressed : null,
-            splashColor: fg.withValues(alpha: 0.16),
-            highlightColor: fg.withValues(alpha: 0.08),
-            child: Center(child: content),
+          child: Material(
+            key: materialKey,
+            color: bg,
+            elevation: elevation,
+            shape: SeaowShapes.circleShape,
+            clipBehavior: Clip.antiAlias,
+            animationDuration: const Duration(milliseconds: 180),
+            child: InkWell(
+              customBorder: SeaowShapes.circleShape,
+              onTap: canTap ? onPressed : null,
+              splashColor: fg.withValues(alpha: 0.16),
+              highlightColor: fg.withValues(alpha: 0.08),
+              child: Center(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey<String>('fab_icon_${buffering}_$playing'),
+                  tween: Tween<double>(begin: 0.78, end: 1.0),
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutBack,
+                  builder: (BuildContext ctx, double scale, Widget? child) {
+                    return Transform.scale(scale: scale, child: child);
+                  },
+                  child: content,
+                ),
+              ),
+            ),
           ),
         ),
       ),

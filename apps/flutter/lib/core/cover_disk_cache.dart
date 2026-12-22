@@ -98,6 +98,53 @@ class SeaowCoverDiskCache {
     }
   }
 
+  /// Politely warms the local disk cache for upcoming covers in small batches
+  /// so shelves, playlists, and next tracks render with zero network wait.
+  static void prefetchUrls(
+    Iterable<String?> urls, {
+    int maxCount = 24,
+    int concurrency = 3,
+  }) {
+    if (!isConfigured || maxCount <= 0) {
+      return;
+    }
+    final queue = <String>[];
+    final seen = <String>{};
+    for (final raw in urls) {
+      if (queue.length >= maxCount) {
+        break;
+      }
+      final u = raw?.trim() ?? '';
+      if (u.isEmpty ||
+          (!u.startsWith('https://') && !u.startsWith('http://')) ||
+          !seen.add(u)) {
+        continue;
+      }
+      final existing = fileForUrl(u);
+      if (existing != null && existing.existsSync()) {
+        continue;
+      }
+      queue.add(u);
+    }
+    if (queue.isEmpty) {
+      return;
+    }
+    var cursor = 0;
+    final workers = concurrency.clamp(1, queue.length);
+    for (var i = 0; i < workers; i++) {
+      unawaited(() async {
+        while (cursor < queue.length && isConfigured) {
+          final target = queue[cursor++];
+          try {
+            await loadBytes(target);
+          } catch (_) {
+            // Best-effort prefetch.
+          }
+        }
+      }());
+    }
+  }
+
   /// Loads image bytes from local disk cache first; on miss, downloads via the
   /// pooled keep-alive [HttpClient], persists atomically, and deduplicates
   /// concurrent loads for the same [url].

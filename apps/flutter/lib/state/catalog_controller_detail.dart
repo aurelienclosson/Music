@@ -11,6 +11,7 @@ extension CatalogControllerDetail on CatalogController {
     String? seedTitle,
     String? seedSubtitle,
     String? seedCover,
+    bool bumpOpenToken = true,
   }) async {
     if (_isInactive) {
       return;
@@ -18,9 +19,13 @@ extension CatalogControllerDetail on CatalogController {
     final cleanId = normalizeCollectionId(id);
     final cached = _collectionIndex[cleanId] ?? _collectionIndex[id];
     final strings = _stringsProvider();
+    final cacheKey = '$kind:$cleanId';
+    final cachedPage =
+        _collectionPageCache[cacheKey] ??
+        readCachedPageDetail?.call(kind, cleanId);
 
     final initialTitle = resolveSafeCollectionTitle(
-      headerTitle: null,
+      headerTitle: cachedPage?.header?.title,
       knownTitle: seedTitle,
       cachedTitle: cached?.title,
       kind: kind,
@@ -30,22 +35,41 @@ extension CatalogControllerDetail on CatalogController {
       fallbackPodcast: strings.fallbackPodcastTitle,
     );
     final initialSubtitle = _firstNonEmpty(<String?>[
+      cachedPage?.header?.subtitle,
       seedSubtitle,
       cached?.subtitle,
     ]);
     final initialCover = _firstNonEmptyNullable(<String?>[
+      cachedPage?.header?.cover,
       seedCover,
       cached?.cover,
+      (cachedPage != null && cachedPage.tracks.isNotEmpty)
+          ? cachedPage.tracks.first.cover
+          : null,
     ]);
 
+    final hasCachedTracks = cachedPage != null && !cachedPage.isEmpty;
     final seq = ++_collectionRequestSeq;
+    final openToken = bumpOpenToken
+        ? ++_collectionOpenToken
+        : (_activeCollection?.openToken ?? _collectionOpenToken);
     _activeCollection = CollectionDetailState(
       id: cleanId,
       kind: kind,
       title: initialTitle,
       subtitle: initialSubtitle,
+      description: sanitizeCollectionDescription(cachedPage?.header?.description),
+      artist: cachedPage?.header?.artist ?? '',
+      artistId: cachedPage?.header?.artistId,
       cover: initialCover,
-      loading: true,
+      stats: cachedPage?.header?.stats ?? '',
+      audioPlaylistId: cachedPage?.header?.audioPlaylistId,
+      inLibrary: cachedPage?.header?.inLibrary ?? false,
+      tracks: cachedPage?.tracks ?? const <TrackItem>[],
+      shelves: cachedPage?.shelves ?? const <CatalogShelf>[],
+      continuation: cachedPage?.continuation,
+      loading: !hasCachedTracks,
+      openToken: openToken,
     );
     _safeNotify();
 
@@ -67,7 +91,14 @@ extension CatalogControllerDetail on CatalogController {
       if (_isInactive || seq != _collectionRequestSeq) {
         return;
       }
-      _indexPage(page);
+      final enrichedPage = tracks == page.tracks
+          ? page
+          : page.copyWith(tracks: tracks);
+      _storeCollectionPageCache(kind, cleanId, enrichedPage);
+      _indexPage(enrichedPage);
+      onPrefetchCoverUrls?.call(
+        tracks.take(18).map((TrackItem t) => t.cover),
+      );
 
       final header = page.header;
       final latestStrings = _stringsProvider();
@@ -98,7 +129,7 @@ extension CatalogControllerDetail on CatalogController {
         kind: kind,
         title: resolvedTitle,
         subtitle: resolvedSubtitle,
-        description: header?.description ?? '',
+        description: sanitizeCollectionDescription(header?.description),
         artist: header?.artist ?? '',
         artistId: header?.artistId,
         cover: resolvedCover,
@@ -109,15 +140,18 @@ extension CatalogControllerDetail on CatalogController {
         shelves: page.shelves,
         continuation: page.continuation,
         loading: false,
+        openToken: openToken,
       );
     } catch (error) {
       if (!_isInactive && seq == _collectionRequestSeq) {
         _activeCollection = _activeCollection?.copyWith(
           loading: false,
-          error: ProtocolConstants.mapErrorToConsumerMessage(
-            error,
-            _stringsProvider(),
-          ),
+          error: hasCachedTracks
+              ? null
+              : ProtocolConstants.mapErrorToConsumerMessage(
+                  error,
+                  _stringsProvider(),
+                ),
         );
       }
     } finally {
@@ -215,24 +249,44 @@ extension CatalogControllerDetail on CatalogController {
     }
   }
 
-  /// Opens an artist profile page with optimistic seed metadata.
+  /// Opens an artist profile page with 0ms SWR cache hydration and live refresh.
   Future<void> openArtist({
     required String id,
     String? seedName,
     String? seedCover,
+    bool bumpOpenToken = true,
   }) async {
     if (_isInactive) {
       return;
     }
     final cleanId = id.trim();
+    final cachedPage =
+        _artistPageCache[cleanId] ??
+        readCachedPageDetail?.call('artist', cleanId);
+    final hasCached = cachedPage != null && !cachedPage.isEmpty;
     final seq = ++_artistRequestSeq;
+    final openToken = bumpOpenToken
+        ? ++_artistOpenToken
+        : (_activeArtist?.openToken ?? _artistOpenToken);
     _activeArtist = ArtistDetailState(
       id: cleanId,
-      name: sanitizeDisplayText(seedName ?? '').trim().isNotEmpty
-          ? sanitizeDisplayText(seedName!).trim()
-          : _stringsProvider().fallbackArtistTitle,
-      cover: seedCover,
-      loading: true,
+      name: _firstNonEmpty(<String?>[
+        cachedPage?.header?.title,
+        seedName,
+        _stringsProvider().fallbackArtistTitle,
+      ]),
+      subtitle: cachedPage?.header?.subtitle ?? '',
+      description: sanitizeCollectionDescription(cachedPage?.header?.description),
+      cover: _firstNonEmptyNullable(<String?>[
+        cachedPage?.header?.cover,
+        seedCover,
+      ]),
+      subscribed: cachedPage?.header?.subscribed ?? false,
+      songsPlaylistId: cachedPage?.songsPlaylistId,
+      tracks: cachedPage?.tracks ?? const <TrackItem>[],
+      shelves: cachedPage?.shelves ?? const <CatalogShelf>[],
+      loading: !hasCached,
+      openToken: openToken,
     );
     _safeNotify();
 
@@ -241,6 +295,7 @@ extension CatalogControllerDetail on CatalogController {
       if (_isInactive || seq != _artistRequestSeq) {
         return;
       }
+      _storeArtistPageCache(cleanId, page);
       _indexPage(page);
       final header = page.header;
       final resolvedName = _firstNonEmpty(<String?>[
@@ -252,22 +307,25 @@ extension CatalogControllerDetail on CatalogController {
         id: cleanId,
         name: resolvedName,
         subtitle: header?.subtitle ?? '',
-        description: header?.description ?? '',
+        description: sanitizeCollectionDescription(header?.description),
         cover: _firstNonEmptyNullable(<String?>[header?.cover, seedCover]),
         subscribed: header?.subscribed ?? false,
         songsPlaylistId: page.songsPlaylistId,
         tracks: page.tracks,
         shelves: page.shelves,
         loading: false,
+        openToken: openToken,
       );
     } catch (error) {
       if (!_isInactive && seq == _artistRequestSeq) {
         _activeArtist = _activeArtist?.copyWith(
           loading: false,
-          error: ProtocolConstants.mapErrorToConsumerMessage(
-            error,
-            _stringsProvider(),
-          ),
+          error: hasCached
+              ? null
+              : ProtocolConstants.mapErrorToConsumerMessage(
+                  error,
+                  _stringsProvider(),
+                ),
         );
       }
     } finally {
@@ -304,12 +362,130 @@ extension CatalogControllerDetail on CatalogController {
     }
   }
 
+  /// Politely pre-warms Explore, Home Moods, top user playlists, and covers in
+  /// the background so every tap across the app opens with 0ms delay.
+  Future<void> warmPrefetch({
+    required List<TrackItem> libraryPlaylists,
+  }) async {
+    if (_isInactive) {
+      return;
+    }
+    final epoch = ++_prefetchEpoch;
+    bool cancelled() => _isInactive || epoch != _prefetchEpoch;
+
+    // 1. Warm cover disk cache for already-visible Home & Library items first.
+    final initialCovers = <String?>[
+      ..._forYouNow.map((t) => t.cover),
+      for (final shelf in _homePage.shelves.take(4))
+        ...shelf.entries.take(8).map((e) => e.cover),
+      ...libraryPlaylists.take(12).map((p) => p.cover),
+    ];
+    onPrefetchCoverUrls?.call(initialCovers);
+
+    // 2. Warm Explore sections (`explore`, `new`, `charts`) without disturbing UI.
+    for (final section in const <ExploreSection>[
+      ExploreSection.featured,
+      ExploreSection.newReleases,
+      ExploreSection.charts,
+    ]) {
+      if (cancelled()) return;
+      if (!_explorePages.containsKey(section)) {
+        try {
+          final page = await _bridge.browse(section.browseKey);
+          if (cancelled()) return;
+          if (!page.isEmpty) {
+            _explorePages[section] = page;
+            _indexPage(page);
+            onBrowseSectionLoaded?.call(section.browseKey, page);
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. Warm Home Moods (`chill`, `focus`, `night`, `podcasts`).
+    for (final mood in const <HomeMood>[
+      HomeMood.chill,
+      HomeMood.focus,
+      HomeMood.night,
+      HomeMood.podcasts,
+    ]) {
+      if (cancelled()) return;
+      if (pageForMood(mood).isEmpty) {
+        await loadMood(mood, silent: true);
+      }
+    }
+
+    // 4. Warm `LM` (Liked Music) + top 5 user playlists so tapping them is 0ms.
+    final playlistIds = <String>{'LM'};
+    for (final p in libraryPlaylists.take(5)) {
+      final clean = normalizeCollectionId(p.id);
+      if (clean.isNotEmpty) {
+        playlistIds.add(clean);
+      }
+    }
+    for (final pid in playlistIds) {
+      if (cancelled()) return;
+      final key = 'playlist:$pid';
+      if (_collectionPageCache.containsKey(key)) {
+        continue;
+      }
+      try {
+        final page = await _bridge.page(kind: 'playlist', id: pid);
+        if (cancelled()) return;
+        var tracks = page.tracks;
+        if (tracks.isEmpty) {
+          try {
+            tracks = await _bridge.playlistTracks(pid);
+          } catch (_) {}
+        }
+        if (cancelled()) return;
+        final enriched = tracks == page.tracks
+            ? page
+            : page.copyWith(tracks: tracks);
+        if (!enriched.isEmpty) {
+          _storeCollectionPageCache('playlist', pid, enriched);
+          _indexPage(enriched);
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _storeCollectionPageCache(String kind, String id, CatalogPage page) {
+    if (page.isEmpty) {
+      return;
+    }
+    final key = '$kind:$id';
+    _collectionPageCache.remove(key);
+    _collectionPageCache[key] = page;
+    while (_collectionPageCache.length >
+        CatalogController._maxCollectionCacheEntries) {
+      _collectionPageCache.remove(_collectionPageCache.keys.first);
+    }
+    onPageDetailLoaded?.call(kind, id, page);
+  }
+
+  void _storeArtistPageCache(String id, CatalogPage page) {
+    if (page.isEmpty) {
+      return;
+    }
+    _artistPageCache.remove(id);
+    _artistPageCache[id] = page;
+    while (_artistPageCache.length > CatalogController._maxArtistCacheEntries) {
+      _artistPageCache.remove(_artistPageCache.keys.first);
+    }
+    onPageDetailLoaded?.call('artist', id, page);
+  }
+
   /// Reloads active catalog views immediately after a FR/EN locale change.
   Future<void> reloadForLanguage() async {
     if (_isInactive) {
       return;
     }
+    _moodPages.clear();
     final tasks = <Future<void>>[loadHome()];
+    if (_homeMood != HomeMood.forYou) {
+      tasks.add(loadMood(_homeMood));
+    }
     if (_explorePages.isNotEmpty) {
       tasks.add(loadExplore(_exploreSection));
     }
@@ -322,6 +498,7 @@ extension CatalogControllerDetail on CatalogController {
           seedTitle: _stripGenericFallbackSeed(col.title),
           seedSubtitle: col.subtitle,
           seedCover: col.cover,
+          bumpOpenToken: false,
         ),
       );
     }
@@ -332,6 +509,7 @@ extension CatalogControllerDetail on CatalogController {
           id: artist.id,
           seedName: _stripGenericFallbackSeed(artist.name),
           seedCover: artist.cover,
+          bumpOpenToken: false,
         ),
       );
     }

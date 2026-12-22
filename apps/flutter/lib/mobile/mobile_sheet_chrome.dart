@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/seaow_strings.dart';
@@ -28,8 +30,9 @@ abstract final class MobileTooltips {
 }
 
 /// Reusable 28dp top-rounded modal bottom sheet backdrop with tap-outside
-/// dismissal, drag handle pill, and scrollbar-free scrollable content.
-class MobileSheetBackdrop extends StatelessWidget {
+/// dismissal, interactive 1:1 drag-down handle dismissal, and scrollbar-free
+/// scrollable content.
+class MobileSheetBackdrop extends StatefulWidget {
   const MobileSheetBackdrop({
     super.key,
     required this.onClose,
@@ -48,12 +51,42 @@ class MobileSheetBackdrop extends StatelessWidget {
   final bool scrollable;
 
   @override
+  State<MobileSheetBackdrop> createState() => _MobileSheetBackdropState();
+}
+
+class _MobileSheetBackdropState extends State<MobileSheetBackdrop> {
+  double _dragY = 0.0;
+  bool _dragging = false;
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final next = (_dragY + details.delta.dy).clamp(0.0, 320.0);
+    setState(() {
+      _dragging = true;
+      _dragY = next;
+    });
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final vy = details.primaryVelocity ?? 0.0;
+    final dismiss = _dragY >= 92.0 || (vy > 420.0 && _dragY >= 24.0);
+    setState(() {
+      _dragging = false;
+      _dragY = 0.0;
+    });
+    if (dismiss) {
+      unawaited(HapticFeedback.selectionClick());
+      widget.onClose();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final ext = context.seaowColors;
     final media = MediaQuery.of(context);
-    final maxHeight = math.max(240.0, media.size.height * maxHeightFactor);
+    final maxHeight = math.max(240.0, media.size.height * widget.maxHeightFactor);
     final bottomInset = media.viewInsets.bottom;
+    final scrimFactor = (1.0 - (_dragY / 320.0) * 0.55).clamp(0.35, 1.0);
 
     return Material(
       type: MaterialType.transparency,
@@ -63,61 +96,90 @@ class MobileSheetBackdrop extends StatelessWidget {
           GestureDetector(
             key: const ValueKey<String>('mobile_sheet_scrim'),
             behavior: HitTestBehavior.opaque,
-            onTap: onClose,
-            child: ColoredBox(color: ext.modalScrim),
+            onTap: widget.onClose,
+            child: ColoredBox(
+              color: ext.modalScrim.withValues(
+                alpha: ext.modalScrim.a * scrimFactor,
+              ),
+            ),
           ),
           Align(
             alignment: Alignment.bottomCenter,
             child: Padding(
               padding: EdgeInsets.only(bottom: bottomInset),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: 560.0,
-                  maxHeight: math.max(180.0, maxHeight - bottomInset),
-                ),
-                child: Material(
-                  key: sheetKey,
-                  color: scheme.surfaceContainerHigh,
-                  elevation: 8.0,
-                  shadowColor: Colors.black.withValues(alpha: 0.45),
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: SeaowShapes.sheetTopRadius,
+              child: AnimatedContainer(
+                duration: _dragging
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                transform: Matrix4.translationValues(0.0, _dragY, 0.0),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 560.0,
+                    maxHeight: math.max(180.0, maxHeight - bottomInset),
                   ),
-                  clipBehavior: Clip.antiAlias,
-                  child: SafeArea(
-                    top: false,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        const SizedBox(height: 10.0),
-                        Center(
-                          child: Container(
-                            width: 36.0,
-                            height: 4.0,
-                            decoration: BoxDecoration(
-                              color: scheme.outline.withValues(alpha: 0.42),
-                              borderRadius: SeaowShapes.fullRadius,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10.0),
-                        if (scrollable)
-                          Flexible(
-                            child: SingleChildScrollView(
-                              physics: const ClampingScrollPhysics(),
-                              padding: contentPadding,
-                              child: child,
-                            ),
-                          )
-                        else
-                          Flexible(
+                  child: Material(
+                    key: widget.sheetKey,
+                    color: scheme.surfaceContainerHigh,
+                    elevation: 8.0,
+                    shadowColor: Colors.black.withValues(alpha: 0.45),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: SeaowShapes.sheetTopRadius,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: SafeArea(
+                      top: false,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onVerticalDragUpdate: _onDragUpdate,
+                            onVerticalDragEnd: _onDragEnd,
+                            onVerticalDragCancel: () {
+                              if (_dragY != 0.0 || _dragging) {
+                                setState(() {
+                                  _dragging = false;
+                                  _dragY = 0.0;
+                                });
+                              }
+                            },
                             child: Padding(
-                              padding: contentPadding,
-                              child: child,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 10.0,
+                              ),
+                              child: Center(
+                                child: Container(
+                                  width: 36.0,
+                                  height: 4.0,
+                                  decoration: BoxDecoration(
+                                    color: scheme.outline.withValues(
+                                      alpha: 0.42,
+                                    ),
+                                    borderRadius: SeaowShapes.fullRadius,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                      ],
+                          if (widget.scrollable)
+                            Flexible(
+                              child: SingleChildScrollView(
+                                physics: const ClampingScrollPhysics(),
+                                padding: widget.contentPadding,
+                                child: widget.child,
+                              ),
+                            )
+                          else
+                            Flexible(
+                              child: Padding(
+                                padding: widget.contentPadding,
+                                child: widget.child,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

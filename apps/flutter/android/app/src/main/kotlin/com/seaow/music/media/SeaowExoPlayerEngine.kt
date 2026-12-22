@@ -106,6 +106,8 @@ class SeaowExoPlayerEngine(
     private var resolveJob: Job? = null
     private var progressTickerJob: Job? = null
     private var playbackPingJob: Job? = null
+    private var prefetchNextJob: Job? = null
+    private var prefetchedNextTrackId: String? = null
 
     var onPlaybackBusyChanged: ((playing: Boolean, buffering: Boolean) -> Unit)? = null
     var onMediaStateChanged: ((requireForeground: Boolean) -> Unit)? = null
@@ -360,6 +362,9 @@ class SeaowExoPlayerEngine(
     fun stopForTaskRemoved() {
         resolveJob?.cancel()
         resolveJob = null
+        prefetchNextJob?.cancel()
+        prefetchNextJob = null
+        prefetchedNextTrackId = null
         stopProgressTicker()
         cancelPlaybackPing()
         activeTrackIdLoadingOrLoaded = null
@@ -375,6 +380,9 @@ class SeaowExoPlayerEngine(
 
     fun release() {
         resolveJob?.cancel()
+        prefetchNextJob?.cancel()
+        prefetchNextJob = null
+        prefetchedNextTrackId = null
         progressTickerJob?.cancel()
         playbackPingJob?.cancel()
         engineScope.cancel()
@@ -590,6 +598,7 @@ class SeaowExoPlayerEngine(
 
     private fun schedulePlaybackPingIfNeeded() {
         val trackId = controller.snapshot.currentTrack?.id ?: return
+        scheduleNextTrackPrefetch(trackId)
         val pingUrl = activePingUrl?.takeIf { it.isNotBlank() } ?: return
         if (pingSentForTrackId == trackId || playbackPingJob?.isActive == true) return
         playbackPingJob = engineScope.launch {
@@ -599,6 +608,25 @@ class SeaowExoPlayerEngine(
             pingSentForTrackId = trackId
             withContext(Dispatchers.IO) {
                 runCatching { runtimeProvider()?.registerPlayback(pingUrl) }
+            }
+        }
+    }
+
+    private fun scheduleNextTrackPrefetch(currentTrackId: String) {
+        val snap = controller.snapshot
+        if (snap.queue.size <= 1) return
+        val nextIdx = (snap.currentIndex + 1).takeIf { it < snap.queue.size } ?: return
+        val nextTrack = snap.queue[nextIdx]
+        if (nextTrack.id == currentTrackId || !nextTrack.offlineSeaoPath.isNullOrBlank()) return
+        if (prefetchedNextTrackId == nextTrack.id) return
+        prefetchedNextTrackId = nextTrack.id
+        prefetchNextJob?.cancel()
+        val quality = snap.audioSettings.quality
+        prefetchNextJob = engineScope.launch {
+            delay(2_000L)
+            if (controller.snapshot.currentTrack?.id != currentTrackId) return@launch
+            withContext(Dispatchers.IO) {
+                runCatching { runtimeProvider()?.resolveAudioStream(nextTrack.id, quality) }
             }
         }
     }

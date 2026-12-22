@@ -248,6 +248,118 @@ class StartupCacheStore {
     );
   }
 
+  /// Reads a cached browse section (`explore`, `new`, `charts`, `podcasts`,
+  /// `mood_chill`, `mood_focus`, `mood_night`) for instant 0ms tab/mood switch.
+  CatalogPage? readBrowseSectionSync({
+    required String accountKey,
+    required String lang,
+    required String section,
+  }) {
+    final safe = _safeKeyToken(section);
+    final map = _readJsonMapSync(_file('browse_${accountKey}_${lang}_$safe.json'));
+    if (map == null) {
+      return null;
+    }
+    final raw = map['page'];
+    if (raw is! Map<dynamic, dynamic>) {
+      return null;
+    }
+    final page = CatalogPage.fromJson(
+      raw.map<String, dynamic>(
+        (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v),
+      ),
+    );
+    return page.isEmpty ? null : page;
+  }
+
+  /// Persists a browse section page atomically for instant 0ms SWR hydration.
+  void writeBrowseSectionSync({
+    required String accountKey,
+    required String lang,
+    required String section,
+    required CatalogPage page,
+  }) {
+    if (page.isEmpty) {
+      return;
+    }
+    final safe = _safeKeyToken(section);
+    _writeJsonMapSync(
+      _file('browse_${accountKey}_${lang}_$safe.json'),
+      <String, dynamic>{'page': page.toJson()},
+    );
+  }
+
+  /// Reads a cached Playlist, Album, Podcast, or Artist detail page.
+  CatalogPage? readPageDetailSync({
+    required String accountKey,
+    required String kind,
+    required String id,
+  }) {
+    final safe = _safeKeyToken('${kind}_$id');
+    final map = _readJsonMapSync(
+      File('$_cacheFolder${Platform.pathSeparator}pages${Platform.pathSeparator}${accountKey}_$safe.json'),
+    );
+    if (map == null) {
+      return null;
+    }
+    final raw = map['page'];
+    if (raw is! Map<dynamic, dynamic>) {
+      return null;
+    }
+    final page = CatalogPage.fromJson(
+      raw.map<String, dynamic>(
+        (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v),
+      ),
+    );
+    return page.isEmpty ? null : page;
+  }
+
+  /// Persists a Playlist, Album, Podcast, or Artist detail page (capped at 28
+  /// most-recent files so disk usage stays tiny).
+  void writePageDetailSync({
+    required String accountKey,
+    required String kind,
+    required String id,
+    required CatalogPage page,
+  }) {
+    if (page.isEmpty) {
+      return;
+    }
+    final safe = _safeKeyToken('${kind}_$id');
+    final dir = Directory('$_cacheFolder${Platform.pathSeparator}pages');
+    final target = File('${dir.path}${Platform.pathSeparator}${accountKey}_$safe.json');
+    _writeJsonMapSync(target, <String, dynamic>{'page': page.toJson()});
+    try {
+      final files = dir
+          .listSync(followLinks: false)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList();
+      if (files.length > 28) {
+        files.sort(
+          (a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()),
+        );
+        for (final stale in files.take(files.length - 24)) {
+          stale.deleteSync();
+        }
+      }
+    } catch (_) {
+      // Best-effort LRU pruning.
+    }
+  }
+
+  static String _safeKeyToken(String raw) {
+    final trimmed = raw.trim();
+    var h = 0x811c9dc5;
+    for (final unit in trimmed.codeUnits) {
+      h ^= unit;
+      h = (h * 0x01000193) & 0xffffffff;
+    }
+    final clean = trimmed.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final prefix = clean.length > 24 ? clean.substring(0, 24) : clean;
+    return '${prefix}_${h.toRadixString(16).padLeft(8, '0')}';
+  }
+
   /// Removes all startup snapshot files (called on sign-out or account switch).
   void clearAllSync() {
     try {

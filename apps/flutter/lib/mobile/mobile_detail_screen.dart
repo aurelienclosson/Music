@@ -10,6 +10,7 @@ import '../theme/seaow_colors.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import 'mobile_browse_widgets.dart';
 import 'mobile_detail_hero.dart';
 import 'mobile_playlist_dialogs.dart';
@@ -89,7 +90,7 @@ class _MobileCollectionDetailScreenState
     final parts = <String>[];
     final cleanSubtitle = sanitizeDisplayText(state.subtitle).trim();
     final cleanStats = sanitizeDisplayText(state.stats).trim();
-    final cleanDescription = sanitizeDisplayText(state.description).trim();
+    final cleanDescription = sanitizeCollectionDescription(state.description);
     final includeSubtitle =
         cleanSubtitle.isNotEmpty &&
         (cleanDescription.isEmpty || cleanSubtitle != cleanDescription);
@@ -352,7 +353,7 @@ class _MobileCollectionDetailScreenState
     final displayTitle = _resolveDisplayTitle();
     final cleanArtist = sanitizeDisplayText(state.artist).trim();
     final metadataLine = _buildMetadataLine();
-    final cleanDescription = sanitizeDisplayText(state.description).trim();
+    final cleanDescription = sanitizeCollectionDescription(state.description);
     final canOpenArtist =
         cleanArtist.isNotEmpty &&
         state.artistId != null &&
@@ -367,7 +368,13 @@ class _MobileCollectionDetailScreenState
         fit: StackFit.expand,
         children: <Widget>[
           Positioned.fill(
-            child: MobileDetailRadialAura(tint: tint, isDark: isDark),
+            child: MobileDetailRadialAura(
+              tint: tint,
+              isDark: isDark,
+              coverUrl: state.cover,
+              bridge: controller.bridge,
+              seedId: state.id,
+            ),
           ),
           CustomScrollView(
             key: const ValueKey<String>('mobile_collection_detail_scroll'),
@@ -499,23 +506,8 @@ class _MobileCollectionDetailScreenState
                 ),
               ),
               if (state.loading && state.tracks.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32.0),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        CircularProgressIndicator(color: scheme.primary),
-                        const SizedBox(height: 12.0),
-                        Text(
-                          strings.collectionLoading,
-                          style: SeaowTypography.body.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                const SliverToBoxAdapter(
+                  child: SeaowSkeletonTrackList(itemCount: 7),
                 )
               else if (state.error != null && state.tracks.isEmpty)
                 SliverToBoxAdapter(
@@ -541,6 +533,7 @@ class _MobileCollectionDetailScreenState
                       queueTracks: state.tracks,
                       index: i,
                       rankNumber: state.kind == 'album' ? i + 1 : null,
+                      enableSwipeToQueue: true,
                     ),
                     childCount: state.tracks.length,
                   ),

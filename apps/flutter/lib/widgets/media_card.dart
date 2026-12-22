@@ -9,6 +9,7 @@ import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import 'seaow_artwork.dart';
 import 'seaow_icons.dart';
+import 'seaow_motion.dart';
 
 /// Borderless rounded cover card (circular for artists) showing a discreet dark
 /// frosted circular Play button strictly on desktop hover or mobile press.
@@ -183,19 +184,23 @@ class _SeaowMediaCardState extends State<SeaowMediaCard> {
       ],
     );
 
-    final interactive = MouseRegion(
-      cursor: widget.onTap != null || widget.onQuickPlay != null
-          ? SystemMouseCursors.click
-          : MouseCursor.defer,
-      onEnter: (_) => _setHovered(true),
-      onExit: (_) => _setHovered(false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onTapDown: (_) => _setPressed(true),
-        onTapUp: (_) => _setPressed(false),
-        onTapCancel: () => _setPressed(false),
-        child: content,
+    final interactive = SeaowPressableScale(
+      pressedScale: 0.965,
+      enabled: widget.onTap != null,
+      child: MouseRegion(
+        cursor: widget.onTap != null || widget.onQuickPlay != null
+            ? SystemMouseCursors.click
+            : MouseCursor.defer,
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
+          child: content,
+        ),
       ),
     );
 

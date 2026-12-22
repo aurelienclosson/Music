@@ -32,9 +32,9 @@ class CollectionHeader {
     return CollectionHeader(
       title: sanitizeDisplayText(json['title']?.toString() ?? '').trim(),
       subtitle: sanitizeDisplayText(json['subtitle']?.toString() ?? '').trim(),
-      description: sanitizeDisplayText(
-        json['description']?.toString() ?? '',
-      ).trim(),
+      description: sanitizeCollectionDescription(
+        json['description']?.toString(),
+      ),
       cover: nonEmptyString(json['cover']),
       artist: sanitizeDisplayText(json['artist']?.toString() ?? '').trim(),
       artistId: nonEmptyString(json['artistId']),
@@ -219,6 +219,7 @@ class CollectionDetailState {
     this.loading = false,
     this.loadingMore = false,
     this.error,
+    this.openToken = 0,
   });
 
   final String id;
@@ -238,6 +239,7 @@ class CollectionDetailState {
   final bool loading;
   final bool loadingMore;
   final String? error;
+  final int openToken;
 
   CollectionDetailState copyWith({
     String? id,
@@ -259,6 +261,7 @@ class CollectionDetailState {
     bool? loadingMore,
     String? error,
     bool clearError = false,
+    int? openToken,
   }) {
     return CollectionDetailState(
       id: id ?? this.id,
@@ -280,6 +283,7 @@ class CollectionDetailState {
       loading: loading ?? this.loading,
       loadingMore: loadingMore ?? this.loadingMore,
       error: clearError ? null : (error ?? this.error),
+      openToken: openToken ?? this.openToken,
     );
   }
 }
@@ -299,6 +303,7 @@ class ArtistDetailState {
     this.shelves = const <CatalogShelf>[],
     this.loading = false,
     this.error,
+    this.openToken = 0,
   });
 
   final String id;
@@ -312,6 +317,7 @@ class ArtistDetailState {
   final List<CatalogShelf> shelves;
   final bool loading;
   final String? error;
+  final int openToken;
 
   ArtistDetailState copyWith({
     String? name,
@@ -325,6 +331,7 @@ class ArtistDetailState {
     bool? loading,
     String? error,
     bool clearError = false,
+    int? openToken,
   }) {
     return ArtistDetailState(
       id: id,
@@ -338,6 +345,7 @@ class ArtistDetailState {
       shelves: shelves ?? this.shelves,
       loading: loading ?? this.loading,
       error: clearError ? null : (error ?? this.error),
+      openToken: openToken ?? this.openToken,
     );
   }
 }

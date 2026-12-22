@@ -8,11 +8,13 @@ import '../models/track.dart';
 import '../models/update_state.dart';
 import '../state/app_controller.dart';
 import '../state/catalog_controller.dart';
+import '../widgets/seaow_motion.dart';
 import 'mobile_bottom_chrome.dart';
 import 'mobile_browse_widgets.dart';
 import 'mobile_overlay_wiring.dart';
 import 'mobile_shell_helpers.dart';
 import 'mobile_sign_in_screen.dart';
+import 'mobile_tabs_pager.dart';
 
 export 'mobile_browse_widgets.dart'
     show
@@ -25,9 +27,9 @@ Widget buildMobileShell(AppController controller) {
   return MobileShell(controller: controller);
 }
 
-/// Root Mobile shell coordinating Sign-In, 3 primary tabs (Home / Explore /
-/// Library), nested detail stack, real PlaylistPicker modal, floating bottom
-/// chrome, PopScope Back unwinding, and typed M3A-2 overlay seams.
+/// Root Mobile shell coordinating Sign-In, 3 swipeable keep-alive primary tabs
+/// (Home / Explore / Library), nested detail stack with swipe-back, real
+/// PlaylistPicker modal, floating bottom chrome, and PopScope Back unwinding.
 class MobileShell extends StatefulWidget {
   const MobileShell({
     super.key,
@@ -64,11 +66,15 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell> {
   MobileNavTab _activeTab = MobileNavTab.home;
+  final SeaowTabPagerController _tabPagerController = SeaowTabPagerController();
+  double? _tabPageProgress;
   final List<MobileDetailStackEntry> _detailStack = <MobileDetailStackEntry>[];
   String? _dismissedCollectionId;
   String? _dismissedArtistId;
   String? _lastSeenCollectionId;
   String? _lastSeenArtistId;
+  int _lastSeenCollectionOpenToken = 0;
+  int _lastSeenArtistOpenToken = 0;
   CollectionDetailState? _lastSeenCollectionState;
   ArtistDetailState? _lastSeenArtistState;
   bool _homeLoadBatchSync = false;
@@ -84,7 +90,7 @@ class _MobileShellState extends State<MobileShell> {
   bool _settingsOpen = false;
   bool _sleepTimerOpen = false;
   TrackItem? _overflowTrack;
-  int _navTransitionDir = 0; // 0 = tab fade-through, 1 = push, -1 = pop
+  int _navTransitionDir = 0;
 
   @override
   void initState() {
@@ -120,6 +126,8 @@ class _MobileShellState extends State<MobileShell> {
     final catalog = controller.catalog;
     _lastSeenCollectionState = catalog.activeCollection;
     _lastSeenArtistState = catalog.activeArtist;
+    _lastSeenCollectionOpenToken = catalog.activeCollection?.openToken ?? 0;
+    _lastSeenArtistOpenToken = catalog.activeArtist?.openToken ?? 0;
     _lastSeenCollectionId = catalog.activeCollection != null
         ? normalizeCollectionId(catalog.activeCollection!.id)
         : null;
@@ -196,11 +204,14 @@ class _MobileShellState extends State<MobileShell> {
     }
     void clear() {
       _activeTab = MobileNavTab.home;
+      _tabPageProgress = null;
       _detailStack.clear();
       _dismissedCollectionId = nextDismissedCol;
       _dismissedArtistId = nextDismissedArt;
       _lastSeenCollectionId = nextDismissedCol;
       _lastSeenArtistId = nextDismissedArt;
+      _lastSeenCollectionOpenToken = catalog.activeCollection?.openToken ?? 0;
+      _lastSeenArtistOpenToken = catalog.activeArtist?.openToken ?? 0;
       _lastSeenCollectionState = catalog.activeCollection;
       _lastSeenArtistState = catalog.activeArtist;
       _knownInPlaylistIds.clear();
@@ -214,9 +225,8 @@ class _MobileShellState extends State<MobileShell> {
 
     if (mounted) {
       setState(clear);
-      if (hasModalRoute) {
-        nav!.popUntil((Route<dynamic> route) => route.isFirst);
-      }
+      _tabPagerController.jumpTo(0);
+      if (hasModalRoute) nav!.popUntil((Route<dynamic> route) => route.isFirst);
     } else {
       clear();
     }
@@ -228,8 +238,14 @@ class _MobileShellState extends State<MobileShell> {
     final art = catalog.activeArtist;
     final colRefChanged = !identical(col, _lastSeenCollectionState);
     final artRefChanged = !identical(art, _lastSeenArtistState);
-    final colStartedLoading = colRefChanged && col != null && col.loading;
-    final artStartedLoading = artRefChanged && art != null && art.loading;
+    final colOpened =
+        col != null &&
+        ((col.openToken > 0 && col.openToken != _lastSeenCollectionOpenToken) ||
+            (colRefChanged && col.loading));
+    final artOpened =
+        art != null &&
+        ((art.openToken > 0 && art.openToken != _lastSeenArtistOpenToken) ||
+            (artRefChanged && art.loading));
     final currColId = col != null ? normalizeCollectionId(col.id) : null;
     final currArtId = art?.id.trim();
     final colChanged = currColId != _lastSeenCollectionId;
@@ -237,6 +253,8 @@ class _MobileShellState extends State<MobileShell> {
 
     _lastSeenCollectionState = col;
     _lastSeenArtistState = art;
+    _lastSeenCollectionOpenToken = col?.openToken ?? _lastSeenCollectionOpenToken;
+    _lastSeenArtistOpenToken = art?.openToken ?? _lastSeenArtistOpenToken;
     _lastSeenCollectionId = currColId;
     _lastSeenArtistId = currArtId;
 
@@ -252,12 +270,12 @@ class _MobileShellState extends State<MobileShell> {
       return;
     }
     if (!_homeLoadBatchSync) {
-      if (artStartedLoading && !colStartedLoading) {
+      if (artOpened && !colOpened) {
         _lastExternalDetailIsArtist = true;
         _dismissedArtistId = null;
         return;
       }
-      if (colStartedLoading && !artStartedLoading) {
+      if (colOpened && !artOpened) {
         _lastExternalDetailIsArtist = false;
         _dismissedCollectionId = null;
         return;
@@ -301,22 +319,12 @@ class _MobileShellState extends State<MobileShell> {
       _detailStack.isNotEmpty || _hasExternalCollection || _hasExternalArtist;
 
   bool get _hasBackTarget =>
-      _sleepTimerOpen ||
-      _overflowTrack != null ||
-      _devicesOpen ||
-      _settingsOpen ||
-      _nowPlayingOpen ||
-      _isDetailVisible ||
+      _sleepTimerOpen || _overflowTrack != null || _devicesOpen ||
+      _settingsOpen || _nowPlayingOpen || _isDetailVisible ||
       _activeTab != MobileNavTab.home;
 
-  void _selectTab(MobileNavTab tab) {
+  void _syncTabSideEffects(MobileNavTab tab) {
     final catalog = widget.controller.catalog;
-    setState(() {
-      _navTransitionDir = 0;
-      _activeTab = tab;
-      _detailStack.clear();
-      _dismissActiveExternalDetails(catalog);
-    });
     if (tab == MobileNavTab.home &&
         widget.controller.auth.signedIn &&
         catalog.homeMood == HomeMood.podcasts &&
@@ -329,6 +337,31 @@ class _MobileShellState extends State<MobileShell> {
         !catalog.exploreLoading) {
       unawaited(catalog.loadExplore(catalog.exploreSection));
     }
+  }
+
+  void _handleTabChanged(MobileNavTab tab) {
+    if (_activeTab != tab) {
+      setState(() => _activeTab = tab);
+      _syncTabSideEffects(tab);
+    }
+  }
+
+  void _selectTab(MobileNavTab tab) {
+    final catalog = widget.controller.catalog;
+    final hadDetail = _isDetailVisible;
+    setState(() {
+      _navTransitionDir = 0;
+      _activeTab = tab;
+      _tabPageProgress = null;
+      _detailStack.clear();
+      _dismissActiveExternalDetails(catalog);
+    });
+    if (hadDetail) {
+      _tabPagerController.jumpTo(tab.index);
+    } else {
+      _tabPagerController.animateTo(tab.index);
+    }
+    _syncTabSideEffects(tab);
   }
 
   void _openCollection(
@@ -348,26 +381,17 @@ class _MobileShellState extends State<MobileShell> {
       _overflowTrack = null;
       _dismissedCollectionId = null;
       _lastExternalDetailIsArtist = false;
-      _detailStack.add(
-        MobileDetailStackEntry(
-          isArtist: false,
-          id: cleanId,
-          kind: kind,
-          title: safeTitle,
-          subtitle: subtitle,
-          cover: cover,
-        ),
-      );
+      _detailStack.add(MobileDetailStackEntry(
+        isArtist: false, id: cleanId, kind: kind,
+        title: safeTitle, subtitle: subtitle, cover: cover,
+      ));
     });
-    unawaited(
-      widget.controller.catalog.openCollection(
-        id: cleanId,
-        kind: kind,
-        seedTitle: safeTitle.isEmpty ? null : safeTitle,
-        seedSubtitle: subtitle.isEmpty ? null : subtitle,
-        seedCover: cover,
-      ),
-    );
+    unawaited(widget.controller.catalog.openCollection(
+      id: cleanId, kind: kind,
+      seedTitle: safeTitle.isEmpty ? null : safeTitle,
+      seedSubtitle: subtitle.isEmpty ? null : subtitle,
+      seedCover: cover,
+    ));
   }
 
   void _openArtist(String id, String name, String? cover) {
@@ -379,23 +403,13 @@ class _MobileShellState extends State<MobileShell> {
       _overflowTrack = null;
       _dismissedArtistId = null;
       _lastExternalDetailIsArtist = true;
-      _detailStack.add(
-        MobileDetailStackEntry(
-          isArtist: true,
-          id: cleanId,
-          kind: 'artist',
-          title: cleanName,
-          cover: cover,
-        ),
-      );
+      _detailStack.add(MobileDetailStackEntry(
+        isArtist: true, id: cleanId, kind: 'artist', title: cleanName, cover: cover,
+      ));
     });
-    unawaited(
-      widget.controller.catalog.openArtist(
-        id: cleanId,
-        seedName: cleanName.isEmpty ? null : cleanName,
-        seedCover: cover,
-      ),
-    );
+    unawaited(widget.controller.catalog.openArtist(
+      id: cleanId, seedName: cleanName.isEmpty ? null : cleanName, seedCover: cover,
+    ));
   }
 
   void _popDetail() {
@@ -440,44 +454,22 @@ class _MobileShellState extends State<MobileShell> {
     }
   }
 
-  void _triggerOverlay(VoidCallback? onRequested, Object? builder, VoidCallback open) {
-    onRequested?.call();
-    if (builder != null || onRequested == null) {
-      setState(open);
-    }
+  void _triggerOverlay(VoidCallback? onReq, Object? builder, VoidCallback open) {
+    onReq?.call();
+    if (builder != null || onReq == null) setState(open);
   }
 
-  void _triggerNowPlaying() => _triggerOverlay(
-    widget.onNowPlayingRequested,
-    widget.nowPlayingBuilder,
-    () => _nowPlayingOpen = true,
-  );
-
-  void _triggerDevices() => _triggerOverlay(
-    widget.onDevicesRequested,
-    widget.devicesSheetBuilder,
-    () => _devicesOpen = true,
-  );
-
-  void _triggerSettings() => _triggerOverlay(
-    widget.onSettingsRequested,
-    widget.settingsSheetBuilder,
-    () => _settingsOpen = true,
-  );
+  void _triggerNowPlaying() => _triggerOverlay(widget.onNowPlayingRequested, widget.nowPlayingBuilder, () => _nowPlayingOpen = true);
+  void _triggerDevices() => _triggerOverlay(widget.onDevicesRequested, widget.devicesSheetBuilder, () => _devicesOpen = true);
+  void _triggerSettings() => _triggerOverlay(widget.onSettingsRequested, widget.settingsSheetBuilder, () => _settingsOpen = true);
+  void _triggerSleepTimer() => _triggerOverlay(widget.onSleepTimerRequested, widget.sleepTimerSheetBuilder, () => _sleepTimerOpen = true);
 
   void _triggerTrackOverflow(TrackItem track) {
     widget.onTrackOverflowRequested?.call(track);
-    if (widget.overflowSheetBuilder != null ||
-        widget.onTrackOverflowRequested == null) {
+    if (widget.overflowSheetBuilder != null || widget.onTrackOverflowRequested == null) {
       setState(() => _overflowTrack = track);
     }
   }
-
-  void _triggerSleepTimer() => _triggerOverlay(
-    widget.onSleepTimerRequested,
-    widget.sleepTimerSheetBuilder,
-    () => _sleepTimerOpen = true,
-  );
 
   void _openPlaylistPicker(TrackItem track) {
     unawaited(
@@ -486,15 +478,9 @@ class _MobileShellState extends State<MobileShell> {
         controller: widget.controller,
         track: track,
         onMembershipChanged: (bool inAny) {
-          if (!mounted) {
-            return;
-          }
-          final changed = inAny
-              ? _knownInPlaylistIds.add(track.id)
-              : _knownInPlaylistIds.remove(track.id);
-          if (changed) {
-            setState(() {});
-          }
+          if (!mounted) return;
+          final changed = inAny ? _knownInPlaylistIds.add(track.id) : _knownInPlaylistIds.remove(track.id);
+          if (changed) setState(() {});
         },
       ),
     );
@@ -511,9 +497,7 @@ class _MobileShellState extends State<MobileShell> {
 
   void _syncRenamedPlaylistInStack(String id, String title, String subtitle) {
     if (mounted) {
-      setState(
-        () => syncRenamedPlaylistEntries(_detailStack, id, title, subtitle),
-      );
+      setState(() => syncRenamedPlaylistEntries(_detailStack, id, title, subtitle));
     }
   }
 
@@ -524,175 +508,169 @@ class _MobileShellState extends State<MobileShell> {
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: ListenableBuilder(
         listenable: Listenable.merge(<Listenable>[
-          controller,
-          controller.settings,
-          controller.auth,
-          controller.catalog,
-          controller.library,
-          controller.player,
-          controller.social,
-          controller.updates,
+          controller, controller.settings, controller.auth, controller.catalog,
+          controller.library, controller.player, controller.social, controller.updates,
         ]),
         builder: (BuildContext context, Widget? _) {
-        final scheme = Theme.of(context).colorScheme;
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final auth = controller.auth;
+          final scheme = Theme.of(context).colorScheme;
+          final isDark = Theme.of(context).brightness == Brightness.dark;
+          final auth = controller.auth;
 
-        if (auth.initialized && !auth.signedIn) {
-          return Scaffold(
-            key: const ValueKey<String>('mobile_shell_root'),
-            backgroundColor: scheme.surface,
-            body: MobileSignInScreen(
-              strings: controller.strings,
-              busy: auth.busy,
-              errorMessage: auth.errorMessage,
-              onStartSignIn: () =>
-                  unawaited(auth.signInWithGoogle(darkTheme: isDark)),
-            ),
-          );
-        }
-
-        final playerState = controller.player.state;
-        final currentTrack = playerState.currentTrack;
-        final hasTrack = currentTrack != null;
-        final showOta =
-            controller.updates.isBannerVisible &&
-            !controller.updates.state.isStoreManaged &&
-            !_nowPlayingOpen;
-        final bottomPadding =
-            (hasTrack ? 176.0 : 96.0) + (showOta ? 76.0 : 0.0);
-        final downloadedCollectionIds = controller
-            .library
-            .offlineSnapshot
-            .collections
-            .map((OfflineCollection c) => normalizeCollectionId(c.id))
-            .toSet();
-        final showIdleNoTrackHint =
-            !auth.initialized &&
-            !auth.signedIn &&
-            !hasTrack &&
-            controller.catalog.homePage.isEmpty;
-
-        final actions = MobileBrowseActions(
-          knownInPlaylistIds: _knownInPlaylistIds,
-          downloadedCollectionIds: downloadedCollectionIds,
-          onOpenSettings: _triggerSettings,
-          onPlayTracks: (List<TrackItem> t, int i, {bool shuffle = false}) =>
-              unawaited(playMobileTracks(controller, t, i, shuffle: shuffle)),
-          onPlayCollection: (String k, String id, {bool shuffle = false}) =>
-              unawaited(
-                playMobileCollectionById(controller, k, id, shuffle: shuffle),
+          if (auth.initialized && !auth.signedIn) {
+            return Scaffold(
+              key: const ValueKey<String>('mobile_shell_root'),
+              backgroundColor: scheme.surface,
+              body: MobileSignInScreen(
+                strings: controller.strings,
+                busy: auth.busy,
+                errorMessage: auth.errorMessage,
+                onStartSignIn: () => unawaited(auth.signInWithGoogle(darkTheme: isDark)),
               ),
-          onOpenCollection: _openCollection,
-          onOpenArtist: _openArtist,
-          onAddToPlaylist: _openPlaylistPicker,
-          onOpenTrackOverflow: _triggerTrackOverflow,
-        );
+            );
+          }
 
-        final String activeRouteKey = _detailStack.isNotEmpty
-            ? 'detail_${_detailStack.last.isArtist ? 'artist' : _detailStack.last.kind}_${_detailStack.last.id}_${_detailStack.length}'
-            : ((_lastExternalDetailIsArtist && _hasExternalArtist) ||
-                      (!_hasExternalCollection && _hasExternalArtist))
-            ? 'ext_artist_${controller.catalog.activeArtist!.id}'
-            : _hasExternalCollection
-            ? 'ext_col_${_activeCollectionId(controller.catalog)}'
-            : 'tab_${_activeTab.name}';
+          final playerState = controller.player.state;
+          final currentTrack = playerState.currentTrack;
+          final hasTrack = currentTrack != null;
+          final showOta = controller.updates.isBannerVisible && !controller.updates.state.isStoreManaged && !_nowPlayingOpen;
+          final bottomPadding = (hasTrack ? 176.0 : 96.0) + (showOta ? 76.0 : 0.0);
+          final downloadedCollectionIds = controller.library.offlineSnapshot.collections
+              .map((OfflineCollection c) => normalizeCollectionId(c.id))
+              .toSet();
+          final showIdleNoTrackHint = !auth.initialized && !auth.signedIn && !hasTrack && controller.catalog.homePage.isEmpty;
 
-        return PopScope<void>(
-          canPop: !_hasBackTarget,
-          onPopInvokedWithResult: (bool didPop, void _) {
-            if (!didPop) {
-              _unwindBack();
-            }
-          },
-          child: Scaffold(
-            key: const ValueKey<String>('mobile_shell_root'),
-            backgroundColor: scheme.surface,
-            body: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                MobileRouteTransition(
-                  key: ValueKey<String>('mobile_route_anim_$activeRouteKey'),
-                  direction: _navTransitionDir,
-                  child: buildMobileActiveShellView(
-                    controller: controller,
-                    activeTab: _activeTab,
-                    detailStack: _detailStack,
-                    hasExternalCollection: _hasExternalCollection,
-                    hasExternalArtist: _hasExternalArtist,
-                    lastExternalDetailIsArtist: _lastExternalDetailIsArtist,
-                    bottomPadding: bottomPadding,
-                    actions: actions,
-                    showIdleNoTrackHint: showIdleNoTrackHint,
-                    currentHourOverride: widget.currentHourOverride,
-                    onPopDetail: _popDetail,
-                    onPlaylistRenamed: _syncRenamedPlaylistInStack,
-                  ),
-                ),
-                if (!_nowPlayingOpen)
-                  Positioned(
-                    left: 0.0,
-                    right: 0.0,
-                    bottom: 0.0,
-                    child: MobileBottomChromeStack(
-                      activeTab: _activeTab,
-                      onSelectTab: _selectTab,
-                      playerState: playerState,
-                      updateState: controller.updates.state,
-                      showUpdateBanner: showOta,
-                      strings: controller.strings,
-                      bridge: controller.bridge,
-                      isCurrentTrackOffline:
-                          currentTrack != null &&
-                          controller.library.isDownloaded(currentTrack.id),
-                      activeRemoteDeviceLabel: resolveMobileRemoteDeviceLabel(
-                        controller,
+          final actions = MobileBrowseActions(
+            knownInPlaylistIds: _knownInPlaylistIds,
+            downloadedCollectionIds: downloadedCollectionIds,
+            onOpenSettings: _triggerSettings,
+            onPlayTracks: (List<TrackItem> t, int i, {bool shuffle = false}) =>
+                unawaited(playMobileTracks(controller, t, i, shuffle: shuffle)),
+            onPlayCollection: (String k, String id, {bool shuffle = false}) =>
+                unawaited(playMobileCollectionById(controller, k, id, shuffle: shuffle)),
+            onOpenCollection: _openCollection,
+            onOpenArtist: _openArtist,
+            onAddToPlaylist: _openPlaylistPicker,
+            onOpenTrackOverflow: _triggerTrackOverflow,
+          );
+
+          final String activeRouteKey = _detailStack.isNotEmpty
+              ? 'detail_${_detailStack.last.isArtist ? 'artist' : _detailStack.last.kind}_${_detailStack.last.id}_${_detailStack.length}'
+              : ((_lastExternalDetailIsArtist && _hasExternalArtist) || (!_hasExternalCollection && _hasExternalArtist))
+              ? 'ext_artist_${controller.catalog.activeArtist!.id}'
+              : _hasExternalCollection
+              ? 'ext_col_${_activeCollectionId(controller.catalog)}'
+              : 'tab_${_activeTab.name}';
+
+          return PopScope<void>(
+            canPop: !_hasBackTarget,
+            onPopInvokedWithResult: (bool didPop, void _) {
+              if (!didPop) _unwindBack();
+            },
+            child: Scaffold(
+              key: const ValueKey<String>('mobile_shell_root'),
+              backgroundColor: scheme.surface,
+              body: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  TickerMode(
+                    enabled: !_isDetailVisible && !_nowPlayingOpen,
+                    child: Offstage(
+                      offstage: _isDetailVisible,
+                      child: MobilePrimaryTabsPager(
+                        pagerController: _tabPagerController,
+                        activeTab: _activeTab,
+                        controller: controller,
+                        bottomPadding: bottomPadding,
+                        actions: actions,
+                        showIdleNoTrackHint: showIdleNoTrackHint,
+                        currentHourOverride: widget.currentHourOverride,
+                        onTabChanged: _handleTabChanged,
+                        onPageProgressChanged: (double? p) {
+                          if (mounted && _tabPageProgress != p) {
+                            setState(() => _tabPageProgress = p);
+                          }
+                        },
                       ),
-                      onExpandPlayer: _triggerNowPlaying,
-                      onTogglePlayPause: () =>
-                          unawaited(controller.player.togglePlayPause()),
-                      onSkipNext: () => unawaited(controller.player.skipNext()),
-                      onSkipPrevious: () =>
-                          unawaited(controller.player.skipPrevious()),
-                      onOpenDevices: _triggerDevices,
-                      onUpdateAction: _handleUpdateAction,
-                      onDismissUpdate: () =>
-                          unawaited(controller.updates.dismissBanner()),
                     ),
                   ),
-                ...buildMobileOverlaySeams(
-                  context: context,
-                  controller: controller,
-                  nowPlayingOpen: _nowPlayingOpen,
-                  settingsOpen: _settingsOpen,
-                  devicesOpen: _devicesOpen,
-                  sleepTimerOpen: _sleepTimerOpen,
-                  overflowTrack: _overflowTrack,
-                  knownInPlaylistIds: _knownInPlaylistIds,
-                  nowPlayingBuilder: widget.nowPlayingBuilder,
-                  settingsSheetBuilder: widget.settingsSheetBuilder,
-                  devicesSheetBuilder: widget.devicesSheetBuilder,
-                  overflowSheetBuilder: widget.overflowSheetBuilder,
-                  sleepTimerSheetBuilder: widget.sleepTimerSheetBuilder,
-                  onCollapseNowPlaying: () =>
-                      setState(() => _nowPlayingOpen = false),
-                  onCloseSettings: () => setState(() => _settingsOpen = false),
-                  onCloseDevices: () => setState(() => _devicesOpen = false),
-                  onCloseOverflow: () => setState(() => _overflowTrack = null),
-                  onCloseSleepTimer: () =>
-                      setState(() => _sleepTimerOpen = false),
-                  onOpenDevices: _triggerDevices,
-                  onOpenOverflow: _triggerTrackOverflow,
-                  onOpenSleepTimer: _triggerSleepTimer,
-                  onOpenPlaylistPicker: _openPlaylistPicker,
-                  onOpenCollection: _openCollection,
-                  onOpenArtist: _openArtist,
-                ),
-              ],
+                  if (_isDetailVisible)
+                    MobileRouteTransition(
+                      key: ValueKey<String>('mobile_route_anim_$activeRouteKey'),
+                      direction: _navTransitionDir,
+                      child: SeaowSwipeBackWrapper(
+                        onBack: _popDetail,
+                        child: buildMobileActiveShellView(
+                          controller: controller,
+                          activeTab: _activeTab,
+                          detailStack: _detailStack,
+                          hasExternalCollection: _hasExternalCollection,
+                          hasExternalArtist: _hasExternalArtist,
+                          lastExternalDetailIsArtist: _lastExternalDetailIsArtist,
+                          bottomPadding: bottomPadding,
+                          actions: actions,
+                          showIdleNoTrackHint: showIdleNoTrackHint,
+                          currentHourOverride: widget.currentHourOverride,
+                          onPopDetail: _popDetail,
+                          onPlaylistRenamed: _syncRenamedPlaylistInStack,
+                        ),
+                      ),
+                    ),
+                  if (!_nowPlayingOpen)
+                    Positioned(
+                      left: 0.0,
+                      right: 0.0,
+                      bottom: 0.0,
+                      child: MobileBottomChromeStack(
+                        activeTab: _activeTab,
+                        tabPageProgress: _isDetailVisible ? null : _tabPageProgress,
+                        onSelectTab: _selectTab,
+                        playerState: playerState,
+                        updateState: controller.updates.state,
+                        showUpdateBanner: showOta,
+                        strings: controller.strings,
+                        bridge: controller.bridge,
+                        isCurrentTrackOffline: currentTrack != null && controller.library.isDownloaded(currentTrack.id),
+                        activeRemoteDeviceLabel: resolveMobileRemoteDeviceLabel(controller),
+                        onExpandPlayer: _triggerNowPlaying,
+                        onTogglePlayPause: () => unawaited(controller.player.togglePlayPause()),
+                        onSkipNext: () => unawaited(controller.player.skipNext()),
+                        onSkipPrevious: () => unawaited(controller.player.skipPrevious()),
+                        onOpenDevices: _triggerDevices,
+                        onUpdateAction: _handleUpdateAction,
+                        onDismissUpdate: () => unawaited(controller.updates.dismissBanner()),
+                      ),
+                    ),
+                  ...buildMobileOverlaySeams(
+                    context: context,
+                    controller: controller,
+                    nowPlayingOpen: _nowPlayingOpen,
+                    settingsOpen: _settingsOpen,
+                    devicesOpen: _devicesOpen,
+                    sleepTimerOpen: _sleepTimerOpen,
+                    overflowTrack: _overflowTrack,
+                    knownInPlaylistIds: _knownInPlaylistIds,
+                    nowPlayingBuilder: widget.nowPlayingBuilder,
+                    settingsSheetBuilder: widget.settingsSheetBuilder,
+                    devicesSheetBuilder: widget.devicesSheetBuilder,
+                    overflowSheetBuilder: widget.overflowSheetBuilder,
+                    sleepTimerSheetBuilder: widget.sleepTimerSheetBuilder,
+                    onCollapseNowPlaying: () => setState(() => _nowPlayingOpen = false),
+                    onCloseSettings: () => setState(() => _settingsOpen = false),
+                    onCloseDevices: () => setState(() => _devicesOpen = false),
+                    onCloseOverflow: () => setState(() => _overflowTrack = null),
+                    onCloseSleepTimer: () => setState(() => _sleepTimerOpen = false),
+                    onOpenDevices: _triggerDevices,
+                    onOpenOverflow: _triggerTrackOverflow,
+                    onOpenSleepTimer: _triggerSleepTimer,
+                    onOpenPlaylistPicker: _openPlaylistPicker,
+                    onOpenCollection: _openCollection,
+                    onOpenArtist: _openArtist,
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
       ),
     );
   }

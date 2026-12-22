@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/text_sanitizer.dart';
@@ -12,6 +13,7 @@ import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
 import '../widgets/seaow_icons.dart';
+import '../widgets/seaow_motion.dart';
 import 'mobile_browse_widgets.dart';
 import 'mobile_home_hero.dart';
 
@@ -43,13 +45,15 @@ class MobileHomeScreen extends StatelessWidget {
   };
 
   List<CatalogShelf> _visibleShelves(CatalogController catalog) {
-    if (catalog.homeMood == HomeMood.podcasts) {
-      final podcastPage = catalog.exploreSection == ExploreSection.podcasts
-          ? catalog.activeExplorePage
-          : const CatalogPage();
-      if (podcastPage.shelves.isNotEmpty) {
-        return podcastPage.shelves;
-      }
+    final mood = catalog.homeMood;
+    if (mood == HomeMood.forYou) {
+      return catalog.homePage.shelves;
+    }
+    final moodPage = catalog.pageForMood(mood);
+    if (moodPage.shelves.isNotEmpty) {
+      return moodPage.shelves;
+    }
+    if (mood == HomeMood.podcasts) {
       final filtered = catalog.homePage.shelves
           .where(
             (CatalogShelf shelf) => shelf.entries.any(
@@ -62,6 +66,9 @@ class MobileHomeScreen extends StatelessWidget {
       if (filtered.isNotEmpty) {
         return filtered;
       }
+    }
+    if (catalog.isMoodLoading(mood)) {
+      return const <CatalogShelf>[];
     }
     return catalog.homePage.shelves;
   }
@@ -146,18 +153,22 @@ class MobileHomeScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final hour = currentHourOverride ?? DateTime.now().hour;
     final greeting = strings.greetingForHour(hour, firstName: auth.firstName);
+    final mood = catalog.homeMood;
+    final moodPage = catalog.pageForMood(mood);
     final shelves = _visibleShelves(catalog);
     final slides = buildMobileHomeHeroSlides(
       shelves: shelves,
-      forYouNow: catalog.forYouNow,
+      forYouNow: mood == HomeMood.forYou ? catalog.forYouNow : moodPage.tracks,
       strings: strings,
       hour: hour,
     );
-    final isPodcastsLoading =
-        catalog.homeMood == HomeMood.podcasts &&
-        catalog.exploreLoading &&
-        shelves.isEmpty;
+    final isMoodLoading =
+        mood != HomeMood.forYou &&
+        catalog.isMoodLoading(mood) &&
+        shelves.isEmpty &&
+        moodPage.tracks.isEmpty;
     final isInitialLoading =
+        mood == HomeMood.forYou &&
         catalog.homeLoading &&
         shelves.isEmpty &&
         catalog.forYouNow.isEmpty &&
@@ -201,17 +212,13 @@ class MobileHomeScreen extends StatelessWidget {
             key: const ValueKey<String>('mobile_home_mood_chips'),
             children: HomeMood.values
                 .map(
-                  (HomeMood mood) => MobilePillChip(
-                    key: ValueKey<String>('mobile_mood_${mood.name}'),
-                    label: _moodLabel(mood, strings),
-                    active: catalog.homeMood == mood,
+                  (HomeMood m) => MobilePillChip(
+                    key: ValueKey<String>('mobile_mood_${m.name}'),
+                    label: _moodLabel(m, strings),
+                    active: mood == m,
                     onTap: () {
-                      unawaited(catalog.setHomeMood(mood));
-                      if (mood == HomeMood.podcasts &&
-                          catalog.exploreSection != ExploreSection.podcasts &&
-                          !catalog.exploreLoading) {
-                        unawaited(catalog.loadExplore(ExploreSection.podcasts));
-                      }
+                      unawaited(HapticFeedback.selectionClick());
+                      unawaited(catalog.setHomeMood(m));
                     },
                   ),
                 )
@@ -245,33 +252,12 @@ class MobileHomeScreen extends StatelessWidget {
           ),
         ),
       );
-    } else if (isPodcastsLoading || isInitialLoading) {
+    } else if (isMoodLoading || isInitialLoading) {
       slivers.add(
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 24.0,
-              vertical: 48.0,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                CircularProgressIndicator(color: scheme.primary),
-                const SizedBox(height: 14.0),
-                Text(
-                  isPodcastsLoading
-                      ? strings.podcastsLoading
-                      : strings.homeLoading,
-                  style: SeaowTypography.body.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        const SliverToBoxAdapter(child: SeaowSkeletonTrackList(itemCount: 6)),
       );
     } else if (catalog.homeError != null &&
+        mood == HomeMood.forYou &&
         shelves.isEmpty &&
         catalog.forYouNow.isEmpty) {
       slivers.add(
@@ -355,7 +341,7 @@ class MobileHomeScreen extends StatelessWidget {
         );
       }
 
-      if (catalog.forYouNow.isNotEmpty) {
+      if (mood == HomeMood.forYou && catalog.forYouNow.isNotEmpty) {
         final quick = catalog.forYouNow.take(6).toList(growable: false);
         slivers.add(
           SliverToBoxAdapter(
@@ -385,10 +371,41 @@ class MobileHomeScreen extends StatelessWidget {
             ),
           ),
         );
+      } else if (mood != HomeMood.forYou &&
+          shelves.isEmpty &&
+          moodPage.tracks.isNotEmpty) {
+        final moodTracks = moodPage.tracks.take(8).toList(growable: false);
+        slivers.add(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 24.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _sectionHeader(
+                    context,
+                    _moodLabel(mood, strings),
+                    actionLabel: strings.playAll,
+                    onAction: () => actions.onPlayTracks(moodPage.tracks, 0),
+                  ),
+                  ...List<Widget>.generate(
+                    moodTracks.length,
+                    (int i) => buildMobileTrackRow(
+                      controller: controller,
+                      actions: actions,
+                      track: moodTracks[i],
+                      queueTracks: moodTracks,
+                      index: i,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
       }
 
-      if (library.likedTracks.isNotEmpty &&
-          catalog.homeMood != HomeMood.podcasts) {
+      if (mood == HomeMood.forYou && library.likedTracks.isNotEmpty) {
         final liked = library.likedTracks.take(6).toList(growable: false);
         slivers.add(
           SliverToBoxAdapter(
@@ -495,8 +512,8 @@ class MobileHomeScreen extends StatelessWidget {
 
       if (slides.isEmpty &&
           shelves.isEmpty &&
-          catalog.forYouNow.isEmpty &&
-          library.likedTracks.isEmpty) {
+          (mood != HomeMood.forYou ||
+              (catalog.forYouNow.isEmpty && library.likedTracks.isEmpty))) {
         slivers.add(
           SliverToBoxAdapter(
             child: Padding(
@@ -526,7 +543,7 @@ class MobileHomeScreen extends StatelessWidget {
       child: RefreshIndicator(
         color: scheme.primary,
         onRefresh: () => Future.wait<void>(<Future<void>>[
-          catalog.loadHome(),
+          mood == HomeMood.forYou ? catalog.loadHome() : catalog.loadMood(mood),
           library.refreshAll(),
         ]),
         child: CustomScrollView(

@@ -12,6 +12,7 @@ import '../state/app_controller.dart';
 import '../state/catalog_controller.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
+import '../widgets/seaow_motion.dart';
 import 'desktop_helpers.dart';
 import 'desktop_home_hero.dart';
 import 'desktop_nav_models.dart';
@@ -41,21 +42,20 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
   void initState() {
     super.initState();
     final catalog = widget.controller.catalog;
-    if (catalog.homeMood == HomeMood.podcasts &&
-        catalog.exploreSection != ExploreSection.podcasts) {
-      unawaited(catalog.loadExplore(ExploreSection.podcasts));
+    if (catalog.homeMood != HomeMood.forYou &&
+        catalog.pageForMood(catalog.homeMood).isEmpty) {
+      unawaited(catalog.loadMood(catalog.homeMood));
     }
   }
 
   Future<void> _selectMood(CatalogController catalog, HomeMood mood) async {
-    await catalog.setHomeMood(mood);
-    if (mood == HomeMood.podcasts &&
-        catalog.exploreSection != ExploreSection.podcasts) {
-      await catalog.loadExplore(ExploreSection.podcasts);
+    if (_heroIndex != 0 && mounted) {
+      setState(() => _heroIndex = 0);
     }
+    await catalog.setHomeMood(mood);
   }
 
-  List<TrackItem> _buildHeroSlides(CatalogPage homePage, List<TrackItem> lib) {
+  List<TrackItem> _buildHeroSlides(CatalogPage page, List<TrackItem> lib) {
     final candidates = <TrackItem>[];
     final seen = <String>{};
 
@@ -70,13 +70,15 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       }
     }
 
-    for (final shelf in homePage.shelves) {
+    for (final shelf in page.shelves) {
       for (final entry in shelf.entries) {
         addIfEligible(entry);
       }
     }
-    for (final item in lib) {
-      addIfEligible(item);
+    if (candidates.isEmpty) {
+      for (final item in lib) {
+        addIfEligible(item);
+      }
     }
 
     candidates.sort((TrackItem a, TrackItem b) {
@@ -87,12 +89,48 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
     return candidates.take(4).toList(growable: false);
   }
 
-  List<CatalogShelf> _filterShelvesForMood(
-    List<CatalogShelf> shelves,
+  List<TrackItem> _resolveRotationTracks(
+    CatalogController catalog,
     HomeMood mood,
+    CatalogPage moodPage,
   ) {
-    if (mood == HomeMood.forYou || shelves.isEmpty) {
-      return shelves;
+    if (mood == HomeMood.forYou) {
+      return catalog.forYouNow.isNotEmpty
+          ? catalog.forYouNow
+          : catalog.homePage.tracks;
+    }
+    if (moodPage.tracks.isNotEmpty) {
+      return moodPage.tracks;
+    }
+    final playable = <TrackItem>[];
+    for (final shelf in moodPage.shelves) {
+      for (final entry in shelf.entries) {
+        if (entry.isPlayable) {
+          playable.add(entry);
+        }
+      }
+    }
+    if (playable.isNotEmpty) {
+      return playable;
+    }
+    return catalog.forYouNow.isNotEmpty
+        ? catalog.forYouNow
+        : catalog.homePage.tracks;
+  }
+
+  List<CatalogShelf> _resolveMoodShelves(
+    CatalogController catalog,
+    HomeMood mood,
+    CatalogPage moodPage,
+  ) {
+    if (mood == HomeMood.forYou) {
+      return catalog.homePage.shelves;
+    }
+    if (moodPage.shelves.isNotEmpty) {
+      return moodPage.shelves;
+    }
+    if (catalog.isMoodLoading(mood)) {
+      return const <CatalogShelf>[];
     }
     final keywords = switch (mood) {
       HomeMood.chill => const <String>['détente', 'calme', 'chill', 'soft'],
@@ -101,7 +139,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
       HomeMood.podcasts => const <String>['podcast', 'épisode', 'emission'],
       HomeMood.forYou => const <String>[],
     };
-    final matched = shelves
+    final matched = catalog.homePage.shelves
         .where((CatalogShelf shelf) {
           final haystack =
               '${shelf.title} ${shelf.entries.map((e) => e.title).join(' ')}'
@@ -109,7 +147,7 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
           return keywords.any(haystack.contains);
         })
         .toList(growable: false);
-    return matched.isNotEmpty ? matched : shelves;
+    return matched.isNotEmpty ? matched : catalog.homePage.shelves;
   }
 
   @override
@@ -135,23 +173,22 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
           nowHour,
           firstName: widget.controller.auth.firstName,
         );
-        final heroSlides = _buildHeroSlides(
-          catalog.homePage,
-          library.playlists,
-        );
+        final mood = catalog.homeMood;
+        final moodPage = catalog.pageForMood(mood);
+        final shelves = _resolveMoodShelves(catalog, mood, moodPage);
+        final heroSourcePage = mood == HomeMood.forYou || moodPage.isEmpty
+            ? catalog.homePage
+            : moodPage;
+        final heroSlides = _buildHeroSlides(heroSourcePage, library.playlists);
         final safeHeroIdx = heroSlides.isEmpty
             ? 0
             : _heroIndex.clamp(0, heroSlides.length - 1);
-        final rotationTracks = catalog.forYouNow.isNotEmpty
-            ? catalog.forYouNow
-            : catalog.homePage.tracks;
+        final rotationTracks = _resolveRotationTracks(catalog, mood, moodPage);
         final visibleRotation = rotationTracks.take(4).toList(growable: false);
-        final isPodcastsMood = catalog.homeMood == HomeMood.podcasts;
-        final shelves = isPodcastsMood
-            ? (catalog.exploreSection == ExploreSection.podcasts
-                  ? catalog.activeExplorePage.shelves
-                  : const <CatalogShelf>[])
-            : _filterShelvesForMood(catalog.homePage.shelves, catalog.homeMood);
+        final isMoodLoading =
+            mood != HomeMood.forYou &&
+            catalog.isMoodLoading(mood) &&
+            shelves.isEmpty;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(28.0, 12.0, 28.0, 28.0),
@@ -179,11 +216,11 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
                         Expanded(child: titleWidget),
                         const SizedBox(width: 16.0),
                         _HomeMoodBar(
-                          activeMood: catalog.homeMood,
+                          activeMood: mood,
                           strings: strings,
                           wrapped: false,
-                          onSelectMood: (HomeMood mood) {
-                            unawaited(_selectMood(catalog, mood));
+                          onSelectMood: (HomeMood m) {
+                            unawaited(_selectMood(catalog, m));
                           },
                         ),
                       ],
@@ -195,11 +232,11 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
                       titleWidget,
                       const SizedBox(height: 10.0),
                       _HomeMoodBar(
-                        activeMood: catalog.homeMood,
+                        activeMood: mood,
                         strings: strings,
                         wrapped: true,
-                        onSelectMood: (HomeMood mood) {
-                          unawaited(_selectMood(catalog, mood));
+                        onSelectMood: (HomeMood m) {
+                          unawaited(_selectMood(catalog, m));
                         },
                       ),
                     ],
@@ -207,73 +244,65 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
                 },
               ),
               const SizedBox(height: 18.0),
-              if (catalog.homeLoading &&
-                  heroSlides.isEmpty &&
-                  visibleRotation.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48.0),
-                  child: Center(
-                    child: Text(
-                      strings.homeLoading,
-                      style: SeaowTypography.body.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+              if ((mood == HomeMood.forYou &&
+                      catalog.homeLoading &&
+                      heroSlides.isEmpty &&
+                      visibleRotation.isEmpty) ||
+                  isMoodLoading)
+                const SeaowSkeletonTrackList(
+                  itemCount: 6,
+                  horizontalPadding: 0.0,
                 )
-              else ...<Widget>[
-                LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints splitBox) {
-                    final heroCard = DesktopHeroCard(
-                      controller: widget.controller,
-                      slides: heroSlides,
-                      activeIndex: safeHeroIdx,
-                      isEvening: nowHour >= 18,
-                      onSelectSlide: (int idx) {
-                        setState(() {
-                          _heroIndex = idx;
-                        });
-                      },
-                      actions: widget.actions,
-                    );
-                    final rotationColumn = DesktopOnRotationColumn(
-                      controller: widget.controller,
-                      tracks: visibleRotation,
-                      compact: compact,
-                      actions: widget.actions,
-                    );
-                    if (splitBox.maxWidth >= kDesktopSplitBreakpoint) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Expanded(flex: 58, child: heroCard),
-                          const SizedBox(width: 28.0),
-                          Expanded(flex: 42, child: rotationColumn),
-                        ],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        heroCard,
-                        const SizedBox(height: 24.0),
-                        rotationColumn,
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 28.0),
-                if (isPodcastsMood && catalog.exploreLoading && shelves.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24.0),
-                    child: Text(
-                      strings.podcastsLoading,
-                      style: SeaowTypography.body.copyWith(
-                        color: scheme.onSurfaceVariant,
+              else
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: Column(
+                    key: ValueKey<String>('desktop_home_mood_${mood.name}'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints splitBox) {
+                          final heroCard = DesktopHeroCard(
+                            controller: widget.controller,
+                            slides: heroSlides,
+                            activeIndex: safeHeroIdx,
+                            isEvening: nowHour >= 18,
+                            onSelectSlide: (int idx) {
+                              setState(() {
+                                _heroIndex = idx;
+                              });
+                            },
+                            actions: widget.actions,
+                          );
+                          final rotationColumn = DesktopOnRotationColumn(
+                            controller: widget.controller,
+                            tracks: visibleRotation,
+                            compact: compact,
+                            actions: widget.actions,
+                          );
+                          if (splitBox.maxWidth >= kDesktopSplitBreakpoint) {
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Expanded(flex: 58, child: heroCard),
+                                const SizedBox(width: 28.0),
+                                Expanded(flex: 42, child: rotationColumn),
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              heroCard,
+                              const SizedBox(height: 24.0),
+                              rotationColumn,
+                            ],
+                          );
+                        },
                       ),
-                    ),
-                  )
-                else
+                      const SizedBox(height: 28.0),
                   for (final shelf in shelves) ...<Widget>[
                     SeaowMediaShelf(
                       title: sanitizeDisplayText(shelf.title),
@@ -326,9 +355,11 @@ class _DesktopHomeViewState extends State<DesktopHomeView> {
                           })
                           .toList(growable: false),
                     ),
-                    const SizedBox(height: 24.0),
+                      const SizedBox(height: 24.0),
+                    ],
                   ],
-              ],
+                ),
+              ),
             ],
           ),
         );

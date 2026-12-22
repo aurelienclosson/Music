@@ -1,6 +1,6 @@
 [package]
 name = "seaow-music"
-version = "2.4.7"
+version = "2.4.8"
 description = "Seaow Music Application"
 authors = ["Seaow"]
 edition = "2021"

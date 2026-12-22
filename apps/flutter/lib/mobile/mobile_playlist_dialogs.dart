@@ -192,7 +192,9 @@ class _MobileRenamePlaylistDialogState
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.initialTitle);
-    _descController = TextEditingController(text: widget.initialDescription);
+    _descController = TextEditingController(
+      text: sanitizeCollectionDescription(widget.initialDescription),
+    );
     _titleController.addListener(_onChanged);
   }
 

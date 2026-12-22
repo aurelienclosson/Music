@@ -6,14 +6,14 @@ import { inTauri } from '#lib/shared/settings.ts';
  */
 class Channel {
 	name = $state('Seaow Music');
-	version = $state('2.4.7');
+	version = $state('2.4.8');
 
 	async init() {
 		if (!inTauri) return;
 		try {
 			const { getName, getVersion } = await import('@tauri-apps/api/app');
 			this.name = (await getName()) || 'Seaow Music';
-			this.version = (await getVersion()) || '2.4.7';
+			this.version = (await getVersion()) || '2.4.8';
 		} catch {
 			// keep the plain name
 		}

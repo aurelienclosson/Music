@@ -11,13 +11,23 @@ import '../models/track.dart';
 
 part 'catalog_controller_detail.dart';
 
-/// Home screen mood filter pills.
-enum HomeMood { forYou, chill, focus, night, podcasts }
+/// Home screen mood filter pills mapped to YouTube Music browse sections.
+enum HomeMood {
+  forYou(null),
+  chill('mood_chill'),
+  focus('mood_focus'),
+  night('mood_night'),
+  podcasts('podcasts');
+
+  const HomeMood(this.browseKey);
+
+  final String? browseKey;
+}
 
 /// Explore screen tab sections.
 enum ExploreSection {
   featured('explore'),
-  newReleases('new_releases'),
+  newReleases('new'),
   charts('charts'),
   podcasts('podcasts');
 
@@ -30,13 +40,16 @@ enum ExploreSection {
 enum SearchFilter { all, songs, albums, artists, playlists }
 
 /// Manages Home, Explore, Search, Collection Detail (with raw ID title
-/// preservation), and Artist Profile browsing state.
+/// preservation), and Artist Profile browsing state with RAM + disk SWR caching.
 class CatalogController extends ChangeNotifier {
   CatalogController({
     required this._bridge,
     required this._stringsProvider,
     this._searchDebounce = const Duration(milliseconds: 260),
   });
+
+  static const int _maxCollectionCacheEntries = 32;
+  static const int _maxArtistCacheEntries = 16;
 
   final SeaowCoreBridge _bridge;
   final SeaowStrings Function() _stringsProvider;
@@ -47,6 +60,10 @@ class CatalogController extends ChangeNotifier {
   List<TrackItem> _forYouNow = const <TrackItem>[];
   bool _homeLoading = false;
   String? _homeError;
+
+  final Map<HomeMood, CatalogPage> _moodPages = <HomeMood, CatalogPage>{};
+  final Set<HomeMood> _moodLoading = <HomeMood>{};
+  final Map<HomeMood, int> _moodRequestSeq = <HomeMood, int>{};
 
   ExploreSection _exploreSection = ExploreSection.featured;
   final Map<ExploreSection, CatalogPage> _explorePages =
@@ -66,14 +83,25 @@ class CatalogController extends ChangeNotifier {
   ArtistDetailState? _activeArtist;
 
   final Map<String, TrackItem> _collectionIndex = <String, TrackItem>{};
+  final Map<String, CatalogPage> _collectionPageCache = <String, CatalogPage>{};
+  final Map<String, CatalogPage> _artistPageCache = <String, CatalogPage>{};
   int _homeRequestSeq = 0;
   int _exploreRequestSeq = 0;
   int _collectionRequestSeq = 0;
   int _artistRequestSeq = 0;
+  int _collectionOpenToken = 0;
+  int _artistOpenToken = 0;
   int _searchRequestSeq = 0;
+  int _prefetchEpoch = 0;
   Timer? _suggestTimer;
   bool _shutdownLocked = false;
   bool _disposed = false;
+
+  CatalogPage? Function(String section)? readCachedBrowseSection;
+  void Function(String section, CatalogPage page)? onBrowseSectionLoaded;
+  CatalogPage? Function(String kind, String id)? readCachedPageDetail;
+  void Function(String kind, String id, CatalogPage page)? onPageDetailLoaded;
+  void Function(Iterable<String?> coverUrls)? onPrefetchCoverUrls;
 
   bool get _isInactive => _disposed || _shutdownLocked || _bridge.isDisposed;
 
@@ -87,6 +115,7 @@ class CatalogController extends ChangeNotifier {
       _searchRequestSeq++;
       _collectionRequestSeq++;
       _artistRequestSeq++;
+      _prefetchEpoch++;
     }
     _suggestTimer?.cancel();
     _suggestTimer = null;
@@ -97,6 +126,36 @@ class CatalogController extends ChangeNotifier {
   List<TrackItem> get forYouNow => _forYouNow;
   bool get homeLoading => _homeLoading;
   String? get homeError => _homeError;
+
+  /// Returns the catalog page for [mood] (`homePage` for `forYou`, dedicated
+  /// mood/podcast feeds for `chill`, `focus`, `night`, and `podcasts`).
+  CatalogPage pageForMood(HomeMood mood) {
+    if (mood == HomeMood.forYou) {
+      return _homePage;
+    }
+    final cached = _moodPages[mood];
+    if (cached != null && !cached.isEmpty) {
+      return cached;
+    }
+    if (mood == HomeMood.podcasts) {
+      return _explorePages[ExploreSection.podcasts] ?? const CatalogPage();
+    }
+    return const CatalogPage();
+  }
+
+  /// True while [mood] is actively loading without any cached shelves yet.
+  bool isMoodLoading(HomeMood mood) {
+    if (mood == HomeMood.forYou) {
+      return _homeLoading && _homePage.isEmpty;
+    }
+    if (!pageForMood(mood).isEmpty) {
+      return false;
+    }
+    if (mood == HomeMood.podcasts && _exploreLoading) {
+      return true;
+    }
+    return _moodLoading.contains(mood);
+  }
 
   ExploreSection get exploreSection => _exploreSection;
   CatalogPage get activeExplorePage =>
@@ -252,26 +311,120 @@ class CatalogController extends ChangeNotifier {
     }
   }
 
-  Future<void> setHomeMood(HomeMood mood) async {
-    if (_homeMood == mood) {
+  /// Hydrates a cached browse section (Explore or HomeMood) synchronously on
+  /// cold start so switching tabs or moods shows shelves at 0 ms.
+  void hydrateCachedBrowseSection(String section, CatalogPage page) {
+    if (_disposed || page.isEmpty) {
       return;
     }
-    _homeMood = mood;
-    _safeNotify();
-    if (mood == HomeMood.podcasts &&
-        !_explorePages.containsKey(ExploreSection.podcasts)) {
-      await loadExplore(ExploreSection.podcasts);
+    for (final s in ExploreSection.values) {
+      if (s.browseKey == section && !_explorePages.containsKey(s)) {
+        _explorePages[s] = page;
+        _indexPage(page);
+      }
+    }
+    for (final m in HomeMood.values) {
+      if (m.browseKey == section && !_moodPages.containsKey(m)) {
+        _moodPages[m] = page;
+        _indexPage(page);
+      }
     }
   }
 
-  /// Loads an Explore section (`explore`, `new_releases`, `charts`, `podcasts`).
+  Future<void> setHomeMood(HomeMood mood) async {
+    if (_homeMood == mood) {
+      if (mood == HomeMood.podcasts &&
+          _exploreSection != ExploreSection.podcasts) {
+        _exploreSection = ExploreSection.podcasts;
+        _safeNotify();
+        await loadMood(HomeMood.podcasts);
+      }
+      return;
+    }
+    _homeMood = mood;
+    if (mood == HomeMood.podcasts) {
+      _exploreSection = ExploreSection.podcasts;
+    }
+    final key = mood.browseKey;
+    if (key != null && !_moodPages.containsKey(mood)) {
+      final diskCached = readCachedBrowseSection?.call(key);
+      if (diskCached != null && !diskCached.isEmpty) {
+        _moodPages[mood] = diskCached;
+        if (mood == HomeMood.podcasts) {
+          _explorePages[ExploreSection.podcasts] = diskCached;
+        }
+        _indexPage(diskCached);
+      }
+    }
+    _safeNotify();
+    if (mood != HomeMood.forYou) {
+      await loadMood(mood);
+    }
+  }
+
+  /// Loads a dedicated Home mood feed (`chill`, `focus`, `night`, `podcasts`)
+  /// using SWR caching so returning to a mood is instantaneous.
+  Future<void> loadMood(HomeMood mood, {bool silent = false}) async {
+    final key = mood.browseKey;
+    if (_isInactive || key == null) {
+      return;
+    }
+    if (!_moodPages.containsKey(mood)) {
+      final diskCached = readCachedBrowseSection?.call(key);
+      if (diskCached != null && !diskCached.isEmpty) {
+        _moodPages[mood] = diskCached;
+        _indexPage(diskCached);
+      }
+    }
+    final hasCached = !pageForMood(mood).isEmpty;
+    final seq = (_moodRequestSeq[mood] ?? 0) + 1;
+    _moodRequestSeq[mood] = seq;
+    if (!hasCached && !silent) {
+      _moodLoading.add(mood);
+      _safeNotify();
+    }
+    try {
+      final page = await _bridge.browse(key);
+      if (_isInactive || _moodRequestSeq[mood] != seq) {
+        return;
+      }
+      if (!page.isEmpty || !hasCached) {
+        _moodPages[mood] = page;
+        if (mood == HomeMood.podcasts) {
+          _explorePages[ExploreSection.podcasts] = page;
+        }
+        _indexPage(page);
+        onBrowseSectionLoaded?.call(key, page);
+      }
+    } catch (_) {
+      // Preserve any cached shelves silently.
+    } finally {
+      if (!_isInactive && _moodRequestSeq[mood] == seq) {
+        _moodLoading.remove(mood);
+        if (!silent || _homeMood == mood) {
+          _safeNotify();
+        }
+      }
+    }
+  }
+
+  /// Loads an Explore section (`explore`, `new`, `charts`, `podcasts`) with
+  /// instant RAM/disk SWR hydration and silent live revalidation.
   Future<void> loadExplore(ExploreSection section) async {
     if (_isInactive) {
       return;
     }
     final seq = ++_exploreRequestSeq;
     _exploreSection = section;
-    _exploreLoading = true;
+    if (!_explorePages.containsKey(section)) {
+      final diskCached = readCachedBrowseSection?.call(section.browseKey);
+      if (diskCached != null && !diskCached.isEmpty) {
+        _explorePages[section] = diskCached;
+        _indexPage(diskCached);
+      }
+    }
+    final hasCached = !(_explorePages[section]?.isEmpty ?? true);
+    _exploreLoading = !hasCached;
     _exploreError = null;
     _safeNotify();
     try {
@@ -279,10 +432,16 @@ class CatalogController extends ChangeNotifier {
       if (_isInactive || seq != _exploreRequestSeq) {
         return;
       }
-      _explorePages[section] = page;
-      _indexPage(page);
+      if (!page.isEmpty || !hasCached) {
+        _explorePages[section] = page;
+        if (section == ExploreSection.podcasts) {
+          _moodPages[HomeMood.podcasts] = page;
+        }
+        _indexPage(page);
+        onBrowseSectionLoaded?.call(section.browseKey, page);
+      }
     } catch (error) {
-      if (!_isInactive && seq == _exploreRequestSeq) {
+      if (!_isInactive && seq == _exploreRequestSeq && !hasCached) {
         _exploreError = ProtocolConstants.mapErrorToConsumerMessage(
           error,
           _stringsProvider(),
@@ -413,12 +572,17 @@ class CatalogController extends ChangeNotifier {
     _searchRequestSeq++;
     _collectionRequestSeq++;
     _artistRequestSeq++;
+    _prefetchEpoch++;
     _suggestTimer?.cancel();
     _suggestTimer = null;
+    _homeMood = HomeMood.forYou;
     _homePage = const CatalogPage();
     _forYouNow = const <TrackItem>[];
     _homeLoading = false;
     _homeError = null;
+    _moodPages.clear();
+    _moodLoading.clear();
+    _moodRequestSeq.clear();
     _explorePages.clear();
     _exploreLoading = false;
     _exploreError = null;
@@ -429,6 +593,8 @@ class CatalogController extends ChangeNotifier {
     _activeCollection = null;
     _activeArtist = null;
     _collectionIndex.clear();
+    _collectionPageCache.clear();
+    _artistPageCache.clear();
     _safeNotify();
   }
 

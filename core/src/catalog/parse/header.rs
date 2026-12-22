@@ -215,6 +215,66 @@ fn cover_or_sources(v: &Value) -> Option<String> {
         .map(|(_, u)| u.to_owned())
 }
 
+/// Filters out YouTube Music edit-field placeholder prompts (`"Description"`,
+/// `"Ajouter une description"`, `"Add a description"`, `"Aucune description"`, etc.)
+/// and generic SEO microformat boilerplate so empty collections never show fake descriptions.
+pub(crate) fn sanitize_header_description(raw: &str) -> String {
+    let cleaned = sanitize_unicode_spaces(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower = trimmed
+        .to_lowercase()
+        .replace('é', "e")
+        .replace('è', "e")
+        .replace('ê', "e")
+        .replace('à', "a")
+        .replace('’', "'");
+    let stripped = lower.trim_matches(|c: char| matches!(c, '.' | '…' | ':' | '-' | ' '));
+    const PLACEHOLDERS: &[&str] = &[
+        "description",
+        "ajouter une description",
+        "ajoutez une description",
+        "add a description",
+        "add description",
+        "aucune description",
+        "no description",
+        "pas de description",
+        "saisissez une description",
+        "saisir une description",
+        "enter a description",
+        "enter description",
+        "modifier la description",
+        "edit description",
+        "cliquez pour ajouter une description",
+        "click to add a description",
+        "tapez une description",
+        "type a description",
+        "ecrire une description",
+        "write a description",
+        "description de la playlist",
+        "playlist description",
+        "ajouter une description a la playlist",
+        "add a playlist description",
+    ];
+    if PLACEHOLDERS.contains(&stripped) {
+        return String::new();
+    }
+    if lower.starts_with("with the youtube music app")
+        || lower.starts_with("avec l'application youtube music")
+        || lower.starts_with("profitez des videos et de la musique que vous aimez")
+        || lower.starts_with("enjoy the videos and music you love")
+        || lower.starts_with("partagez vos videos avec vos amis")
+        || lower.starts_with("share your videos with friends")
+        || (lower.starts_with("ecoutez ") && lower.contains(" sur youtube music"))
+        || (lower.starts_with("listen to ") && lower.contains(" on youtube music"))
+    {
+        return String::new();
+    }
+    trimmed.to_owned()
+}
+
 fn build_standard_header(h: &Value, root: &Value) -> Header {
     let sub = h.get("subtitle");
     let description = h
@@ -238,7 +298,7 @@ fn build_standard_header(h: &Value, root: &Value) -> Header {
             .trim()
             .to_owned(),
         subtitle: sub.map(text).unwrap_or_default().trim().to_owned(),
-        description: description.map(text).unwrap_or_default().trim().to_owned(),
+        description: sanitize_header_description(&description.map(text).unwrap_or_default()),
         cover: h
             .get("thumbnail")
             .or_else(|| h.get("foregroundThumbnail"))
@@ -275,7 +335,10 @@ fn apply_edit_header_fallback(hdr: &mut Header, edit: &Value) {
     }
     if hdr.description.is_empty() {
         if let Some(d) = first_non_empty_text(edit, &["description", "editDescription"]) {
-            hdr.description = d;
+            let cleaned = sanitize_header_description(&d);
+            if !cleaned.is_empty() {
+                hdr.description = cleaned;
+            }
         }
     }
     if hdr.cover.is_none() {
@@ -328,12 +391,9 @@ fn microformat_header(v: &Value) -> Option<Header> {
     }
     Some(Header {
         title: stripped.to_owned(),
-        description: mf
-            .get("description")
-            .map(text)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+        description: sanitize_header_description(
+            &mf.get("description").map(text).unwrap_or_default(),
+        ),
         cover: mf.get("thumbnail").and_then(cover_or_sources),
         order: playlist_order(v),
         ..Header::default()
@@ -385,7 +445,7 @@ fn page_header_view_model(v: &Value) -> Option<Header> {
         return None;
     }
 
-    let description = vm
+    let raw_description = vm
         .pointer("/description/descriptionPreviewViewModel/description/content")
         .and_then(Value::as_str)
         .map(sanitize_unicode_spaces)
@@ -395,9 +455,8 @@ fn page_header_view_model(v: &Value) -> Option<Header> {
                 .map(text)
                 .filter(|s| !s.trim().is_empty())
         })
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+        .unwrap_or_default();
+    let description = sanitize_header_description(&raw_description);
 
     let mut meta_parts: Vec<String> = Vec::new();
     if let Some(rows) = vm

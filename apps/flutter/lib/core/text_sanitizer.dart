@@ -40,6 +40,65 @@ String? sanitizeNullableDisplayText(String? input) {
   return sanitizeDisplayText(input);
 }
 
+const Set<String> _placeholderDescriptions = <String>{
+  'description',
+  'ajouter une description',
+  'ajoutez une description',
+  'add a description',
+  'add description',
+  'aucune description',
+  'no description',
+  'pas de description',
+  'saisissez une description',
+  'saisir une description',
+  'enter a description',
+  'enter description',
+  'modifier la description',
+  'edit description',
+  'cliquez pour ajouter une description',
+  'click to add a description',
+  'tapez une description',
+  'type a description',
+  'ecrire une description',
+  'write a description',
+  'description de la playlist',
+  'playlist description',
+  'ajouter une description a la playlist',
+  'add a playlist description',
+};
+
+/// Filters out YouTube Music edit-field placeholder prompts (`"Description"`,
+/// `"Ajouter une description"`, `"Add a description"`, `"Aucune description"`)
+/// and SEO microformat boilerplate so empty collections show no fake blurb.
+String sanitizeCollectionDescription(String? raw) {
+  final trimmed = sanitizeDisplayText(raw ?? '').trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  final lower = trimmed
+      .toLowerCase()
+      .replaceAll('é', 'e')
+      .replaceAll('è', 'e')
+      .replaceAll('ê', 'e')
+      .replaceAll('à', 'a')
+      .replaceAll('’', "'");
+  final stripped = lower.replaceAll(RegExp(r'^[\s.…:\-]+|[\s.…:\-]+$'), '');
+  if (_placeholderDescriptions.contains(stripped)) {
+    return '';
+  }
+  if (lower.startsWith('with the youtube music app') ||
+      lower.startsWith("avec l'application youtube music") ||
+      lower.startsWith('profitez des videos et de la musique que vous aimez') ||
+      lower.startsWith('enjoy the videos and music you love') ||
+      lower.startsWith('partagez vos videos avec vos amis') ||
+      lower.startsWith('share your videos with friends') ||
+      (lower.startsWith('ecoutez ') && lower.contains(' sur youtube music')) ||
+      (lower.startsWith('listen to ') && lower.contains(' on youtube music'))) {
+    return '';
+  }
+  return trimmed;
+}
+
 bool _isTofuSpaceCodeUnit(int unit) {
   return unit == 0x00A0 ||
       unit == 0x202F ||

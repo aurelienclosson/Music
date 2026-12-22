@@ -573,65 +573,78 @@ class _DesktopShellState extends State<DesktopShell> {
           );
         }
 
-        if (controller.player.state.expandedSanctuary) {
-          return Stack(
-            key: const ValueKey<String>('desktop_shell_root'),
-            fit: StackFit.expand,
-            children: <Widget>[
-              DesktopSanctuaryView(controller: controller, actions: actions),
-              if (_devicesPopoverOpen) ...<Widget>[
-                Positioned.fill(
-                  child: GestureDetector(
-                    key: const ValueKey<String>(
-                      'desktop_sanctuary_devices_backdrop',
+        final Widget mainOrSanctuary = controller.player.state.expandedSanctuary
+            ? Stack(
+                key: const ValueKey<String>('desktop_shell_root'),
+                fit: StackFit.expand,
+                children: <Widget>[
+                  DesktopSanctuaryView(controller: controller, actions: actions),
+                  if (_devicesPopoverOpen) ...<Widget>[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        key: const ValueKey<String>(
+                          'desktop_sanctuary_devices_backdrop',
+                        ),
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => setState(() => _devicesPopoverOpen = false),
+                      ),
                     ),
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () => setState(() => _devicesPopoverOpen = false),
-                  ),
-                ),
-                Positioned(
-                  top: 60.0,
-                  right: 24.0,
-                  child: DesktopDevicesPopover(
-                    controller: controller,
-                    onOpenAccountSettings: () {
-                      controller.player.setExpandedSanctuary(false);
-                      actions.onOpenSettings(DesktopSettingsTab.account);
-                    },
-                    onClose: () => setState(() => _devicesPopoverOpen = false),
-                  ),
-                ),
-              ],
-            ],
-          );
-        }
+                    Positioned(
+                      top: 60.0,
+                      right: 24.0,
+                      child: DesktopDevicesPopover(
+                        controller: controller,
+                        onOpenAccountSettings: () {
+                          controller.player.setExpandedSanctuary(false);
+                          actions.onOpenSettings(DesktopSettingsTab.account);
+                        },
+                        onClose: () =>
+                            setState(() => _devicesPopoverOpen = false),
+                      ),
+                    ),
+                  ],
+                ],
+              )
+            : DesktopShellMainScaffold(
+                key: const ValueKey<String>('desktop_main_scaffold_mode'),
+                controller: controller,
+                searchController: _searchController,
+                searchFocusNode: _searchFocusNode,
+                sidebarWidth: _sidebarWidth,
+                sidebarCollapsed: _sidebarCollapsed,
+                currentEntry: _currentEntry,
+                canGoBack: _canGoBack,
+                canGoForward: _canGoForward,
+                togetherPopoverOpen: _togetherPopoverOpen,
+                devicesPopoverOpen: _devicesPopoverOpen,
+                settingsOpen: _settingsOpen,
+                settingsTab: _settingsTab,
+                actions: actions,
+                onToggleSidebarCollapse: _toggleSidebarCollapsed,
+                onSidebarDrag: _handleSidebarDrag,
+                onSidebarDragEnd: _handleSidebarDragEnd,
+                onCloseTogetherPopover: () =>
+                    setState(() => _togetherPopoverOpen = false),
+                onCloseDevicesPopover: () =>
+                    setState(() => _devicesPopoverOpen = false),
+                onSelectSettingsTab: (DesktopSettingsTab tab) {
+                  setState(() => _settingsTab = tab);
+                },
+                onCloseSettings: () => setState(() => _settingsOpen = false),
+                currentHourOverride: widget.currentHourOverride,
+              );
 
-        return DesktopShellMainScaffold(
-          controller: controller,
-          searchController: _searchController,
-          searchFocusNode: _searchFocusNode,
-          sidebarWidth: _sidebarWidth,
-          sidebarCollapsed: _sidebarCollapsed,
-          currentEntry: _currentEntry,
-          canGoBack: _canGoBack,
-          canGoForward: _canGoForward,
-          togetherPopoverOpen: _togetherPopoverOpen,
-          devicesPopoverOpen: _devicesPopoverOpen,
-          settingsOpen: _settingsOpen,
-          settingsTab: _settingsTab,
-          actions: actions,
-          onToggleSidebarCollapse: _toggleSidebarCollapsed,
-          onSidebarDrag: _handleSidebarDrag,
-          onSidebarDragEnd: _handleSidebarDragEnd,
-          onCloseTogetherPopover: () =>
-              setState(() => _togetherPopoverOpen = false),
-          onCloseDevicesPopover: () =>
-              setState(() => _devicesPopoverOpen = false),
-          onSelectSettingsTab: (DesktopSettingsTab tab) {
-            setState(() => _settingsTab = tab);
+        return TweenAnimationBuilder<double>(
+          key: ValueKey<String>(
+            'desktop_shell_mode_${controller.player.state.expandedSanctuary}',
+          ),
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          builder: (BuildContext ctx, double opacity, Widget? child) {
+            return Opacity(opacity: opacity, child: child);
           },
-          onCloseSettings: () => setState(() => _settingsOpen = false),
-          currentHourOverride: widget.currentHourOverride,
+          child: mainOrSanctuary,
         );
       },
     );

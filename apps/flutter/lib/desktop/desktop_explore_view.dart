@@ -11,6 +11,7 @@ import '../state/app_controller.dart';
 import '../state/catalog_controller.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/media_card.dart';
+import '../widgets/seaow_motion.dart';
 import 'desktop_detail_sections.dart';
 import 'desktop_explore_sections.dart';
 import 'desktop_helpers.dart';
@@ -326,16 +327,9 @@ class _DesktopExploreContent extends StatelessWidget {
               ),
               const SizedBox(height: 20.0),
               if (catalog.exploreLoading && page.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48.0),
-                  child: Center(
-                    child: Text(
-                      strings.exploreLoading,
-                      style: SeaowTypography.body.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+                const SeaowSkeletonTrackList(
+                  itemCount: 6,
+                  horizontalPadding: 0.0,
                 )
               else if (catalog.exploreSection ==
                   ExploreSection.featured) ...<Widget>[

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
@@ -13,6 +12,7 @@ import '../state/player_controller.dart';
 import '../theme/seaow_colors.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
+import '../widgets/animated_immersion_backdrop.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/seaow_artwork.dart';
 import '../widgets/seaow_icons.dart';
@@ -20,10 +20,10 @@ import 'desktop_helpers.dart';
 import 'desktop_nav_models.dart';
 import 'desktop_sanctuary_panels.dart';
 
-/// Full-bleed Desktop expanded Sanctuary view featuring pure GPU blurred
-/// ambient aura, seamless cover dissolve with theme-polarity protective scrim,
-/// centered transport with 56px round primary FAB, borderless unboxed lyrics
-/// or live queue, and strictly 2 bottom tabs (Lyrics | Queue).
+/// Full-bleed Desktop expanded Sanctuary view featuring living cover-extracted
+/// animated immersion, seamless cover dissolve with theme-polarity protective
+/// scrim, centered transport with 56px round primary FAB, borderless unboxed
+/// lyrics or live queue, and strictly 2 bottom tabs (Lyrics | Queue).
 class DesktopSanctuaryView extends StatelessWidget {
   const DesktopSanctuaryView({
     super.key,
@@ -112,51 +112,15 @@ class DesktopSanctuaryView extends StatelessWidget {
               return Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  ColoredBox(color: surface),
-                  if (track != null)
-                    IgnorePointer(
-                      child: ClipRect(
-                        child: ImageFiltered(
-                          imageFilter: ui.ImageFilter.blur(
-                            sigmaX: 52.0,
-                            sigmaY: 52.0,
-                          ),
-                          child: Opacity(
-                            opacity: isDark ? 0.22 : 0.14,
-                            child: SeaowArtwork(
-                              coverUrl: track.cover,
-                              bridge: controller.bridge,
-                              borderRadius: 0.0,
-                              fit: BoxFit.cover,
-                              seedId: track.id,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                          colors: isDark
-                              ? <Color>[
-                                  surface.withValues(alpha: 0.16),
-                                  surface.withValues(alpha: 0.72),
-                                  surface.withValues(alpha: 0.90),
-                                  surface.withValues(alpha: 0.94),
-                                ]
-                              : <Color>[
-                                  surface.withValues(alpha: 0.12),
-                                  surface.withValues(alpha: 0.74),
-                                  surface.withValues(alpha: 0.92),
-                                  surface.withValues(alpha: 0.96),
-                                ],
-                          stops: const <double>[0.0, 0.45, 0.75, 1.0],
-                        ),
-                      ),
-                    ),
+                  SeaowAnimatedImmersionBackdrop(
+                    seedId: track?.id ?? 'sanctuary_stage',
+                    hue: (track?.hue ?? 28).toDouble(),
+                    coverUrl: track?.cover,
+                    bridge: controller.bridge,
+                    playing: state.playing,
+                    buffering: state.buffering,
+                    isDark: isDark,
+                    isDesktop: true,
                   ),
                   Positioned(
                     left: 0.0,

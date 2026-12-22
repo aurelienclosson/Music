@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import '../theme/seaow_colors.dart';
 import '../theme/seaow_shapes.dart';
 import '../theme/seaow_typography.dart';
 import '../widgets/adaptive_contrast_scrim.dart';
+import '../widgets/cover_palette_extractor.dart';
 import '../widgets/seaow_artwork.dart';
 import '../widgets/seaow_icons.dart';
 
@@ -40,24 +42,93 @@ Color resolveDetailAmbientTint(String seedId, {required bool isDark}) {
   ).toColor();
 }
 
-/// Subtle cover-tinted radial aura painted behind detail scroll surfaces.
-class MobileDetailRadialAura extends StatelessWidget {
+/// Subtle cover-tinted radial aura painted behind detail scroll surfaces with
+/// automatic real album-art color extraction and smooth 500ms cross-fade.
+class MobileDetailRadialAura extends StatefulWidget {
   const MobileDetailRadialAura({
     super.key,
     required this.tint,
     required this.isDark,
+    this.coverUrl,
+    this.bridge,
+    this.seedId = '',
   });
 
   final Color tint;
   final bool isDark;
+  final String? coverUrl;
+  final SeaowCoreBridge? bridge;
+  final String seedId;
+
+  @override
+  State<MobileDetailRadialAura> createState() => _MobileDetailRadialAuraState();
+}
+
+class _MobileDetailRadialAuraState extends State<MobileDetailRadialAura> {
+  Color? _extractedColor;
+  String? _activeKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _extractCoverColor();
+  }
+
+  @override
+  void didUpdateWidget(covariant MobileDetailRadialAura oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl ||
+        oldWidget.seedId != widget.seedId) {
+      _extractCoverColor();
+    }
+  }
+
+  void _extractCoverColor() {
+    final raw = widget.coverUrl?.trim() ?? '';
+    if (raw.isEmpty) {
+      _activeKey = null;
+      _extractedColor = null;
+      return;
+    }
+    final key = SeaowArtwork.upgradeCoverUrlHiRes(raw, targetPx: 256);
+    _activeKey = key;
+    final cached = SeaowCoverPaletteExtractor.getCached(key);
+    if (cached != null) {
+      _extractedColor = cached.vibrantColor;
+      return;
+    }
+    final provider = SeaowArtwork.resolveImageProvider(
+      coverUrl: raw,
+      bridge: widget.bridge,
+      targetPixels: 256,
+    );
+    if (provider == null) return;
+    unawaited(
+      SeaowCoverPaletteExtractor.extract(
+        provider,
+        cacheKey: key,
+        fallbackHue: stableHueForId(widget.seedId).toDouble(),
+      ).then((SeaowCoverPalette palette) {
+        if (!mounted || _activeKey != key) return;
+        setState(() => _extractedColor = palette.vibrantColor);
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final effective = _extractedColor ?? widget.tint;
+    final targetGlow = effective.withValues(alpha: widget.isDark ? 0.30 : 0.18);
     return IgnorePointer(
-      child: CustomPaint(
-        painter: _DetailRadialAuraPainter(
-          glowColor: tint.withValues(alpha: isDark ? 0.24 : 0.16),
-        ),
+      child: TweenAnimationBuilder<Color?>(
+        tween: ColorTween(end: targetGlow),
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeOutCubic,
+        builder: (BuildContext context, Color? color, Widget? _) {
+          return CustomPaint(
+            painter: _DetailRadialAuraPainter(glowColor: color ?? targetGlow),
+          );
+        },
       ),
     );
   }
@@ -70,11 +141,16 @@ class _DetailRadialAuraPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.50, size.width * 0.86);
+    final center = Offset(size.width * 0.50, size.width * 0.72);
     final radius = math.max(1.0, size.width * 1.25);
     final paint = Paint()
       ..shader = RadialGradient(
-        colors: <Color>[glowColor, glowColor.withValues(alpha: 0.0)],
+        stops: const <double>[0.0, 0.55, 1.0],
+        colors: <Color>[
+          glowColor,
+          glowColor.withValues(alpha: glowColor.a * 0.35),
+          glowColor.withValues(alpha: 0.0),
+        ],
       ).createShader(Rect.fromCircle(center: center, radius: radius));
     canvas.drawRect(Offset.zero & size, paint);
   }
