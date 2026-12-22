@@ -81,7 +81,10 @@ class MobileAccountAvatarButton extends StatelessWidget {
     final cleanInitials = sanitizeDisplayText(initials).trim();
     final fallbackText = cleanInitials.isEmpty ? '?' : cleanInitials;
 
-    final provider = SeaowArtwork.resolveImageProvider(coverUrl: trimmedUrl);
+    final provider = SeaowArtwork.resolveImageProvider(
+      coverUrl: trimmedUrl,
+      targetPixels: 256,
+    );
     final initialsPlate = Center(
       child: Text(
         fallbackText,

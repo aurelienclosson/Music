@@ -371,7 +371,9 @@ class SeaowMediaService : MediaLibraryService() {
                 .setIsPlayable(true)
                 .setIsBrowsable(false)
             if (tr.album.isNotBlank()) builder.setAlbumTitle(tr.album)
-            tr.cover?.takeIf { it.isNotBlank() }?.let { builder.setArtworkUri(Uri.parse(it)) }
+            AndroidArtworkPolicy.upgradeCoverUrlHiRes(tr.cover)?.let {
+                builder.setArtworkUri(Uri.parse(it))
+            }
             return builder.build()
         }
     }
@@ -517,7 +519,11 @@ class SeaowMediaService : MediaLibraryService() {
                 .setIsPlayable(true)
                 .setTitle(title)
                 .setArtist(artist)
-                .setArtworkUri(cover?.takeIf { AndroidArtworkPolicy.isAllowedUrl(it) }?.let(Uri::parse))
+                .setArtworkUri(
+                    cover?.takeIf { AndroidArtworkPolicy.isAllowedUrl(it) }
+                        ?.let { AndroidArtworkPolicy.upgradeCoverUrlHiRes(it) }
+                        ?.let(Uri::parse)
+                )
                 .build()
         )
         .build()

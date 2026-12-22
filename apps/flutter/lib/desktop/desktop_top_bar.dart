@@ -441,6 +441,7 @@ class _AccountAvatar extends StatelessWidget {
         coverUrl: avatarUrl,
         bridge: bridge,
         size: 30.0,
+        targetPixels: 256,
         circular: true,
         showFallbackGlyph: false,
       );

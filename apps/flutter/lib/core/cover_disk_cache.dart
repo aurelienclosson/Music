@@ -60,7 +60,7 @@ class SeaowCoverDiskCache {
       ..connectionTimeout = const Duration(seconds: 8)
       ..idleTimeout = const Duration(seconds: 15)
       ..maxConnectionsPerHost = 8
-      ..autoUncompress = true;
+      ..autoUncompress = false;
     _sharedClient = client;
     return client;
   }
@@ -88,6 +88,14 @@ class SeaowCoverDiskCache {
       return null;
     }
     return File('${dir.path}${Platform.pathSeparator}${keyForUrl(url)}.img');
+  }
+
+  /// Deletes any cached file for [url] (e.g. if codec decoding fails).
+  static void invalidateUrl(String url) {
+    final file = fileForUrl(url);
+    if (file != null) {
+      unawaited(file.delete().catchError((_) => file));
+    }
   }
 
   /// Loads image bytes from local disk cache first; on miss, downloads via the
@@ -143,10 +151,9 @@ class SeaowCoverDiskCache {
 
     final client = httpClient ?? _httpClient();
     final request = await client.getUrl(uri);
-    request.headers.set(HttpHeaders.acceptHeader, 'image/webp,image/*,*/*;q=0.8');
     final response = await request.close();
     if (response.statusCode != HttpStatus.ok) {
-      await response.drain<void>();
+      await response.drain<List<int>>(<int>[]);
       throw HttpException(
         'Cover HTTP ${response.statusCode}',
         uri: uri,
@@ -276,15 +283,24 @@ class SeaowCachedNetworkImageProvider
     SeaowCachedNetworkImageProvider key,
     ImageDecoderCallback decode,
   ) async {
-    final bytes = await SeaowCoverDiskCache.loadBytes(
-      key.url,
-      httpClient: key.httpClient,
-    );
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     try {
+      final bytes = await SeaowCoverDiskCache.loadBytes(
+        key.url,
+        httpClient: key.httpClient,
+      );
+      if (bytes.isEmpty) {
+        throw StateError('Empty cover image bytes for ${key.url}');
+      }
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      // Ownership of [buffer] transfers to [decode] (`instantiateImageCodecWithSize`
+      // disposes it internally in its own `finally` block).
       return await decode(buffer);
-    } finally {
-      buffer.dispose();
+    } catch (_) {
+      SeaowCoverDiskCache.invalidateUrl(key.url);
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(key);
+      });
+      rethrow;
     }
   }
 

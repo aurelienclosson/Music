@@ -292,7 +292,7 @@ const SeaowStrings seaowStringsFr = SeaowStrings(
   aboutVersionPrefix: 'Version',
   aboutCopyright: '\u{00A9} 2026 Seaow',
   aboutLegalDisclaimer:
-      '\u{00A9} 2026 Seaow. Tous droits réservés. Seaow Music est un logiciel indépendant développé par Seaow. L\'application n\'est en aucun cas affiliée, associée, autorisée, approuvée ou officiellement liée de quelque manière que ce soit à Google LLC ou YouTube.',
+      'Tous droits réservés. Seaow Music est un logiciel indépendant développé par Seaow. L\'application n\'est en aucun cas affiliée, associée, autorisée, approuvée ou officiellement liée de quelque manière que ce soit à Google LLC ou YouTube.',
   aboutUpdateChecking: 'Recherche d\'une mise à jour\u{2026}',
   aboutUpToDate: 'Vous avez la dernière version.',
   aboutUpdateAvailable: 'Nouvelle version disponible',

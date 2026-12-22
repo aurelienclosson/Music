@@ -109,6 +109,7 @@ class _DesktopAccountSettingsPaneState
                       coverUrl: auth.snapshot.avatarUrl,
                       bridge: controller.bridge,
                       size: 42.0,
+                      targetPixels: 256,
                       circular: true,
                       showFallbackGlyph: false,
                     )

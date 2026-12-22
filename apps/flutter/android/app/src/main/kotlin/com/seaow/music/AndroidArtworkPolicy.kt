@@ -17,7 +17,7 @@ internal object AndroidArtworkPolicy {
         RegexOption.IGNORE_CASE
     )
     private val ytImgLowResRegex = Regex(
-        "^/(vi|vi_webp)/([^/]+)/(default|mqdefault)\\.(jpg|webp)$",
+        "^/(vi|vi_webp)/([^/]+)/(default|mqdefault|hqdefault)\\.(jpg|webp)$",
         RegexOption.IGNORE_CASE
     )
 

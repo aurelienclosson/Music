@@ -5,8 +5,6 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
-import android.media.audiofx.DynamicsProcessing
-import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -24,11 +22,11 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.seaow.music.AndroidArtworkPolicy
 import com.seaow.music.AndroidStoragePaths
-import com.seaow.music.bridge.FfiEqBand
-import com.seaow.music.bridge.FfiLoudnessGain
 import com.seaow.music.bridge.FfiMediaUrlKind
 import com.seaow.music.bridge.RuntimeResolvedStream
 import com.seaow.music.bridge.SeaowCoreBindings
@@ -88,10 +86,16 @@ class SeaowExoPlayerEngine(
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
 
     private var exoPlayer: ExoPlayer? = null
-    private var dynamicsProcessing: DynamicsProcessing? = null
-    private var fallbackEqualizer: Equalizer? = null
+    private val dspController = SeaowAudioDspController()
     private var activeAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    private var lastBusyPlaying: Boolean? = null
+    private var lastBusyBuffering: Boolean? = null
+    private var lastMediaTrackId: String? = null
+    private var lastMediaCover: String? = null
+    private var lastMediaPlaying: Boolean? = null
+    private var lastMediaBuffering: Boolean? = null
 
     @Volatile private var activeStreamUserAgent: String = DEFAULT_USER_AGENT
     @Volatile private var syncingPlayWhenReady: Boolean = false
@@ -111,8 +115,24 @@ class SeaowExoPlayerEngine(
     private val controllerListener: (SeaowPlayerSnapshot) -> Unit = { next ->
         _stateFlow.value = next
         syncSnapshotToExoPlayer(next)
-        onPlaybackBusyChanged?.invoke(next.playing, next.buffering)
-        onMediaStateChanged?.invoke(next.playing || next.buffering)
+        if (next.playing != lastBusyPlaying || next.buffering != lastBusyBuffering) {
+            lastBusyPlaying = next.playing
+            lastBusyBuffering = next.buffering
+            onPlaybackBusyChanged?.invoke(next.playing, next.buffering)
+        }
+        val mediaTrackId = next.currentTrack?.id
+        val mediaCover = next.currentTrack?.cover
+        if (mediaTrackId != lastMediaTrackId ||
+            mediaCover != lastMediaCover ||
+            next.playing != lastMediaPlaying ||
+            next.buffering != lastMediaBuffering
+        ) {
+            lastMediaTrackId = mediaTrackId
+            lastMediaCover = mediaCover
+            lastMediaPlaying = next.playing
+            lastMediaBuffering = next.buffering
+            onMediaStateChanged?.invoke(next.playing || next.buffering)
+        }
     }
 
     fun initialize(): ExoPlayer {
@@ -169,8 +189,18 @@ class SeaowExoPlayerEngine(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 30_000,
+                /* maxBufferMs = */ 90_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000
+            )
+            .build()
+
         val player = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(routingDataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -249,7 +279,7 @@ class SeaowExoPlayerEngine(
                     override fun onAudioSessionIdChanged(audioSessionId: Int) {
                         if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != activeAudioSessionId) {
                             activeAudioSessionId = audioSessionId
-                            attachDspEffects(audioSessionId, controller.snapshot.eqBands, controller.snapshot.loudnessGain)
+                            dspController.sync(audioSessionId, controller.snapshot.eqBands, controller.snapshot.loudnessGain)
                         }
                     }
                 })
@@ -351,7 +381,14 @@ class SeaowExoPlayerEngine(
         controller.removeListener(controllerListener)
         controller.onSeekRequested = null
         unregisterAudioOutputObserver()
-        releaseDspEffects()
+        dspController.release()
+        activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET
+        lastBusyPlaying = null
+        lastBusyBuffering = null
+        lastMediaTrackId = null
+        lastMediaCover = null
+        lastMediaPlaying = null
+        lastMediaBuffering = null
         exoPlayer?.release()
         exoPlayer = null
     }
@@ -417,12 +454,16 @@ class SeaowExoPlayerEngine(
             }
         }
 
-        if (activeAudioSessionId == C.AUDIO_SESSION_ID_UNSET &&
-            player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+        val sessionId = if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            activeAudioSessionId
+        } else if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             activeAudioSessionId = player.audioSessionId
-            attachDspEffects(activeAudioSessionId, state.eqBands, state.loudnessGain)
-        } else if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            applyEqGainsToAttachedDsp(state.eqBands, state.loudnessGain)
+            activeAudioSessionId
+        } else {
+            C.AUDIO_SESSION_ID_UNSET
+        }
+        if (sessionId != C.AUDIO_SESSION_ID_UNSET) {
+            dspController.sync(sessionId, state.eqBands, state.loudnessGain)
         }
     }
 
@@ -506,7 +547,9 @@ class SeaowExoPlayerEngine(
         if (track.album.isNotBlank()) {
             metadataBuilder.setAlbumTitle(track.album)
         }
-        track.cover?.takeIf { it.isNotBlank() }?.let { metadataBuilder.setArtworkUri(Uri.parse(it)) }
+        AndroidArtworkPolicy.upgradeCoverUrlHiRes(track.cover)?.let {
+            metadataBuilder.setArtworkUri(Uri.parse(it))
+        }
         val item = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(uri)
@@ -563,75 +606,6 @@ class SeaowExoPlayerEngine(
     private fun cancelPlaybackPing() {
         playbackPingJob?.cancel()
         playbackPingJob = null
-    }
-
-    private fun attachDspEffects(sessionId: Int, bands: List<FfiEqBand>, loudness: FfiLoudnessGain) {
-        releaseDspEffects()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                val config = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2, false, 0, false, 0, true, 10, true
-                ).build()
-                val dp = DynamicsProcessing(0, sessionId, config)
-                dp.enabled = true
-                dynamicsProcessing = dp
-                applyEqGainsToAttachedDsp(bands, loudness)
-                return
-            }
-        }
-        runCatching {
-            val eq = Equalizer(0, sessionId)
-            eq.enabled = true
-            fallbackEqualizer = eq
-            applyEqGainsToAttachedDsp(bands, loudness)
-        }
-    }
-
-    private fun applyEqGainsToAttachedDsp(bands: List<FfiEqBand>, loudness: FfiLoudnessGain) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val dp = dynamicsProcessing
-            if (dp != null) {
-                runCatching {
-                    for (band in bands) {
-                        val idx = band.index.toInt()
-                        if (idx in 0 until 10) {
-                            dp.setPostEqBandAllChannelsTo(
-                                idx,
-                                DynamicsProcessing.EqBand(true, band.centerHz.toFloat() * 1.414f, band.gainDb.toFloat())
-                            )
-                        }
-                    }
-                    dp.setLimiterAllChannelsTo(
-                        DynamicsProcessing.Limiter(
-                            true, loudness.limiterActive, 0, 1.5f, 60f, 10f,
-                            loudness.truePeakCeilingDb.toFloat().coerceIn(-6f, 0f),
-                            loudness.gainDb.toFloat().coerceIn(-12f, 12f)
-                        )
-                    )
-                }
-                return
-            }
-        }
-        val eq = fallbackEqualizer ?: return
-        runCatching {
-            val count = eq.numberOfBands.toInt()
-            val range = eq.bandLevelRange
-            val minMb = range.getOrNull(0)?.toInt() ?: -1200
-            val maxMb = range.getOrNull(1)?.toInt() ?: 1200
-            for (b in 0 until count) {
-                val centerHz = (eq.getCenterFreq(b.toShort()) / 1000).coerceAtLeast(1)
-                val nearest = bands.minByOrNull { kotlin.math.abs(it.centerHz.toInt() - centerHz) }
-                eq.setBandLevel(b.toShort(), (nearest?.millibels ?: 0).coerceIn(minMb, maxMb).toShort())
-            }
-        }
-    }
-
-    private fun releaseDspEffects() {
-        runCatching { dynamicsProcessing?.release() }
-        dynamicsProcessing = null
-        runCatching { fallbackEqualizer?.release() }
-        fallbackEqualizer = null
     }
 
     private fun registerAudioOutputObserver() {

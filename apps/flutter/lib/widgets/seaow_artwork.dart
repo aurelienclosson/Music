@@ -81,7 +81,12 @@ class SeaowArtwork extends StatelessWidget {
       final lastSlash = path.lastIndexOf('/');
       final prefix = lastSlash >= 0 ? path.substring(0, lastSlash + 1) : '';
       final tail = lastSlash >= 0 ? path.substring(lastSlash + 1) : path;
-      final suffix = '=w$dim-h$dim-l92-rj';
+      final isAccountAvatar =
+          path.startsWith('/a/') ||
+          path.startsWith('/a-/') ||
+          path.startsWith('/yti/') ||
+          path.startsWith('/ytc/');
+      final suffix = isAccountAvatar ? '=s$dim-c' : '=w$dim-h$dim-l92-rj';
       String updatedTail;
       if (_googleSizeSuffixPattern.hasMatch(tail)) {
         updatedTail = tail.replaceFirst(_googleSizeSuffixPattern, suffix);

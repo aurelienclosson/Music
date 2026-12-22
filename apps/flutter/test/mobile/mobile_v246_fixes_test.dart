@@ -11,11 +11,13 @@ import 'package:seaow_music/core/platform_channels.dart';
 import 'package:seaow_music/core/seaow_core_bridge.dart';
 import 'package:seaow_music/l10n/seaow_strings.dart';
 import 'package:seaow_music/mobile/mobile_now_playing_screen.dart';
+import 'package:seaow_music/mobile/mobile_settings_sections.dart';
 import 'package:seaow_music/models/player_state.dart';
 import 'package:seaow_music/models/settings.dart';
 import 'package:seaow_music/models/track.dart';
 import 'package:seaow_music/state/app_controller.dart';
 import 'package:seaow_music/theme/seaow_theme.dart';
+import 'package:seaow_music/widgets/seaow_artwork.dart';
 
 import 'mobile_test_harness.dart';
 
@@ -375,66 +377,188 @@ void main() {
       },
     );
 
-    test(
-      'SeaowCoverDiskCache persists remote covers on disk and avoids repeat HTTP fetches on cold launch',
-      () async {
+    testWidgets(
+      'SeaowCachedNetworkImageProvider decodes real PNG via Skia codec and serves cold relaunch from disk with zero repeat HTTP calls',
+      (WidgetTester tester) async {
         final tmpDir = Directory.systemTemp.createTempSync('seaow_v246_cover_');
         addTearDown(() {
           SeaowCoverDiskCache.resetForTest();
+          PaintingBinding.instance.imageCache.clear();
           if (tmpDir.existsSync()) {
             tmpDir.deleteSync(recursive: true);
           }
         });
 
-        final fakePng = Uint8List.fromList(const <int>[
+        // Minimal valid 1x1 opaque PNG (67 bytes).
+        final valid1x1Png = Uint8List.fromList(const <int>[
           0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
           0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+          0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+          0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+          0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+          0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+          0x44, 0xAE, 0x42, 0x60, 0x82,
         ]);
         var httpHits = 0;
-        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        addTearDown(() => server.close(force: true));
-        server.listen((HttpRequest req) {
-          httpHits++;
-          req.response
-            ..statusCode = HttpStatus.ok
-            ..headers.contentType = ContentType('image', 'png')
-            ..add(fakePng);
-          unawaited(req.response.close());
+
+        Future<ImageInfo> resolveProvider(
+          String url,
+          HttpClient client,
+        ) async {
+          final completer = Completer<ImageInfo>();
+          final provider = SeaowCachedNetworkImageProvider(
+            url,
+            httpClient: client,
+          );
+          final stream = provider.resolve(ImageConfiguration.empty);
+          late final ImageStreamListener listener;
+          listener = ImageStreamListener(
+            (ImageInfo info, bool _) {
+              stream.removeListener(listener);
+              if (!completer.isCompleted) {
+                completer.complete(info);
+              }
+            },
+            onError: (Object err, StackTrace? st) {
+              stream.removeListener(listener);
+              if (!completer.isCompleted) {
+                completer.completeError(err, st);
+              }
+            },
+          );
+          stream.addListener(listener);
+          return completer.future;
+        }
+
+        // Cold HTTP fetch -> real Skia decode -> writes disk cache -> cold relaunch from disk.
+        await tester.runAsync(() async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          final prevOverrides = HttpOverrides.current;
+          HttpOverrides.global = null;
+          final HttpClient realClient;
+          try {
+            realClient = HttpClient()..autoUncompress = false;
+          } finally {
+            HttpOverrides.global = prevOverrides;
+          }
+          try {
+            server.listen((HttpRequest req) {
+              httpHits++;
+              req.response
+                ..statusCode = HttpStatus.ok
+                ..headers.contentType = ContentType('image', 'png')
+                ..add(valid1x1Png);
+              unawaited(req.response.close());
+            });
+
+            final url = 'http://127.0.0.1:${server.port}/cover_hd.png';
+            SeaowCoverDiskCache.configure(tmpDir.path);
+
+            final info1 = await resolveProvider(url, realClient);
+            expect(info1.image.width, 1);
+            expect(info1.image.height, 1);
+            info1.dispose();
+            expect(httpHits, 1);
+
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            expect(SeaowCoverDiskCache.fileForUrl(url)?.existsSync(), isTrue);
+
+            // Cold relaunch: wipe RAM imageCache & re-configure disk cache -> MUST decode from disk with 0 new HTTP requests!
+            PaintingBinding.instance.imageCache.clear();
+            SeaowCoverDiskCache.resetForTest();
+            SeaowCoverDiskCache.configure(tmpDir.path);
+            final info2 = await resolveProvider(url, realClient);
+            expect(info2.image.width, 1);
+            expect(info2.image.height, 1);
+            info2.dispose();
+            expect(httpHits, 1);
+          } finally {
+            realClient.close(force: true);
+            await server.close(force: true);
+          }
+        });
+      },
+    );
+
+    test(
+      'Google and YouTube account avatar URLs upgrade with canonical =s256-c suffix instead of =w1200-h1200-l92-rj',
+      () {
+        expect(
+          SeaowArtwork.upgradeCoverUrlHiRes(
+            'https://lh3.googleusercontent.com/a/ACg8ocSampleToken=s96-c',
+            targetPx: 256,
+          ),
+          'https://lh3.googleusercontent.com/a/ACg8ocSampleToken=s256-c',
+        );
+        expect(
+          SeaowArtwork.upgradeCoverUrlHiRes(
+            'https://lh3.googleusercontent.com/a-/ALV-UjSampleToken=s96-c',
+            targetPx: 256,
+          ),
+          'https://lh3.googleusercontent.com/a-/ALV-UjSampleToken=s256-c',
+        );
+        expect(
+          SeaowArtwork.upgradeCoverUrlHiRes(
+            'https://yt3.ggpht.com/yti/ANjgSampleToken=s88-c-k-c0x00ffffff-no-rj',
+            targetPx: 256,
+          ),
+          'https://yt3.ggpht.com/yti/ANjgSampleToken=s256-c',
+        );
+        expect(
+          SeaowArtwork.upgradeCoverUrlHiRes(
+            'https://yt3.ggpht.com/ytc/AIdro_SampleToken=s88-c-k-c0x00ffffff-no-rj',
+            targetPx: 256,
+          ),
+          'https://yt3.ggpht.com/ytc/AIdro_SampleToken=s256-c',
+        );
+      },
+    );
+
+    testWidgets(
+      'About strings and MobileSettingsAboutSection show copyright once and version once without duplicates',
+      (WidgetTester tester) async {
+        final fr = SeaowStrings.of(SeaowLocale.fr);
+        final en = SeaowStrings.of(SeaowLocale.en);
+        expect(fr.aboutCopyright, contains('Seaow'));
+        expect(
+          fr.aboutLegalDisclaimer.toLowerCase(),
+          isNot(contains('© 2026 seaow')),
+        );
+        expect(en.aboutCopyright, contains('Seaow'));
+        expect(
+          en.aboutLegalDisclaimer.toLowerCase(),
+          isNot(contains('© 2026 seaow')),
+        );
+
+        configureMobileViewport(tester);
+        final h = await createMobileHarness();
+        addTearDown(() async {
+          await h.app.shutdown();
+          h.app.dispose();
+          await h.mobile.dispose();
         });
 
-        final url = 'http://127.0.0.1:${server.port}/cover_hd.png';
-        SeaowCoverDiskCache.configure(tmpDir.path);
-        final prevOverrides = HttpOverrides.current;
-        HttpOverrides.global = null;
-        final HttpClient realClient;
-        try {
-          realClient = HttpClient();
-        } finally {
-          HttpOverrides.global = prevOverrides;
-        }
-        addTearDown(() => realClient.close(force: true));
-
-        // First fetch hits local HTTP server and writes cache file.
-        final first = await SeaowCoverDiskCache.loadBytes(
-          url,
-          httpClient: realClient,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildEspressoDarkTheme(),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MobileSettingsAboutSection(
+                  controller: h.app,
+                  isStoreDistribution: false,
+                ),
+              ),
+            ),
+          ),
         );
-        expect(first, equals(fakePng));
-        expect(httpHits, 1);
+        await tester.pump(const Duration(milliseconds: 100));
 
-        // Wait briefly for fire-and-forget atomic disk write.
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        expect(SeaowCoverDiskCache.fileForUrl(url)?.existsSync(), isTrue);
-
-        // Cold relaunch: re-configure cache dir and load again -> MUST hit disk, 0 HTTP calls!
-        SeaowCoverDiskCache.resetForTest();
-        SeaowCoverDiskCache.configure(tmpDir.path);
-        final second = await SeaowCoverDiskCache.loadBytes(
-          url,
-          httpClient: realClient,
-        );
-        expect(second, equals(fakePng));
-        expect(httpHits, 1);
+        final ver = h.app.updates.currentVersion;
+        expect(find.text('v$ver'), findsOneWidget);
+        expect(find.text('Version $ver'), findsNothing);
+        expect(find.text(fr.aboutCopyright), findsOneWidget);
       },
     );
   });

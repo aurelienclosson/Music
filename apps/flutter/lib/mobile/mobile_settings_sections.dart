@@ -479,24 +479,12 @@ class MobileSettingsAboutSection extends StatelessWidget {
                   const SeaowEmblem(size: 38.0),
                   const SizedBox(width: 12.0),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          strings.aboutAppName,
-                          style: SeaowTypography.sectionTitle.copyWith(
-                            fontSize: 16.0,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 2.0),
-                        Text(
-                          strings.formatVersion(updates.currentVersion),
-                          style: SeaowTypography.timestamp.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      strings.aboutAppName,
+                      style: SeaowTypography.sectionTitle.copyWith(
+                        fontSize: 16.0,
+                        color: scheme.onSurface,
+                      ),
                     ),
                   ),
                   Container(
