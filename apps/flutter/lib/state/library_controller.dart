@@ -213,6 +213,29 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
+  void Function(List<TrackItem> entries, List<TrackItem> likedTracks)?
+  onLibraryRefreshed;
+
+  /// Hydrates cached Library entries and Liked tracks synchronously on cold
+  /// start so Library and Sidebar playlists render immediately.
+  void hydrateCachedLibrary(
+    List<TrackItem> entries,
+    List<TrackItem> likedTracks,
+  ) {
+    if (_disposed || (entries.isEmpty && likedTracks.isEmpty)) {
+      return;
+    }
+    if (_libraryEntries.isEmpty && entries.isNotEmpty) {
+      _libraryEntries = List<TrackItem>.unmodifiable(entries);
+      _onEntriesLoaded?.call(_libraryEntries);
+    }
+    if (_likedTracks.isEmpty && likedTracks.isNotEmpty) {
+      _likedTracks = List<TrackItem>.unmodifiable(likedTracks);
+      _likedIds = _likedTracks.map((t) => t.id).toSet();
+    }
+    _safeNotify();
+  }
+
   /// Refreshes library items, liked songs (`LM`), and offline downloads in parallel.
   Future<void> refreshAll() async {
     if (_isInactive) {
@@ -221,7 +244,11 @@ class LibraryController extends ChangeNotifier {
     final sessionEpoch = _sessionEpoch;
     final refreshSeq = ++_refreshSeq;
     final offlineSeq = _offlineMutationSeq;
-    _loading = true;
+    final hasCachedContent =
+        _libraryEntries.isNotEmpty || _likedTracks.isNotEmpty;
+    if (!hasCachedContent) {
+      _loading = true;
+    }
     _errorMessage = null;
     _safeNotify();
 
@@ -247,6 +274,7 @@ class LibraryController extends ChangeNotifier {
         _offlineSnapshot = results[2] as OfflineSnapshot;
       }
       _onEntriesLoaded?.call(_libraryEntries);
+      onLibraryRefreshed?.call(_libraryEntries, _likedTracks);
     } catch (error) {
       if (_isInactive ||
           sessionEpoch != _sessionEpoch ||

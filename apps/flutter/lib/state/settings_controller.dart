@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/seaow_core_bridge.dart';
@@ -26,6 +29,7 @@ class SettingsController extends ChangeNotifier {
   Future<void> Function()? onRecommendationsReset;
 
   AppSettings _settings;
+  String? _mobileStorageDir;
   List<EqPreset> _eqPresets = const <EqPreset>[];
   EqPresetId _activeEqPreset = EqPresetId.flat;
   bool _recommendationsResetDone = false;
@@ -54,10 +58,68 @@ class SettingsController extends ChangeNotifier {
     }
   }
 
-  /// Loads Desktop persisted settings and equalizer presets from the core.
-  Future<void> load() async {
+  File _mobileSettingsFile(String dir) =>
+      File('$dir${Platform.pathSeparator}mobile_settings.json');
+
+  EqPresetId _detectActiveEqPreset(List<double> bandsDb) {
+    bool matchesGains(List<double> candidate) {
+      if (candidate.length != bandsDb.length) {
+        return false;
+      }
+      for (var i = 0; i < bandsDb.length; i++) {
+        if ((bandsDb[i] - candidate[i]).abs() > 0.05) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    for (final preset in _eqPresets) {
+      if (preset.id != EqPresetId.custom && matchesGains(preset.gainsDb)) {
+        return preset.id;
+      }
+    }
+    final isFlat = bandsDb.every((double g) => g.abs() <= 0.05);
+    return isFlat ? EqPresetId.flat : EqPresetId.custom;
+  }
+
+  /// Synchronously hydrates Mobile persisted settings from `mobile_settings.json`
+  /// before the core bridge opens so theme, language, and EQ apply on frame 1.
+  void hydrateMobileSettingsSync(String dir) {
+    final clean = dir.trim();
+    if (_disposed || isDesktop || clean.isEmpty) {
+      return;
+    }
+    _mobileStorageDir = clean;
+    try {
+      final file = _mobileSettingsFile(clean);
+      if (!file.existsSync()) {
+        return;
+      }
+      final raw = file.readAsStringSync();
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<dynamic, dynamic>) {
+        final map = decoded.map<String, dynamic>(
+          (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v),
+        );
+        _settings = AppSettings.fromJson(map);
+        _bridge.setLocale(_settings.locale);
+        _activeEqPreset = _detectActiveEqPreset(_settings.audio.bandsDb);
+        _safeNotify();
+      }
+    } catch (_) {
+      // Keep safe defaults if file is missing or malformed.
+    }
+  }
+
+  /// Loads persisted settings (Desktop via core, Mobile via `mobile_settings.json`)
+  /// and equalizer presets from the core.
+  Future<void> load({String? mobileStorageDir}) async {
     if (_isInactive) {
       return;
+    }
+    if (mobileStorageDir != null && mobileStorageDir.trim().isNotEmpty) {
+      _mobileStorageDir = mobileStorageDir.trim();
     }
     try {
       _eqPresets = await _bridge.eqPresets();
@@ -78,20 +140,54 @@ class SettingsController extends ChangeNotifier {
       } catch (_) {
         // Keep safe defaults (`closeToTray: false`, Espresso Dark, French).
       }
+    } else if (_mobileStorageDir != null && _mobileStorageDir!.isNotEmpty) {
+      try {
+        final file = _mobileSettingsFile(_mobileStorageDir!);
+        if (file.existsSync()) {
+          final raw = file.readAsStringSync();
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<dynamic, dynamic> && !_isInactive) {
+            final map = decoded.map<String, dynamic>(
+              (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v),
+            );
+            _settings = AppSettings.fromJson(map);
+            _bridge.setLocale(_settings.locale);
+          }
+        }
+      } catch (_) {
+        // Keep safe defaults when mobile settings file is absent or corrupt.
+      }
     }
     if (_isInactive) {
       return;
     }
+    _activeEqPreset = _detectActiveEqPreset(_settings.audio.bandsDb);
     _loaded = true;
     _safeNotify();
   }
 
-  Future<void> _persistIfDesktop() async {
-    if (!isDesktop || _isInactive) {
+  Future<void> _persistSettings() async {
+    if (_isInactive) {
+      return;
+    }
+    if (isDesktop) {
+      try {
+        await _bridge.desktopSettingsSave(_settings);
+      } catch (_) {
+        // Saving errors are non-fatal for in-memory UI updates.
+      }
+      return;
+    }
+    final dir = _mobileStorageDir;
+    if (dir == null || dir.isEmpty) {
       return;
     }
     try {
-      await _bridge.desktopSettingsSave(_settings);
+      final target = _mobileSettingsFile(dir);
+      target.parent.createSync(recursive: true);
+      final tmp = File('${target.path}.tmp');
+      tmp.writeAsStringSync(jsonEncode(_settings.toJson()), flush: true);
+      tmp.renameSync(target.path);
     } catch (_) {
       // Saving errors are non-fatal for in-memory UI updates.
     }
@@ -103,7 +199,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(themePreference: preference);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   Future<void> setThemeFromKey(String? rawKey) {
@@ -119,7 +215,7 @@ class SettingsController extends ChangeNotifier {
     _settings = _settings.copyWith(locale: locale);
     _bridge.setLocale(locale);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
     if (_isInactive) {
       return;
     }
@@ -136,7 +232,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(density: density);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   Future<void> setSidebarWidth(int width) async {
@@ -146,7 +242,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(sidebarWidth: clamped);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   Future<void> setStreamQuality(StreamQuality quality) async {
@@ -211,7 +307,7 @@ class SettingsController extends ChangeNotifier {
   Future<void> _updateAudio(AudioSettings nextAudio) async {
     _settings = _settings.copyWith(audio: nextAudio);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
     if (_isInactive) {
       return;
     }
@@ -227,7 +323,7 @@ class SettingsController extends ChangeNotifier {
       muted: muted ?? _settings.muted,
     );
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   Future<void> setCloseToTray(bool enabled) async {
@@ -236,7 +332,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(closeToTray: enabled);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   Future<void> setLaunchAtStartup(bool enabled) async {
@@ -245,7 +341,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(launchAtStartup: enabled);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
     if (isDesktop && !_isInactive) {
       try {
         await _bridge.desktopAutostartSync(enabled);
@@ -261,7 +357,7 @@ class SettingsController extends ChangeNotifier {
     }
     _settings = _settings.copyWith(discordPresence: enabled);
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
     if (isDesktop && !enabled && !_isInactive) {
       try {
         await _bridge.desktopDiscordDisconnect();
@@ -286,7 +382,7 @@ class SettingsController extends ChangeNotifier {
           : (username ?? _settings.lastfmUsername),
     );
     _safeNotify();
-    await _persistIfDesktop();
+    await _persistSettings();
   }
 
   /// Resets recommendation signals and confirms via [recommendationsResetDone].

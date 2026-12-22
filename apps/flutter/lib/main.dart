@@ -60,6 +60,8 @@ class SeaowNoScrollbarBehavior extends MaterialScrollBehavior {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSize = 250;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
   };
@@ -76,6 +78,7 @@ void main() {
     mobilePlatform: isDesktop ? null : MethodChannelMobilePlatform(),
     desktopWindow: isDesktop ? MethodChannelDesktopWindow() : null,
     localPlatform: _connectPlatformFor(platform),
+    enableDiskCoverCache: true,
   );
   unawaited(
     controller.initialize().catchError((Object error, StackTrace stack) {

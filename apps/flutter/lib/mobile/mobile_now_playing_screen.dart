@@ -376,11 +376,11 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
                     SafeArea(
                       top: false,
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
+                        padding: EdgeInsets.fromLTRB(
                           24.0,
-                          8.0,
+                          compactHeight ? 10.0 : 12.0,
                           24.0,
-                          12.0,
+                          14.0,
                         ),
                         child: FusedNowPlayingPill(
                           activeSideTab: _activeSideTab,
@@ -569,6 +569,7 @@ class _MobileNowPlayingScreenState extends State<MobileNowPlayingScreen>
           controller: controller,
           playerState: playerState,
         ),
+        SizedBox(height: compactHeight ? 8.0 : 16.0),
       ],
     );
 

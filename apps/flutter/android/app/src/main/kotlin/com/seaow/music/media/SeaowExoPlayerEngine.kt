@@ -417,7 +417,11 @@ class SeaowExoPlayerEngine(
             }
         }
 
-        if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+        if (activeAudioSessionId == C.AUDIO_SESSION_ID_UNSET &&
+            player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            activeAudioSessionId = player.audioSessionId
+            attachDspEffects(activeAudioSessionId, state.eqBands, state.loudnessGain)
+        } else if (activeAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             applyEqGainsToAttachedDsp(state.eqBands, state.loudnessGain)
         }
     }

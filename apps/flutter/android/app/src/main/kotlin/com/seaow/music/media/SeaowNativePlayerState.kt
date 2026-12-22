@@ -394,6 +394,12 @@ class SeaowNativePlayerController(
         publish(snapshot.copy(focusMode = !snapshot.focusMode))
     }
 
+    fun setFocusMode(enabled: Boolean) {
+        if (snapshot.focusMode != enabled) {
+            publish(snapshot.copy(focusMode = enabled))
+        }
+    }
+
     fun toggleLikeTrack(trackId: String) {
         val updated = snapshot.queue.map { tr -> if (tr.id == trackId) tr.copy(isLiked = !tr.isLiked) else tr }
         publish(snapshot.copy(queue = updated))

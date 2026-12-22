@@ -26,6 +26,7 @@ class AuthController extends ChangeNotifier {
 
   Future<void> Function()? onSignedIn;
   Future<void> Function()? onSignedOut;
+  void Function(AuthSnapshot snapshot)? onAuthSnapshotResolved;
 
   AuthSnapshot _snapshot = const AuthSnapshot();
   bool _initialized = false;
@@ -56,12 +57,24 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// Hydrates a cached public display profile synchronously on cold start so
+  /// the shell renders immediately while the live session verifies in background.
+  void hydrateCachedSnapshot(AuthSnapshot cached) {
+    if (_disposed || _initialized || !cached.signedIn) {
+      return;
+    }
+    _snapshot = cached;
+    _safeNotify();
+  }
+
   /// Loads persisted authentication state and warms resolver when signed in.
   Future<void> bootstrap() async {
     if (_isInactive) {
       return;
     }
     final epoch = ++_authEpoch;
+    final previousAccountId = _snapshot.accountId;
+    final wasSignedIn = _snapshot.signedIn;
     try {
       final snapshot = await _bridge.authSnapshot();
       if (_isInactive || epoch != _authEpoch) {
@@ -69,6 +82,7 @@ class AuthController extends ChangeNotifier {
       }
       _snapshot = snapshot;
       _errorMessage = null;
+      onAuthSnapshotResolved?.call(snapshot);
     } catch (error) {
       if (!_isInactive && epoch == _authEpoch) {
         _errorMessage = ProtocolConstants.mapErrorToConsumerMessage(
@@ -83,6 +97,20 @@ class AuthController extends ChangeNotifier {
       }
     }
 
+    if (_isInactive || epoch != _authEpoch) {
+      return;
+    }
+    final switchedOrSignedOut =
+        wasSignedIn &&
+        (!_snapshot.signedIn ||
+            (previousAccountId != null &&
+                previousAccountId.isNotEmpty &&
+                _snapshot.accountId != null &&
+                _snapshot.accountId!.isNotEmpty &&
+                previousAccountId != _snapshot.accountId));
+    if (switchedOrSignedOut) {
+      await onSignedOut?.call();
+    }
     if (_snapshot.signedIn && !_isInactive && epoch == _authEpoch) {
       unawaited(_backgroundRefresh());
       await onSignedIn?.call();
@@ -178,6 +206,7 @@ class AuthController extends ChangeNotifier {
 
       if (_snapshot.signedIn) {
         _errorMessage = null;
+        onAuthSnapshotResolved?.call(_snapshot);
         unawaited(_bridge.warmResolver().catchError((_) {}));
         await onSignedIn?.call();
         return true;

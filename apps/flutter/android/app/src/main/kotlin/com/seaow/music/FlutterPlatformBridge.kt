@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.seaow.music.bridge.SeaowRuntimeHost
@@ -152,6 +153,7 @@ internal class FlutterPlatformBridge(
         audioOutputSink = null
         deeplinkSink = null
         SeaowMediaService.controller().removeListener(controllerListener)
+        applyKeepScreenOn(false)
         cancelPendingSignIn()
         cancelSleepTimerInternal(emit = false)
         deeplinkObserverJob?.cancel()
@@ -161,6 +163,18 @@ internal class FlutterPlatformBridge(
         bluetoothRouter.unregister()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        activity.runOnUiThread {
+            runCatching {
+                if (enabled && !disposed) {
+                    activity.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    activity.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -216,6 +230,12 @@ internal class FlutterPlatformBridge(
                 val enabled = args["enabled"] == true
                 val mode = FlutterChannelPayloads.parseShuffleMode(enabled, args["mode"])
                 ensureEngine().controller.setShuffleMode(mode)
+                result.success(null)
+            }
+            "playerSetFocusMode" -> {
+                val enabled = args["enabled"] == true
+                SeaowMediaService.controller().setFocusMode(enabled)
+                applyKeepScreenOn(enabled)
                 result.success(null)
             }
             "playerApplyAudioSettings" -> {

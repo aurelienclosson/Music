@@ -37,16 +37,16 @@ class MobileStoragePaths {
 @immutable
 class MobileAppInfo {
   const MobileAppInfo({
-    this.version = '2.4.5',
-    this.versionCode = 2040500,
+    this.version = '2.4.6',
+    this.versionCode = 2040600,
     this.distribution = 'direct',
     this.deviceName = '',
   });
 
   factory MobileAppInfo.fromJson(Map<String, dynamic> json) {
     return MobileAppInfo(
-      version: (json['version']?.toString() ?? '2.4.5').trim(),
-      versionCode: parseInt(json['versionCode'], fallback: 2040500),
+      version: (json['version']?.toString() ?? '2.4.6').trim(),
+      versionCode: parseInt(json['versionCode'], fallback: 2040600),
       distribution: (json['distribution']?.toString() ?? 'direct')
           .trim()
           .toLowerCase(),
@@ -111,6 +111,7 @@ abstract class MobilePlatformGateway {
   Future<void> playerSkipPrevious();
   Future<void> playerSetRepeat(RepeatMode mode);
   Future<void> playerSetShuffle({required bool enabled, ShuffleMode? mode});
+  Future<void> playerSetFocusMode(bool enabled);
   Future<void> playerApplyAudioSettings(AudioSettings settings);
   Future<PlayerStateSnapshot?> playerGetSnapshot();
   Future<void> playerSetSleepTimer({int? minutes, bool endOfTrack = false});
@@ -281,6 +282,12 @@ class MethodChannelMobilePlatform implements MobilePlatformGateway {
       if (mode != null) 'mode': mode.wireValue,
     });
   }
+
+  @override
+  Future<void> playerSetFocusMode(bool enabled) => _safeInvoke<void>(
+    'playerSetFocusMode',
+    <String, dynamic>{'enabled': enabled},
+  );
 
   @override
   Future<void> playerApplyAudioSettings(AudioSettings settings) {

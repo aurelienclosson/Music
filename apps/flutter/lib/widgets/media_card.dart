@@ -102,6 +102,7 @@ class _SeaowMediaCardState extends State<SeaowMediaCard> {
             coverUrl: widget.coverUrl,
             imageProvider: widget.imageProvider,
             bridge: widget.bridge,
+            targetPixels: 544,
             hue: widget.hue,
             seedId: widget.seedId ?? cleanTitle,
             circular: widget.isArtist,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,14 +12,10 @@ import 'platform_channels.dart';
 /// Hermetic test double for [MobilePlatformGateway].
 class FakeMobilePlatformGateway implements MobilePlatformGateway {
   FakeMobilePlatformGateway({
-    this.storagePaths = const MobileStoragePaths(
-      localDir: '/tmp/seaow_mobile_local',
-      configDir: '/tmp/seaow_mobile_config',
-      cacheDir: '/tmp/seaow_mobile_cache',
-    ),
+    MobileStoragePaths? storagePaths,
     this.appInfo = const MobileAppInfo(
-      version: '2.4.0',
-      versionCode: 2040000,
+      version: '2.4.5',
+      versionCode: 2040500,
       distribution: 'direct',
       deviceName: 'Pixel Test',
     ),
@@ -31,14 +28,32 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
         active: true,
       ),
     ],
-  });
+  }) : _ownedTempDir = storagePaths == null
+           ? Directory.systemTemp.createTempSync('seaow_fake_mobile_')
+           : null,
+       storagePaths =
+           storagePaths ??
+           const MobileStoragePaths(localDir: '', configDir: '', cacheDir: '');
 
+  final Directory? _ownedTempDir;
   final MobileStoragePaths storagePaths;
   final MobileAppInfo appInfo;
   MobileSignInResult signInResult;
   List<AudioOutputDevice> initialOutputs;
   PlayerStateSnapshot? lastSnapshot;
   UpdateState updateState = const UpdateState();
+
+  MobileStoragePaths get _effectiveStoragePaths {
+    if (_ownedTempDir == null) {
+      return storagePaths;
+    }
+    final root = _ownedTempDir.path;
+    return MobileStoragePaths(
+      localDir: '$root${Platform.pathSeparator}local',
+      configDir: '$root${Platform.pathSeparator}config',
+      cacheDir: '$root${Platform.pathSeparator}cache',
+    );
+  }
 
   final List<String> calls = <String>[];
   final List<Map<String, dynamic>> callPayloads = <Map<String, dynamic>>[];
@@ -84,6 +99,13 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
     await _updateController.close();
     await _outputsController.close();
     await _deeplinkController.close();
+    if (_ownedTempDir != null) {
+      try {
+        if (_ownedTempDir.existsSync()) {
+          _ownedTempDir.deleteSync(recursive: true);
+        }
+      } catch (_) {}
+    }
   }
 
   void _record(String method, [Map<String, dynamic>? payload]) {
@@ -107,7 +129,7 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
   @override
   Future<MobileStoragePaths> getStoragePaths() async {
     _record('getStoragePaths');
-    return storagePaths;
+    return _effectiveStoragePaths;
   }
 
   @override
@@ -207,6 +229,14 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
       'enabled': enabled,
       if (mode != null) 'mode': mode.wireValue,
     });
+  }
+
+  @override
+  Future<void> playerSetFocusMode(bool enabled) async {
+    _record('playerSetFocusMode', <String, dynamic>{'enabled': enabled});
+    if (lastSnapshot != null) {
+      emitPlayerSnapshot(lastSnapshot!.copyWith(focusMode: enabled));
+    }
   }
 
   @override

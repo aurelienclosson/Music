@@ -492,6 +492,7 @@ class PlayerController extends ChangeNotifier {
     _loadingDesktopTrack = false;
     _handledEndForEpoch = -1;
     _resetTelemetryCounters();
+    final hadFocus = _state.focusMode;
     _state = _state.copyWith(
       queue: const <TrackItem>[],
       currentIndex: -1,
@@ -499,6 +500,7 @@ class PlayerController extends ChangeNotifier {
       buffering: false,
       positionSeconds: 0.0,
       durationSeconds: 0.0,
+      focusMode: false,
       hasVideoClip: false,
       videoClipModeActive: false,
       videoClipState: const VideoClipState(),
@@ -523,6 +525,9 @@ class PlayerController extends ChangeNotifier {
     } else if (!isDesktop && _mobilePlatform != null && !_isInactive) {
       _mobileAwaitingClearConfirm = true;
       try {
+        if (hadFocus) {
+          await _mobilePlatform.playerSetFocusMode(false);
+        }
         await _mobilePlatform.playerLoadQueue(
           tracks: const <TrackItem>[],
           startIndex: 0,

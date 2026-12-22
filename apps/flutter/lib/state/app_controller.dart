@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/cover_disk_cache.dart';
 import '../core/platform_channels.dart';
 import '../core/seaow_core_bridge.dart';
+import '../core/startup_cache.dart';
 import '../l10n/seaow_strings.dart';
 import '../models/settings.dart';
 import '../models/social.dart';
@@ -30,6 +32,7 @@ class AppController extends ChangeNotifier {
     String localDeviceId = 'local_device',
     String localDeviceName = 'Device',
     ConnectPlatform? localPlatform,
+    this.enableDiskCoverCache = false,
     this._wakeupPollInterval = const Duration(milliseconds: 500),
     Duration desktopAudioPollInterval = const Duration(milliseconds: 250),
   }) {
@@ -85,6 +88,7 @@ class AppController extends ChangeNotifier {
   final bool isDesktop;
   final MobilePlatformGateway? mobilePlatform;
   final DesktopWindowGateway? desktopWindow;
+  final bool enableDiskCoverCache;
   final Duration _wakeupPollInterval;
 
   late final SettingsController settings;
@@ -96,6 +100,7 @@ class AppController extends ChangeNotifier {
   late final UpdateController updates;
 
   String? _localStorageDir;
+  StartupCacheStore? _startupCache;
   bool _initialized = false;
   bool _isSecondaryInstance = false;
   bool _isMiniMode = false;
@@ -151,9 +156,35 @@ class AppController extends ChangeNotifier {
       ]);
     };
 
+    auth.onAuthSnapshotResolved = (AuthSnapshot snap) {
+      _startupCache?.writeAuthSync(snap);
+    };
+
+    catalog.onHomeLoaded = (page, forYou) {
+      if (auth.signedIn) {
+        _startupCache?.writeHomeSync(
+          accountKey: StartupCacheStore.accountKeyFor(auth.snapshot),
+          lang: settings.locale.code,
+          homePage: page,
+          forYouNow: forYou,
+        );
+      }
+    };
+
+    library.onLibraryRefreshed = (entries, liked) {
+      if (auth.signedIn) {
+        _startupCache?.writeLibrarySync(
+          accountKey: StartupCacheStore.accountKeyFor(auth.snapshot),
+          entries: entries,
+          likedTracks: liked,
+        );
+      }
+    };
+
     library.onPlaylistOrderChanged = _savePersistedPlaylistOrder;
 
     auth.onSignedOut = () async {
+      _startupCache?.clearAllSync();
       if (_isInactive) {
         return;
       }
@@ -319,66 +350,97 @@ class AppController extends ChangeNotifier {
 
     var resolvedLocal = localDir;
     var resolvedConfig = configDir;
+    var resolvedCache = '';
 
-    if (!bridge.isOpen) {
-      if (resolvedLocal == null || resolvedConfig == null) {
-        if (isDesktop) {
-          try {
-            final paths = await bridge.desktopStoragePaths();
-            resolvedLocal ??= paths.localDir;
-            resolvedConfig ??= paths.configDir;
-          } catch (_) {
-            // Fallback handled below when paths remain empty.
-          }
-        } else if (mobilePlatform != null) {
-          final paths = await mobilePlatform!.getStoragePaths();
+    if (resolvedLocal == null || resolvedConfig == null) {
+      if (isDesktop) {
+        try {
+          final paths = await bridge.desktopStoragePaths();
           resolvedLocal ??= paths.localDir;
           resolvedConfig ??= paths.configDir;
-        }
-      }
-      if (_disposed || _shutdownComplete || bridge.isDisposed) {
-        return;
-      }
-      if (resolvedLocal != null &&
-          resolvedLocal.isNotEmpty &&
-          resolvedConfig != null &&
-          resolvedConfig.isNotEmpty) {
-        await bridge.open(localDir: resolvedLocal, configDir: resolvedConfig);
+        } catch (_) {}
+      } else if (mobilePlatform != null) {
+        final paths = await mobilePlatform!.getStoragePaths();
+        resolvedLocal ??= paths.localDir;
+        resolvedConfig ??= paths.configDir;
+        resolvedCache = paths.cacheDir;
       }
     }
     if (_disposed || _shutdownComplete || bridge.isDisposed) {
       return;
     }
-
+    if (resolvedCache.isEmpty && resolvedLocal != null && resolvedLocal.isNotEmpty) {
+      resolvedCache = '$resolvedLocal${Platform.pathSeparator}cache';
+    }
+    final mobileSettingsDir = (resolvedConfig != null && resolvedConfig.isNotEmpty)
+        ? resolvedConfig
+        : resolvedLocal;
+    if (enableDiskCoverCache && resolvedCache.isNotEmpty) {
+      SeaowCoverDiskCache.configure('$resolvedCache${Platform.pathSeparator}seaow_covers');
+    }
+    if (!isDesktop && mobileSettingsDir != null && mobileSettingsDir.isNotEmpty) {
+      settings.hydrateMobileSettingsSync(mobileSettingsDir);
+    }
     if (resolvedLocal != null && resolvedLocal.isNotEmpty) {
       _localStorageDir = resolvedLocal;
       await _loadPersistedPlaylistOrder(resolvedLocal);
     }
-
-    if (isDesktop) {
-      await _initDesktopPlatform(
-        enableBackgroundTimers: enableBackgroundTimers,
-      );
-      if (_disposed || _shutdownComplete || bridge.isDisposed) {
-        return;
+    if (resolvedCache.isNotEmpty) {
+      final cache = StartupCacheStore(resolvedCache);
+      _startupCache = cache;
+      final cachedAuth = cache.readAuthSync();
+      if (cachedAuth != null) {
+        final key = StartupCacheStore.accountKeyFor(cachedAuth);
+        auth.hydrateCachedSnapshot(cachedAuth);
+        final cachedHome = cache.readHomeSync(accountKey: key, lang: settings.locale.code);
+        if (cachedHome != null) {
+          catalog.hydrateCachedHome(cachedHome.homePage, cachedHome.forYouNow);
+        }
+        final cachedLib = cache.readLibrarySync(accountKey: key);
+        if (cachedLib != null) {
+          library.hydrateCachedLibrary(cachedLib.entries, cachedLib.likedTracks);
+        }
       }
     }
 
-    await settings.load();
+    if (!bridge.isOpen &&
+        resolvedLocal != null &&
+        resolvedLocal.isNotEmpty &&
+        resolvedConfig != null &&
+        resolvedConfig.isNotEmpty) {
+      await bridge.open(localDir: resolvedLocal, configDir: resolvedConfig);
+    }
     if (_disposed || _shutdownComplete || bridge.isDisposed) {
       return;
     }
-    if (isDesktop && !_isSecondaryInstance) {
-      player.syncPersistedVolume(
-        volume: settings.settings.volume,
-        muted: settings.settings.muted,
-      );
-    }
-    if (!_isSecondaryInstance) {
-      await auth.bootstrap();
+    if (isDesktop) {
+      await _initDesktopPlatform(enableBackgroundTimers: enableBackgroundTimers);
       if (_disposed || _shutdownComplete || bridge.isDisposed) {
         return;
       }
+    }
+
+    if (isDesktop) {
+      await settings.load();
+      if (_disposed || _shutdownComplete || bridge.isDisposed) {
+        return;
+      }
+      if (!_isSecondaryInstance) {
+        player.syncPersistedVolume(
+          volume: settings.settings.volume,
+          muted: settings.settings.muted,
+        );
+        await auth.bootstrap();
+      }
+    } else if (!_isSecondaryInstance) {
+      await Future.wait<void>(<Future<void>>[
+        settings.load(mobileStorageDir: mobileSettingsDir),
+        player.applyAudioSettings(settings.settings.audio),
+        auth.bootstrap(),
+      ]);
+    }
+    if (_disposed || _shutdownComplete || bridge.isDisposed) {
+      return;
     }
 
     _initialized = true;

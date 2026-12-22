@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/cover_disk_cache.dart';
 import '../core/seao_cover_image_provider.dart';
 import '../core/seaow_core_bridge.dart';
 import '../core/text_sanitizer.dart';
@@ -23,6 +24,7 @@ class SeaowArtwork extends StatelessWidget {
     this.size,
     this.width,
     this.height,
+    this.targetPixels,
     this.borderRadius = SeaowShapes.md,
     this.circular = false,
     this.fit = BoxFit.cover,
@@ -31,7 +33,7 @@ class SeaowArtwork extends StatelessWidget {
     this.semanticLabel,
     this.overlay,
     this.showFallbackGlyph = true,
-    this.fadeDuration = const Duration(milliseconds: 160),
+    this.fadeDuration = const Duration(milliseconds: 90),
   });
 
   static const Key fallbackSwatchKey = ValueKey<String>(
@@ -142,6 +144,7 @@ class SeaowArtwork extends StatelessWidget {
   final double? size;
   final double? width;
   final double? height;
+  final int? targetPixels;
   final double borderRadius;
   final bool circular;
   final BoxFit fit;
@@ -194,7 +197,11 @@ class SeaowArtwork extends StatelessWidget {
         uri.hasAuthority &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty) {
-      return NetworkImage(upgradeCoverUrlHiRes(trimmed, targetPx: targetPixels));
+      final upgraded = upgradeCoverUrlHiRes(trimmed, targetPx: targetPixels);
+      if (SeaowCoverDiskCache.isConfigured) {
+        return SeaowCachedNetworkImageProvider(upgraded);
+      }
+      return NetworkImage(upgraded);
     }
     return null;
   }
@@ -203,14 +210,15 @@ class SeaowArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveWidth = width ?? size;
     final effectiveHeight = height ?? size;
-    final targetPixels = _targetCoverPixels(effectiveWidth, effectiveHeight);
+    final resolvedTargetPixels =
+        targetPixels ?? _targetCoverPixels(effectiveWidth, effectiveHeight);
     final effectiveProvider = resolveImageProvider(
       coverUrl: coverUrl,
       imageProvider: imageProvider,
       bridge: bridge,
       offlineCoverLoader: offlineCoverLoader,
       offlineLoaderKey: offlineLoaderKey,
-      targetPixels: targetPixels,
+      targetPixels: resolvedTargetPixels,
     );
     final effectiveHue =
         hue ??

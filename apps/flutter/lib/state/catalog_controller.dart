@@ -168,13 +168,34 @@ class CatalogController extends ChangeNotifier {
     }
   }
 
+  void Function(CatalogPage page, List<TrackItem> forYouNow)? onHomeLoaded;
+
+  /// Hydrates cached Home shelves and recommendations synchronously on cold
+  /// start so the Home view renders immediately while live data revalidates.
+  void hydrateCachedHome(CatalogPage page, List<TrackItem> forYouNow) {
+    if (_disposed || (page.isEmpty && forYouNow.isEmpty)) {
+      return;
+    }
+    if (_homePage.isEmpty && !page.isEmpty) {
+      _homePage = page;
+      _indexPage(page);
+    }
+    if (_forYouNow.isEmpty && forYouNow.isNotEmpty) {
+      _forYouNow = List<TrackItem>.unmodifiable(forYouNow);
+    }
+    _safeNotify();
+  }
+
   /// Loads Home page and personalized "Pour vous" recommendations.
   Future<void> loadHome() async {
     if (_isInactive) {
       return;
     }
     final seq = ++_homeRequestSeq;
-    _homeLoading = true;
+    final hasCachedContent = !_homePage.isEmpty || _forYouNow.isNotEmpty;
+    if (!hasCachedContent) {
+      _homeLoading = true;
+    }
     _homeError = null;
     _safeNotify();
     try {
@@ -187,11 +208,18 @@ class CatalogController extends ChangeNotifier {
       if (_isInactive || seq != _homeRequestSeq) {
         return;
       }
-      _homePage = results[0] as CatalogPage;
-      _forYouNow = results[1] as List<TrackItem>;
+      final nextPage = results[0] as CatalogPage;
+      final nextForYou = results[1] as List<TrackItem>;
+      if (!nextPage.isEmpty || _homePage.isEmpty) {
+        _homePage = nextPage;
+      }
+      if (nextForYou.isNotEmpty || _forYouNow.isEmpty) {
+        _forYouNow = nextForYou;
+      }
       _indexPage(_homePage);
+      onHomeLoaded?.call(_homePage, _forYouNow);
     } catch (error) {
-      if (!_isInactive && seq == _homeRequestSeq) {
+      if (!_isInactive && seq == _homeRequestSeq && !hasCachedContent) {
         _homeError = ProtocolConstants.mapErrorToConsumerMessage(
           error,
           _stringsProvider(),

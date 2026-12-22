@@ -68,7 +68,7 @@ extension PlayerControllerControls on PlayerController {
           : (nextTrack?.durationSeconds.toDouble() ?? 0.0),
       repeatMode: incoming.repeatMode,
       shuffleMode: incoming.shuffleMode,
-      focusMode: incoming.focusMode,
+      focusMode: _state.focusMode,
       localOutputs: incoming.localOutputs.isNotEmpty
           ? incoming.localOutputs
           : _state.localOutputs,
@@ -111,13 +111,17 @@ extension PlayerControllerControls on PlayerController {
     _safeNotify();
   }
 
-  /// Mobile-only Focus toggle (strictly ignored on Desktop).
+  /// Mobile-only Focus toggle (strictly ignored on Desktop). Keeps screen awake
+  /// on Android via native `FLAG_KEEP_SCREEN_ON` and surfaces active synced lyric.
   void setFocusMode(bool enabled) {
     if (_disposed || isDesktop) {
       return;
     }
     _state = _state.copyWith(focusMode: enabled);
     _safeNotify();
+    if (_mobilePlatform != null && !_isInactive) {
+      unawaited(_mobilePlatform.playerSetFocusMode(enabled));
+    }
   }
 
   Future<void> _dispatchMobileQueueLoad({
