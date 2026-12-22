@@ -548,6 +548,7 @@ class MobileHomeScreen extends StatelessWidget {
         ]),
         child: CustomScrollView(
           key: const ValueKey<String>('mobile_home_scroll'),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: slivers,
         ),

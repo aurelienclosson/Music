@@ -228,6 +228,11 @@ class AppController extends ChangeNotifier {
       if (_isInactive) {
         return;
       }
+      prefetchQueueCoversForPlayer(
+        current: track,
+        queue: player.state.queue,
+        currentIndex: player.state.currentIndex,
+      );
       if (settings.settings.lastfmScrobbling) {
         await social.updateNowPlaying(track);
       }
@@ -369,6 +374,9 @@ class AppController extends ChangeNotifier {
         : resolvedLocal;
     if (enableDiskCoverCache && resolvedCache.isNotEmpty) {
       SeaowCoverDiskCache.configure('$resolvedCache${Platform.pathSeparator}seaow_covers');
+      if (enableBackgroundTimers) {
+        SeaowCoverDiskCache.warmConnections();
+      }
     }
     if (!isDesktop && mobileSettingsDir != null && mobileSettingsDir.isNotEmpty) {
       settings.hydrateMobileSettingsSync(mobileSettingsDir);

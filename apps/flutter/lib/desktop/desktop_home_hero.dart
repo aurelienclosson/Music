@@ -71,6 +71,7 @@ class DesktopHeroCard extends StatelessWidget {
                 child: SeaowArtwork(
                   coverUrl: hero?.cover,
                   bridge: controller.bridge,
+                  targetPixels: SeaowArtwork.cardBucketPx,
                   borderRadius: 0.0,
                   fit: BoxFit.cover,
                   seedId: hero?.id ?? 'home_hero',

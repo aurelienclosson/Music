@@ -233,6 +233,7 @@ class _MobileHomeHeroPagerState extends State<MobileHomeHeroPager> {
                     SeaowArtwork(
                       coverUrl: slide.item.cover,
                       bridge: widget.bridge,
+                      targetPixels: SeaowArtwork.cardBucketPx,
                       borderRadius: 0.0,
                       seedId: slide.item.id,
                       hue: slide.item.hue.toDouble(),

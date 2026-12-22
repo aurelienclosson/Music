@@ -153,20 +153,20 @@ void main() {
           SeaowArtwork.upgradeCoverUrlHiRes(
             'https://lh3.googleusercontent.com/abc123=w60-h60-l90-rj',
           ),
-          'https://lh3.googleusercontent.com/abc123=w1200-h1200-l92-rj',
+          'https://lh3.googleusercontent.com/abc123=w1200-h1200-l90-rj',
         );
         expect(
           SeaowArtwork.upgradeCoverUrlHiRes(
             'https://lh3.googleusercontent.com/abc123=w120-h120-s-l90-rj',
             targetPx: 544,
           ),
-          'https://lh3.googleusercontent.com/abc123=w544-h544-l92-rj',
+          'https://lh3.googleusercontent.com/abc123=w544-h544-l90-rj',
         );
         expect(
           SeaowArtwork.upgradeCoverUrlHiRes(
             'https://yt3.ggpht.com/artist_avatar=s120-c-k-c0x00ffffff-no-rj',
           ),
-          'https://yt3.ggpht.com/artist_avatar=w1200-h1200-l92-rj',
+          'https://yt3.ggpht.com/artist_avatar=w1200-h1200-l90-rj',
         );
         expect(
           SeaowArtwork.upgradeCoverUrlHiRes(
@@ -194,7 +194,7 @@ void main() {
                 as NetworkImage?;
         expect(
           provider?.url,
-          'https://lh3.googleusercontent.com/abc123=w1200-h1200-l92-rj',
+          'https://lh3.googleusercontent.com/abc123=w1200-h1200-l90-rj',
         );
       },
     );

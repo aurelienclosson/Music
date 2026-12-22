@@ -378,6 +378,7 @@ class _MobileCollectionDetailScreenState
           ),
           CustomScrollView(
             key: const ValueKey<String>('mobile_collection_detail_scroll'),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
             slivers: <Widget>[
               SliverToBoxAdapter(
                 child: MobileDetailFullBleedHero(

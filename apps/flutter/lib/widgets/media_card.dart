@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/cover_disk_cache.dart';
 import '../core/seaow_core_bridge.dart';
 import '../core/text_sanitizer.dart';
 import '../theme/seaow_colors.dart';
@@ -291,12 +292,22 @@ class SeaowMediaShelf extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final cleanTitle = sanitizeNullableDisplayText(title)?.trim() ?? '';
+    final viewportWidth = MediaQuery.maybeSizeOf(context)?.width ?? 420.0;
+    final visibleHeadCount = ((viewportWidth / 160.0).ceil() + 1).clamp(3, 8);
     final spaced = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         spaced.add(SizedBox(width: spacing));
       }
-      spaced.add(children[i]);
+      final item = children[i];
+      spaced.add(
+        i < visibleHeadCount
+            ? item
+            : SeaowCoverPriorityScope(
+                priority: CoverFetchPriority.normal,
+                child: item,
+              ),
+      );
     }
 
     final scroller = ScrollConfiguration(

@@ -51,7 +51,7 @@ internal object AndroidArtworkPolicy {
                 host == "ggpht.com" ||
                 host.endsWith(".ggpht.com")
             if (isGoogleCdn) {
-                val suffix = "=w$dim-h$dim-l92-rj"
+                val suffix = "=w$dim-h$dim-l90-rj"
                 val updatedPath = when {
                     googleSizeSuffixRegex.containsMatchIn(rawPath) ->
                         googleSizeSuffixRegex.replace(rawPath, suffix)

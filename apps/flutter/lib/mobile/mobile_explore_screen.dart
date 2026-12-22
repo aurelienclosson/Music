@@ -508,6 +508,7 @@ class _MobileExploreScreenState extends State<MobileExploreScreen> {
       bottom: false,
       child: CustomScrollView(
         key: const ValueKey<String>('mobile_explore_scroll'),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
         slivers: <Widget>[
           SliverToBoxAdapter(
             child: Padding(

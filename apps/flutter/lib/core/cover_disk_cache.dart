@@ -1,23 +1,35 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
-/// Persistent on-disk LRU cache and keep-alive HTTP client for remote HTTPS
-/// cover artwork so cold launches render covers from local flash in ~1-2 ms
-/// instead of re-downloading dozens of images over the network.
+import 'cover_network_pool.dart';
+
+export 'cover_network_pool.dart' show CoverFetchPriority;
+
+/// Persistent on-disk + RAM LRU cache backed by [SeaowCoverNetworkPool] so
+/// cold launches, tab switches, and transitions render covers imperceptibly
+/// (~0–2 ms local / <150 ms network).
 class SeaowCoverDiskCache {
   SeaowCoverDiskCache._();
 
-  static const int maxEntryBytes = 8 * 1024 * 1024; // 8 MiB single image cap
-  static const int maxTotalBytes = 64 * 1024 * 1024; // 64 MiB disk budget
-  static const int maxFileCount = 600;
-  static const int _evictEveryNWrites = 48;
+  static const int maxEntryBytes = SeaowCoverNetworkPool.maxEntryBytes;
+  static const int maxTotalBytes = 96 * 1024 * 1024; // 96 MiB disk budget
+  static const int maxFileCount = 1200;
+  static const int maxMemoryBytes = 24 * 1024 * 1024; // 24 MiB RAM bytes LRU
+  static const int maxMemoryEntries = 600;
+  static const int _evictEveryNWrites = 64;
+  static const Duration _touchThrottle = Duration(hours: 6);
 
   static Directory? _cacheDir;
-  static HttpClient? _sharedClient;
+  static final LinkedHashMap<String, Uint8List> _memBytes =
+      LinkedHashMap<String, Uint8List>();
+  static int _memTotalBytes = 0;
+  static final Set<String> _knownDiskKeys = <String>{};
+  static final Map<String, DateTime> _lastTouchAt = <String, DateTime>{};
   static final Map<String, Future<Uint8List>> _inFlight =
       <String, Future<Uint8List>>{};
   static int _writesSinceEvict = 0;
@@ -25,8 +37,10 @@ class SeaowCoverDiskCache {
 
   static bool get isConfigured => _cacheDir != null;
   static Directory? get cacheDirectory => _cacheDir;
+  static int get memoryCacheEntryCount => _memBytes.length;
 
-  /// Configures the on-disk cache directory (e.g. `<cacheDir>/seaow_covers`).
+  /// Configures the on-disk cache directory (e.g. `<cacheDir>/seaow_covers`)
+  /// and builds an O(1) in-memory key index of existing `.img` entries once.
   static void configure(String directoryPath) {
     final trimmed = directoryPath.trim();
     if (trimmed.isEmpty) {
@@ -38,32 +52,38 @@ class SeaowCoverDiskCache {
         dir.createSync(recursive: true);
       }
       _cacheDir = dir;
+      _knownDiskKeys.clear();
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is! File) {
+          continue;
+        }
+        final name = entity.uri.pathSegments.isNotEmpty
+            ? entity.uri.pathSegments.last
+            : entity.path.split(Platform.pathSeparator).last;
+        if (name.endsWith('.img') && name.length > 4) {
+          _knownDiskKeys.add(name.substring(0, name.length - 4));
+        }
+      }
     } catch (_) {
       // Leave unconfigured if filesystem refuses directory creation.
     }
   }
 
-  /// Clears static cache configuration (used by hermetic unit tests).
+  /// Clears static cache configuration and memory pools (used by unit tests).
   static void resetForTest() {
     _cacheDir = null;
+    SeaowCoverNetworkPool.resetForTest();
+    _memBytes.clear();
+    _memTotalBytes = 0;
+    _knownDiskKeys.clear();
+    _lastTouchAt.clear();
     _inFlight.clear();
     _writesSinceEvict = 0;
     _evictionInFlight = false;
   }
 
-  static HttpClient _httpClient() {
-    final existing = _sharedClient;
-    if (existing != null) {
-      return existing;
-    }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8)
-      ..idleTimeout = const Duration(seconds: 15)
-      ..maxConnectionsPerHost = 8
-      ..autoUncompress = false;
-    _sharedClient = client;
-    return client;
-  }
+  /// Pre-warms DNS and TLS keep-alive connections to primary cover CDNs.
+  static void warmConnections() => SeaowCoverNetworkPool.warmConnections();
 
   /// Deterministic 64-bit dual FNV-1a hex key safe for all filesystems.
   static String keyForUrl(String url) {
@@ -90,20 +110,95 @@ class SeaowCoverDiskCache {
     return File('${dir.path}${Platform.pathSeparator}${keyForUrl(url)}.img');
   }
 
-  /// Deletes any cached file for [url] (e.g. if codec decoding fails).
+  /// O(1) lookup for encoded image bytes already hot in RAM.
+  static Uint8List? getMemoryBytesSync(String url) {
+    final bytes = _memBytes.remove(url);
+    if (bytes != null) {
+      _memBytes[url] = bytes;
+    }
+    return bytes;
+  }
+
+  /// O(1) check whether encoded bytes for [url] are already hot in RAM.
+  static bool hasMemoryBytesSync(String url) => _memBytes.containsKey(url);
+
+  /// O(1) zero-syscall check whether [url] is already cached in RAM or on disk.
+  static bool hasCachedUrlSync(String url) {
+    if (_memBytes.containsKey(url)) {
+      return true;
+    }
+    if (!isConfigured) {
+      return false;
+    }
+    return _knownDiskKeys.contains(keyForUrl(url));
+  }
+
+  /// Returns the first URL from [candidates] already cached locally (preferring
+  /// RAM hits over disk hits), or `null` if none are cached.
+  static String? bestCachedUrlForCandidates(Iterable<String> candidates) {
+    String? diskFallback;
+    for (final raw in candidates) {
+      final url = raw.trim();
+      if (url.isEmpty) {
+        continue;
+      }
+      if (_memBytes.containsKey(url)) {
+        return url;
+      }
+      if (diskFallback == null &&
+          isConfigured &&
+          _knownDiskKeys.contains(keyForUrl(url))) {
+        diskFallback = url;
+      }
+    }
+    return diskFallback;
+  }
+
+  static void _putMemoryBytes(String url, Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > maxEntryBytes) {
+      return;
+    }
+    final previous = _memBytes.remove(url);
+    if (previous != null) {
+      _memTotalBytes -= previous.length;
+    }
+    _memBytes[url] = bytes;
+    _memTotalBytes += bytes.length;
+    while (_memBytes.length > maxMemoryEntries ||
+        _memTotalBytes > maxMemoryBytes) {
+      final oldestKey = _memBytes.keys.first;
+      final removed = _memBytes.remove(oldestKey);
+      if (removed != null) {
+        _memTotalBytes -= removed.length;
+      }
+    }
+  }
+
+  /// Deletes any cached RAM & disk entry for [url] (e.g. if decoding fails).
   static void invalidateUrl(String url) {
+    final removed = _memBytes.remove(url);
+    if (removed != null) {
+      _memTotalBytes -= removed.length;
+    }
+    final key = keyForUrl(url);
+    _knownDiskKeys.remove(key);
+    _lastTouchAt.remove(key);
     final file = fileForUrl(url);
     if (file != null) {
       unawaited(file.delete().catchError((_) => file));
     }
   }
 
-  /// Politely warms the local disk cache for upcoming covers in small batches
-  /// so shelves, playlists, and next tracks render with zero network wait.
+  /// Politely warms the local RAM & disk cache for upcoming covers at [priority]
+  /// (`low` by default) so shelves, playlists, moods, and next tracks render
+  /// with zero network wait and without starving visible on-screen covers.
   static void prefetchUrls(
     Iterable<String?> urls, {
-    int maxCount = 24,
+    int maxCount = 32,
     int concurrency = 3,
+    CoverFetchPriority priority = CoverFetchPriority.low,
+    bool warmImageCache = false,
+    int? decodeWidth,
   }) {
     if (!isConfigured || maxCount <= 0) {
       return;
@@ -120,8 +215,7 @@ class SeaowCoverDiskCache {
           !seen.add(u)) {
         continue;
       }
-      final existing = fileForUrl(u);
-      if (existing != null && existing.existsSync()) {
+      if (!warmImageCache && hasCachedUrlSync(u)) {
         continue;
       }
       queue.add(u);
@@ -136,7 +230,15 @@ class SeaowCoverDiskCache {
         while (cursor < queue.length && isConfigured) {
           final target = queue[cursor++];
           try {
-            await loadBytes(target);
+            if (warmImageCache) {
+              await warmUrlIntoImageCache(
+                target,
+                priority: priority,
+                decodeWidth: decodeWidth,
+              );
+            } else {
+              await loadBytes(target, priority: priority);
+            }
           } catch (_) {
             // Best-effort prefetch.
           }
@@ -145,18 +247,69 @@ class SeaowCoverDiskCache {
     }
   }
 
-  /// Loads image bytes from local disk cache first; on miss, downloads via the
-  /// pooled keep-alive [HttpClient], persists atomically, and deduplicates
-  /// concurrent loads for the same [url].
+  /// Warms [url] into both RAM/disk cache AND Flutter's GPU [ImageCache] so
+  /// the next mount paints synchronously on frame 0 (`wasSynchronouslyLoaded`).
+  static Future<void> warmUrlIntoImageCache(
+    String url, {
+    CoverFetchPriority priority = CoverFetchPriority.low,
+    int? decodeWidth,
+  }) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty ||
+        (!trimmed.startsWith('https://') && !trimmed.startsWith('http://'))) {
+      return;
+    }
+    final base = SeaowCachedNetworkImageProvider(trimmed, priority: priority);
+    final ImageProvider<Object> provider =
+        (decodeWidth != null && decodeWidth > 0)
+        ? ResizeImage(base, width: decodeWidth, policy: ResizeImagePolicy.fit)
+        : base;
+    final completer = Completer<void>();
+    final stream = provider.resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (ImageInfo info, bool _) {
+        stream.removeListener(listener);
+        info.dispose();
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+      onError: (Object _, StackTrace? _) {
+        stream.removeListener(listener);
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+    );
+    stream.addListener(listener);
+    await completer.future;
+  }
+
+  /// Loads image bytes from RAM first, then local disk cache; on miss,
+  /// schedules a priority-ordered download via [SeaowCoverNetworkPool].
   static Future<Uint8List> loadBytes(
     String url, {
+    CoverFetchPriority priority = CoverFetchPriority.high,
     HttpClient? httpClient,
   }) {
+    final memHit = getMemoryBytesSync(url);
+    if (memHit != null) {
+      return SynchronousFuture<Uint8List>(memHit);
+    }
+
+    SeaowCoverNetworkPool.promoteIfQueued(url, priority);
+
     final existing = _inFlight[url];
     if (existing != null) {
       return existing;
     }
-    final future = _loadBytesInternal(url, httpClient: httpClient);
+
+    final future = _loadBytesInternal(
+      url,
+      priority: priority,
+      httpClient: httpClient,
+    );
     _inFlight[url] = future;
     future.whenComplete(() {
       if (identical(_inFlight[url], future)) {
@@ -168,23 +321,25 @@ class SeaowCoverDiskCache {
 
   static Future<Uint8List> _loadBytesInternal(
     String url, {
+    required CoverFetchPriority priority,
     HttpClient? httpClient,
   }) async {
+    final key = keyForUrl(url);
     final file = fileForUrl(url);
-    if (file != null) {
+    if (file != null && (_knownDiskKeys.contains(key) || file.existsSync())) {
       try {
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
-          if (bytes.isNotEmpty && bytes.length <= maxEntryBytes) {
-            unawaited(
-              file.setLastModified(DateTime.now()).catchError((_) => file),
-            );
-            return bytes;
-          }
-          unawaited(file.delete().catchError((_) => file));
+        final bytes = await file.readAsBytes();
+        if (bytes.isNotEmpty && bytes.length <= maxEntryBytes) {
+          _knownDiskKeys.add(key);
+          _putMemoryBytes(url, bytes);
+          _maybeTouchDiskEntry(key, file);
+          return bytes;
         }
+        _knownDiskKeys.remove(key);
+        unawaited(file.delete().catchError((_) => file));
       } catch (_) {
-        // Fall through to network fetch on read error.
+        _knownDiskKeys.remove(key);
+        // Fall through to network fetch on disk read error.
       }
     }
 
@@ -196,29 +351,35 @@ class SeaowCoverDiskCache {
       throw StateError('Invalid cover URL');
     }
 
-    final client = httpClient ?? _httpClient();
-    final request = await client.getUrl(uri);
-    final response = await request.close();
-    if (response.statusCode != HttpStatus.ok) {
-      await response.drain<List<int>>(<int>[]);
-      throw HttpException(
-        'Cover HTTP ${response.statusCode}',
-        uri: uri,
-      );
-    }
-
-    final bytes = await consolidateHttpClientResponseBytes(response);
-    if (bytes.isEmpty || bytes.length > maxEntryBytes) {
-      throw StateError('Cover payload empty or oversized (${bytes.length} B)');
-    }
-
+    final bytes = await SeaowCoverNetworkPool.fetch(
+      url,
+      priority: priority,
+      httpClient: httpClient,
+    );
+    _putMemoryBytes(url, bytes);
     if (file != null) {
-      unawaited(_writeAtomic(file, bytes));
+      _knownDiskKeys.add(key);
+      _lastTouchAt[key] = DateTime.now();
+      unawaited(_writeAtomic(key, file, bytes));
     }
     return bytes;
   }
 
-  static Future<void> _writeAtomic(File target, Uint8List bytes) async {
+  static void _maybeTouchDiskEntry(String key, File file) {
+    final now = DateTime.now();
+    final last = _lastTouchAt[key];
+    if (last != null && now.difference(last) < _touchThrottle) {
+      return;
+    }
+    _lastTouchAt[key] = now;
+    unawaited(file.setLastModified(now).catchError((_) => file));
+  }
+
+  static Future<void> _writeAtomic(
+    String key,
+    File target,
+    Uint8List bytes,
+  ) async {
     try {
       await target.parent.create(recursive: true);
       final tmp = File(
@@ -226,13 +387,14 @@ class SeaowCoverDiskCache {
       );
       await tmp.writeAsBytes(bytes, flush: false);
       await tmp.rename(target.path);
+      _knownDiskKeys.add(key);
       _writesSinceEvict++;
       if (_writesSinceEvict >= _evictEveryNWrites && !_evictionInFlight) {
         _writesSinceEvict = 0;
         unawaited(_evictIfNeeded());
       }
     } catch (_) {
-      // Disk caching failures are non-fatal; image bytes are already decoded.
+      // Disk caching failures are non-fatal; image bytes are already in RAM.
     }
   }
 
@@ -243,7 +405,7 @@ class SeaowCoverDiskCache {
     }
     _evictionInFlight = true;
     try {
-      final entries = <({File file, int size, DateTime modified})>[];
+      final entries = <({File file, String key, int size, DateTime modified})>[];
       var totalBytes = 0;
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) {
@@ -255,9 +417,16 @@ class SeaowCoverDiskCache {
         }
         try {
           final stat = await entity.stat();
+          final name = entity.uri.pathSegments.isNotEmpty
+              ? entity.uri.pathSegments.last
+              : entity.path.split(Platform.pathSeparator).last;
+          final key = name.endsWith('.img') && name.length > 4
+              ? name.substring(0, name.length - 4)
+              : name;
           totalBytes += stat.size;
           entries.add((
             file: entity,
+            key: key,
             size: stat.size,
             modified: stat.modified,
           ));
@@ -277,6 +446,8 @@ class SeaowCoverDiskCache {
         }
         try {
           await item.file.delete();
+          _knownDiskKeys.remove(item.key);
+          _lastTouchAt.remove(item.key);
           remainingBytes -= item.size;
           remainingCount--;
         } catch (_) {}
@@ -289,18 +460,24 @@ class SeaowCoverDiskCache {
   }
 }
 
-/// Disk-cached [ImageProvider] backed by [SeaowCoverDiskCache].
+/// Disk- & RAM-cached [ImageProvider] backed by [SeaowCoverDiskCache].
+///
+/// Equality intentionally ignores [priority] so a `low`-priority prefetch and
+/// a `high`-priority visible widget share the exact same Flutter [ImageCache]
+/// entry (`wasSynchronouslyLoaded == true`).
 @immutable
 class SeaowCachedNetworkImageProvider
     extends ImageProvider<SeaowCachedNetworkImageProvider> {
   const SeaowCachedNetworkImageProvider(
     this.url, {
     this.scale = 1.0,
+    this.priority = CoverFetchPriority.high,
     this.httpClient,
   });
 
   final String url;
   final double scale;
+  final CoverFetchPriority priority;
   final HttpClient? httpClient;
 
   @override
@@ -331,10 +508,13 @@ class SeaowCachedNetworkImageProvider
     ImageDecoderCallback decode,
   ) async {
     try {
-      final bytes = await SeaowCoverDiskCache.loadBytes(
-        key.url,
-        httpClient: key.httpClient,
-      );
+      final Uint8List bytes =
+          SeaowCoverDiskCache.getMemoryBytesSync(key.url) ??
+          await SeaowCoverDiskCache.loadBytes(
+            key.url,
+            priority: key.priority,
+            httpClient: key.httpClient,
+          );
       if (bytes.isEmpty) {
         throw StateError('Empty cover image bytes for ${key.url}');
       }

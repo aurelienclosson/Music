@@ -101,6 +101,7 @@ class CatalogController extends ChangeNotifier {
   void Function(String section, CatalogPage page)? onBrowseSectionLoaded;
   CatalogPage? Function(String kind, String id)? readCachedPageDetail;
   void Function(String kind, String id, CatalogPage page)? onPageDetailLoaded;
+  void Function(SearchResults results)? onSearchLoaded;
   void Function(Iterable<String?> coverUrls)? onPrefetchCoverUrls;
 
   bool get _isInactive => _disposed || _shutdownLocked || _bridge.isDisposed;
@@ -551,6 +552,7 @@ class CatalogController extends ChangeNotifier {
       if (finalResults.top != null) {
         indexEntries(<TrackItem>[finalResults.top!]);
       }
+      onSearchLoaded?.call(finalResults);
     } catch (error) {
       if (!_isInactive && seq == _searchRequestSeq) {
         _searchError = ProtocolConstants.mapErrorToConsumerMessage(

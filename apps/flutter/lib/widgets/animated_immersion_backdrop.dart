@@ -137,7 +137,10 @@ class _SeaowAnimatedImmersionBackdropState
     if (trimmed.isEmpty) {
       return null;
     }
-    return SeaowArtwork.upgradeCoverUrlHiRes(trimmed, targetPx: 256);
+    return SeaowArtwork.upgradeCoverUrlHiRes(
+      trimmed,
+      targetPx: SeaowArtwork.thumbBucketPx,
+    );
   }
 
   void _transitionToPalette(SeaowCoverPalette next) {
@@ -169,10 +172,9 @@ class _SeaowAnimatedImmersionBackdropState
     if (SeaowCoverPaletteExtractor.getCached(key) != null) {
       return;
     }
-    final provider = SeaowArtwork.resolveImageProvider(
+    final provider = SeaowArtwork.resolvePaletteImageProvider(
       coverUrl: widget.coverUrl,
       bridge: widget.bridge,
-      targetPixels: 256,
     );
     if (provider == null) {
       return;

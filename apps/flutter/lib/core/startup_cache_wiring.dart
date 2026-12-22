@@ -1,4 +1,5 @@
 import '../models/catalog.dart';
+import '../models/track.dart';
 import '../state/auth_controller.dart';
 import '../state/catalog_controller.dart';
 import '../state/library_controller.dart';
@@ -7,9 +8,86 @@ import '../widgets/seaow_artwork.dart';
 import 'cover_disk_cache.dart';
 import 'startup_cache.dart';
 
+void _prefetchCoverUrls(
+  Iterable<String?> rawUrls, {
+  required int targetPx,
+  int maxCount = 24,
+  CoverFetchPriority priority = CoverFetchPriority.low,
+  bool warmImageCache = false,
+  int? decodeWidth,
+}) {
+  if (!SeaowCoverDiskCache.isConfigured) {
+    return;
+  }
+  final upgraded = rawUrls
+      .where((u) => u != null && u.trim().isNotEmpty)
+      .map((u) => SeaowArtwork.upgradeCoverUrlHiRes(u!, targetPx: targetPx));
+  SeaowCoverDiskCache.prefetchUrls(
+    upgraded,
+    maxCount: maxCount,
+    concurrency: 3,
+    priority: priority,
+    warmImageCache: warmImageCache,
+    decodeWidth: decodeWidth,
+  );
+}
+
+void _prefetchCatalogPageCovers(
+  CatalogPage page, {
+  List<TrackItem> extraTracks = const <TrackItem>[],
+  bool includeHeaderHiRes = false,
+  bool warmTopCards = false,
+}) {
+  if (!SeaowCoverDiskCache.isConfigured) {
+    return;
+  }
+  if (includeHeaderHiRes) {
+    final headerCover = page.header?.cover?.trim() ?? '';
+    if (headerCover.isNotEmpty) {
+      _prefetchCoverUrls(
+        <String>[headerCover],
+        targetPx: SeaowArtwork.heroBucketPx,
+        maxCount: 1,
+        priority: CoverFetchPriority.normal,
+      );
+    }
+  }
+  final shelfCovers = <String?>[
+    for (final shelf in page.shelves.take(4))
+      ...shelf.entries.take(8).map((TrackItem e) => e.cover),
+  ];
+  if (shelfCovers.isNotEmpty) {
+    if (warmTopCards) {
+      _prefetchCoverUrls(
+        shelfCovers.take(8),
+        targetPx: SeaowArtwork.cardBucketPx,
+        maxCount: 8,
+        warmImageCache: true,
+        decodeWidth: SeaowArtwork.cardBucketPx,
+      );
+    }
+    _prefetchCoverUrls(
+      shelfCovers,
+      targetPx: SeaowArtwork.cardBucketPx,
+      maxCount: 28,
+    );
+  }
+  final trackCovers = <String?>[
+    ...extraTracks.take(12).map((TrackItem t) => t.cover),
+    ...page.tracks.take(20).map((TrackItem t) => t.cover),
+  ];
+  if (trackCovers.isNotEmpty) {
+    _prefetchCoverUrls(
+      trackCovers,
+      targetPx: SeaowArtwork.thumbBucketPx,
+      maxCount: 24,
+    );
+  }
+}
+
 /// Wires [StartupCacheStore] and [SeaowCoverDiskCache] into [CatalogController],
 /// [AuthController], and [LibraryController] for 0ms SWR hydration across cold
-/// launches, moods, Explore sections, and Playlist/Album/Artist details.
+/// launches, moods, Explore sections, Search, Library, and Detail pages.
 void bindStartupCacheToControllers({
   required StartupCacheStore? Function() cacheProvider,
   required AuthController auth,
@@ -26,6 +104,17 @@ void bindStartupCacheToControllers({
 
   auth.onAuthSnapshotResolved = (snap) {
     cacheProvider()?.writeAuthSync(snap);
+    final avatar = snap.avatarUrl?.trim() ?? '';
+    if (avatar.isNotEmpty) {
+      _prefetchCoverUrls(
+        <String>[avatar],
+        targetPx: 256,
+        maxCount: 1,
+        priority: CoverFetchPriority.normal,
+        warmImageCache: true,
+        decodeWidth: 192,
+      );
+    }
   };
 
   catalog.onHomeLoaded = (page, forYou) {
@@ -38,6 +127,7 @@ void bindStartupCacheToControllers({
         forYouNow: forYou,
       );
     }
+    _prefetchCatalogPageCovers(page, extraTracks: forYou, warmTopCards: true);
   };
 
   catalog.readCachedBrowseSection = (String section) {
@@ -60,6 +150,7 @@ void bindStartupCacheToControllers({
         page: page,
       );
     }
+    _prefetchCatalogPageCovers(page);
   };
 
   catalog.readCachedPageDetail = (String kind, String id) {
@@ -82,13 +173,44 @@ void bindStartupCacheToControllers({
         page: page,
       );
     }
+    _prefetchCatalogPageCovers(page, includeHeaderHiRes: true);
+  };
+
+  catalog.onSearchLoaded = (SearchResults results) {
+    if (!SeaowCoverDiskCache.isConfigured) {
+      return;
+    }
+    final cardCovers = <String?>[
+      results.top?.cover,
+      for (final item in results.entries.take(14))
+        if (!item.isPlayable) item.cover,
+    ];
+    final trackCovers = <String?>[
+      for (final item in results.entries.take(14))
+        if (item.isPlayable) item.cover,
+    ];
+    if (cardCovers.isNotEmpty) {
+      _prefetchCoverUrls(
+        cardCovers,
+        targetPx: SeaowArtwork.cardBucketPx,
+        maxCount: 12,
+      );
+    }
+    if (trackCovers.isNotEmpty) {
+      _prefetchCoverUrls(
+        trackCovers,
+        targetPx: SeaowArtwork.thumbBucketPx,
+        maxCount: 14,
+      );
+    }
   };
 
   catalog.onPrefetchCoverUrls = (Iterable<String?> rawUrls) {
-    final upgraded = rawUrls
-        .where((u) => u != null && u.trim().isNotEmpty)
-        .map((u) => SeaowArtwork.upgradeCoverUrlHiRes(u!, targetPx: 544));
-    SeaowCoverDiskCache.prefetchUrls(upgraded, maxCount: 28, concurrency: 3);
+    _prefetchCoverUrls(
+      rawUrls,
+      targetPx: SeaowArtwork.cardBucketPx,
+      maxCount: 28,
+    );
   };
 
   library.onLibraryRefreshed = (entries, liked) {
@@ -100,11 +222,24 @@ void bindStartupCacheToControllers({
         likedTracks: liked,
       );
     }
+    _prefetchCoverUrls(
+      entries.take(16).map((TrackItem e) => e.cover),
+      targetPx: SeaowArtwork.cardBucketPx,
+      maxCount: 16,
+      warmImageCache: true,
+      decodeWidth: SeaowArtwork.cardBucketPx,
+    );
+    _prefetchCoverUrls(
+      liked.take(18).map((TrackItem t) => t.cover),
+      targetPx: SeaowArtwork.thumbBucketPx,
+      maxCount: 18,
+    );
   };
 }
 
 /// Synchronously hydrates Auth, Home, Explore, HomeMoods, and Library from
-/// [cache] before the native bridge opens so frame 1 is already populated.
+/// [cache] before the native bridge opens so frame 1 is already populated,
+/// and warms locally cached covers into RAM/GPU [ImageCache].
 void hydrateStartupCacheSync({
   required StartupCacheStore cache,
   required AuthController auth,
@@ -123,6 +258,11 @@ void hydrateStartupCacheSync({
   final cachedHome = cache.readHomeSync(accountKey: key, lang: lang);
   if (cachedHome != null) {
     catalog.hydrateCachedHome(cachedHome.homePage, cachedHome.forYouNow);
+    _prefetchCatalogPageCovers(
+      cachedHome.homePage,
+      extraTracks: cachedHome.forYouNow,
+      warmTopCards: true,
+    );
   }
   for (final section in const <String>[
     'explore',
@@ -145,5 +285,75 @@ void hydrateStartupCacheSync({
   final cachedLib = cache.readLibrarySync(accountKey: key);
   if (cachedLib != null) {
     library.hydrateCachedLibrary(cachedLib.entries, cachedLib.likedTracks);
+    _prefetchCoverUrls(
+      cachedLib.entries.take(10).map((TrackItem e) => e.cover),
+      targetPx: SeaowArtwork.cardBucketPx,
+      maxCount: 10,
+      warmImageCache: true,
+      decodeWidth: SeaowArtwork.cardBucketPx,
+    );
   }
+  final avatar = cachedAuth.avatarUrl?.trim() ?? '';
+  if (avatar.isNotEmpty) {
+    _prefetchCoverUrls(
+      <String>[avatar],
+      targetPx: 256,
+      maxCount: 1,
+      warmImageCache: true,
+      decodeWidth: 192,
+    );
+  }
+}
+
+/// Prefetches the active track's full-bleed HD cover (`1200px`) plus adjacent
+/// queue tracks (`next 3` and `prev 1`) so expanding Now Playing or swiping
+/// between tracks renders artwork at 0 ms with zero blank placeholder flash.
+void prefetchQueueCoversForPlayer({
+  required TrackItem current,
+  required List<TrackItem> queue,
+  required int currentIndex,
+}) {
+  if (!SeaowCoverDiskCache.isConfigured) {
+    return;
+  }
+  final activeCover = current.cover?.trim() ?? '';
+  if (activeCover.isNotEmpty) {
+    _prefetchCoverUrls(
+      <String>[activeCover],
+      targetPx: SeaowArtwork.heroBucketPx,
+      maxCount: 1,
+      priority: CoverFetchPriority.normal,
+      warmImageCache: true,
+      decodeWidth: 1080,
+    );
+  }
+  if (queue.isEmpty) {
+    return;
+  }
+  final adjacent = <String?>[];
+  final safeIdx = currentIndex.clamp(0, queue.length - 1);
+  for (var offset = 1; offset <= 3; offset++) {
+    final nextIdx = safeIdx + offset;
+    if (nextIdx < queue.length) {
+      adjacent.add(queue[nextIdx].cover);
+    }
+  }
+  if (safeIdx > 0) {
+    adjacent.add(queue[safeIdx - 1].cover);
+  }
+  if (adjacent.isEmpty) {
+    return;
+  }
+  _prefetchCoverUrls(
+    adjacent,
+    targetPx: SeaowArtwork.cardBucketPx,
+    maxCount: 4,
+    warmImageCache: true,
+    decodeWidth: SeaowArtwork.cardBucketPx,
+  );
+  _prefetchCoverUrls(
+    adjacent.take(2),
+    targetPx: SeaowArtwork.heroBucketPx,
+    maxCount: 2,
+  );
 }

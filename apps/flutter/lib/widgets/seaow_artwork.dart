@@ -10,9 +10,34 @@ import '../core/wire_keys.dart';
 import '../theme/contrast_scrim.dart';
 import '../theme/seaow_shapes.dart';
 
+/// Ambient inherited priority scope allowing horizontal shelves to keep
+/// visible head cards at [CoverFetchPriority.high] while deferring offscreen
+/// tail cards to [CoverFetchPriority.normal] without altering layout geometry.
+class SeaowCoverPriorityScope extends InheritedWidget {
+  const SeaowCoverPriorityScope({
+    super.key,
+    required this.priority,
+    required super.child,
+  });
+
+  final CoverFetchPriority priority;
+
+  static CoverFetchPriority maybeOf(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<SeaowCoverPriorityScope>();
+    return scope?.priority ?? CoverFetchPriority.high;
+  }
+
+  @override
+  bool updateShouldNotify(covariant SeaowCoverPriorityScope oldWidget) {
+    return oldWidget.priority != priority;
+  }
+}
+
 /// Pure GPU-rounded artwork surface supporting HTTPS covers, RAM-decoded
 /// offline references via [SeaoCoverImageProvider], injectable test
-/// [ImageProvider]s, and warm tonal Espresso/Crema fallbacks.
+/// [ImageProvider]s, instant progressive previews, and warm tonal Espresso/Crema
+/// fallbacks.
 class SeaowArtwork extends StatelessWidget {
   const SeaowArtwork({
     super.key,
@@ -25,6 +50,7 @@ class SeaowArtwork extends StatelessWidget {
     this.width,
     this.height,
     this.targetPixels,
+    this.priority,
     this.borderRadius = SeaowShapes.md,
     this.circular = false,
     this.fit = BoxFit.cover,
@@ -33,12 +59,17 @@ class SeaowArtwork extends StatelessWidget {
     this.semanticLabel,
     this.overlay,
     this.showFallbackGlyph = true,
-    this.fadeDuration = const Duration(milliseconds: 90),
+    this.fadeDuration = const Duration(milliseconds: 60),
   });
 
   static const Key fallbackSwatchKey = ValueKey<String>(
     'artwork_fallback_swatch',
   );
+
+  /// Canonical Google FIFE / YouTube Music edge-cached pixel buckets.
+  static const int thumbBucketPx = 226;
+  static const int cardBucketPx = 544;
+  static const int heroBucketPx = 1200;
 
   static final RegExp _offlineHexHashPattern = RegExp(r'^[0-9a-fA-F]{16,64}$');
   static final RegExp _googleSizeSuffixPattern = RegExp(
@@ -59,10 +90,19 @@ class SeaowArtwork extends StatelessWidget {
     return h == 'ytimg.com' || h.endsWith('.ytimg.com');
   }
 
+  static bool _isGoogleAccountAvatarPath(String path) {
+    return path.startsWith('/a/') ||
+        path.startsWith('/a-/') ||
+        path.startsWith('/yti/') ||
+        path.startsWith('/ytc/');
+  }
+
   /// Upgrades Google (`googleusercontent.com`, `ggpht.com`) and YouTube
   /// (`ytimg.com`) low-res thumbnail URLs (`=w60-h60`, `=w120-h120`, `=s120`,
-  /// `default.jpg`, `mqdefault.jpg`) to crisp high-resolution artwork.
-  static String upgradeCoverUrlHiRes(String url, {int targetPx = 1200}) {
+  /// `default.jpg`, `mqdefault.jpg`) to YouTube Music's canonical CDN
+  /// edge-cached high-resolution suffixes (`=w226-h226-l90-rj`,
+  /// `=w544-h544-l90-rj`, `=w1200-h1200-l90-rj`, or `=s256-c` for avatars).
+  static String upgradeCoverUrlHiRes(String url, {int targetPx = heroBucketPx}) {
     final trimmed = url.trim();
     if (trimmed.isEmpty) {
       return trimmed;
@@ -75,18 +115,14 @@ class SeaowArtwork extends StatelessWidget {
         uri.userInfo.isNotEmpty) {
       return trimmed;
     }
-    final dim = targetPx.clamp(256, 1200);
+    final dim = targetPx.clamp(thumbBucketPx, heroBucketPx);
     if (_isGoogleArtworkHost(uri.host)) {
       final path = uri.path;
       final lastSlash = path.lastIndexOf('/');
       final prefix = lastSlash >= 0 ? path.substring(0, lastSlash + 1) : '';
       final tail = lastSlash >= 0 ? path.substring(lastSlash + 1) : path;
-      final isAccountAvatar =
-          path.startsWith('/a/') ||
-          path.startsWith('/a-/') ||
-          path.startsWith('/yti/') ||
-          path.startsWith('/ytc/');
-      final suffix = isAccountAvatar ? '=s$dim-c' : '=w$dim-h$dim-l92-rj';
+      final isAccountAvatar = _isGoogleAccountAvatarPath(path);
+      final suffix = isAccountAvatar ? '=s$dim-c' : '=w$dim-h$dim-l90-rj';
       String updatedTail;
       if (_googleSizeSuffixPattern.hasMatch(tail)) {
         updatedTail = tail.replaceFirst(_googleSizeSuffixPattern, suffix);
@@ -132,13 +168,126 @@ class SeaowArtwork extends StatelessWidget {
     } else {
       maxDim = width ?? height;
     }
-    if (maxDim == null || maxDim > 200.0) {
-      return 1200;
+    if (maxDim == null || maxDim > 220.0) {
+      return heroBucketPx;
     }
     if (maxDim > 72.0) {
-      return 544;
+      return cardBucketPx;
     }
-    return 256;
+    return thumbBucketPx;
+  }
+
+  static int _quantizeDecodeWidth({
+    required double? maxLogicalDim,
+    required double devicePixelRatio,
+    required int targetPixels,
+  }) {
+    final dpr = devicePixelRatio.clamp(1.0, 3.5);
+    if (maxLogicalDim != null && maxLogicalDim.isFinite && maxLogicalDim > 0) {
+      final needed = (maxLogicalDim * dpr).ceil();
+      if (needed <= 226) {
+        return 192;
+      }
+      if (needed <= 580) {
+        return cardBucketPx;
+      }
+      return 1080;
+    }
+    if (targetPixels <= thumbBucketPx) {
+      return 192;
+    }
+    if (targetPixels <= cardBucketPx) {
+      return cardBucketPx;
+    }
+    return 1080;
+  }
+
+  /// Resolves the best HTTPS URL for [trimmedUrl] at [targetPixels], reusing
+  /// any equal-or-higher cached resolution already in RAM or on disk so
+  /// track rows, mini-players, and cards never re-download the same artwork.
+  static String resolveOptimalCachedUrl(
+    String trimmedUrl, {
+    required int targetPixels,
+  }) {
+    final upgraded = upgradeCoverUrlHiRes(trimmedUrl, targetPx: targetPixels);
+    if (!SeaowCoverDiskCache.isConfigured) {
+      return upgraded;
+    }
+    if (SeaowCoverDiskCache.hasCachedUrlSync(upgraded)) {
+      return upgraded;
+    }
+    if (targetPixels <= thumbBucketPx) {
+      final url544 = upgradeCoverUrlHiRes(trimmedUrl, targetPx: cardBucketPx);
+      final url1200 = upgradeCoverUrlHiRes(trimmedUrl, targetPx: heroBucketPx);
+      return SeaowCoverDiskCache.bestCachedUrlForCandidates(<String>[
+            url544,
+            url1200,
+            trimmedUrl,
+          ]) ??
+          upgraded;
+    }
+    if (targetPixels <= cardBucketPx) {
+      final url1200 = upgradeCoverUrlHiRes(trimmedUrl, targetPx: heroBucketPx);
+      if (SeaowCoverDiskCache.hasCachedUrlSync(url1200)) {
+        return url1200;
+      }
+    }
+    return upgraded;
+  }
+
+  /// Resolves an already-cached lower-resolution preview URL (`544px` / `226px`)
+  /// when a full-bleed `1200px` cover is not yet cached locally, enabling 0 ms
+  /// instant progressive reveal on Now Playing and Detail Hero transitions.
+  static String? resolveInstantPreviewUrl(
+    String trimmedUrl, {
+    required int targetPixels,
+  }) {
+    if (targetPixels <= cardBucketPx || !SeaowCoverDiskCache.isConfigured) {
+      return null;
+    }
+    final targetUrl = upgradeCoverUrlHiRes(trimmedUrl, targetPx: targetPixels);
+    if (SeaowCoverDiskCache.hasCachedUrlSync(targetUrl)) {
+      return null;
+    }
+    final url544 = upgradeCoverUrlHiRes(trimmedUrl, targetPx: cardBucketPx);
+    final url226 = upgradeCoverUrlHiRes(trimmedUrl, targetPx: thumbBucketPx);
+    final cached = SeaowCoverDiskCache.bestCachedUrlForCandidates(<String>[
+      url544,
+      url226,
+      trimmedUrl,
+    ]);
+    if (cached == null || cached == targetUrl) {
+      return null;
+    }
+    return cached;
+  }
+
+  /// Resolves a provider for atmospheric palette extraction, reusing any
+  /// already-cached resolution first so backdrops trigger zero redundant
+  /// network requests and share the decoded Flutter [ImageCache] entry.
+  static ImageProvider<Object>? resolvePaletteImageProvider({
+    String? coverUrl,
+    SeaowCoreBridge? bridge,
+  }) {
+    final trimmed = coverUrl?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    final base = resolveImageProvider(
+      coverUrl: trimmed,
+      bridge: bridge,
+      targetPixels: thumbBucketPx,
+      priority: CoverFetchPriority.high,
+    );
+    if (base == null) {
+      return null;
+    }
+    if (base is SeaowCachedNetworkImageProvider) {
+      final url544 = upgradeCoverUrlHiRes(trimmed, targetPx: cardBucketPx);
+      final decodePx = base.url == url544 ? cardBucketPx : 192;
+      return ResizeImage.resizeIfNeeded(decodePx, null, base);
+    }
+    return base;
   }
 
   final String? coverUrl;
@@ -150,6 +299,7 @@ class SeaowArtwork extends StatelessWidget {
   final double? width;
   final double? height;
   final int? targetPixels;
+  final CoverFetchPriority? priority;
   final double borderRadius;
   final bool circular;
   final BoxFit fit;
@@ -167,7 +317,8 @@ class SeaowArtwork extends StatelessWidget {
     SeaowCoreBridge? bridge,
     OfflineCoverLoader? offlineCoverLoader,
     Object? offlineLoaderKey,
-    int targetPixels = 1200,
+    int targetPixels = heroBucketPx,
+    CoverFetchPriority priority = CoverFetchPriority.high,
   }) {
     if (imageProvider != null) {
       return imageProvider;
@@ -200,13 +351,19 @@ class SeaowArtwork extends StatelessWidget {
     if (uri != null &&
         uri.scheme == 'https' &&
         uri.hasAuthority &&
-        uri.host.isNotEmpty &&
+        uri.host.isEmpty == false &&
         uri.userInfo.isEmpty) {
-      final upgraded = upgradeCoverUrlHiRes(trimmed, targetPx: targetPixels);
+      final resolvedUrl = resolveOptimalCachedUrl(
+        trimmed,
+        targetPixels: targetPixels,
+      );
       if (SeaowCoverDiskCache.isConfigured) {
-        return SeaowCachedNetworkImageProvider(upgraded);
+        return SeaowCachedNetworkImageProvider(
+          resolvedUrl,
+          priority: priority,
+        );
       }
-      return NetworkImage(upgraded);
+      return NetworkImage(resolvedUrl);
     }
     return null;
   }
@@ -215,16 +372,69 @@ class SeaowArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveWidth = width ?? size;
     final effectiveHeight = height ?? size;
+    final double? maxDim;
+    if (effectiveWidth != null && effectiveHeight != null) {
+      maxDim = math.max(effectiveWidth, effectiveHeight);
+    } else {
+      maxDim = effectiveWidth ?? effectiveHeight;
+    }
     final resolvedTargetPixels =
         targetPixels ?? _targetCoverPixels(effectiveWidth, effectiveHeight);
-    final effectiveProvider = resolveImageProvider(
+    final effectivePriority =
+        priority ?? SeaowCoverPriorityScope.maybeOf(context);
+    final baseProvider = resolveImageProvider(
       coverUrl: coverUrl,
       imageProvider: imageProvider,
       bridge: bridge,
       offlineCoverLoader: offlineCoverLoader,
       offlineLoaderKey: offlineLoaderKey,
       targetPixels: resolvedTargetPixels,
+      priority: effectivePriority,
     );
+
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodePx = _quantizeDecodeWidth(
+      maxLogicalDim: maxDim,
+      devicePixelRatio: dpr,
+      targetPixels: resolvedTargetPixels,
+    );
+    final ImageProvider<Object>? effectiveProvider;
+    var isMemoryHot = false;
+    if (baseProvider == null) {
+      effectiveProvider = null;
+    } else if (imageProvider != null ||
+        baseProvider is SeaoCoverImageProvider) {
+      effectiveProvider = baseProvider;
+    } else {
+      if (baseProvider is SeaowCachedNetworkImageProvider) {
+        isMemoryHot = SeaowCoverDiskCache.hasMemoryBytesSync(baseProvider.url);
+      }
+      effectiveProvider = ResizeImage.resizeIfNeeded(
+        decodePx,
+        null,
+        baseProvider,
+      );
+    }
+
+    ImageProvider<Object>? previewProvider;
+    final trimmedRaw = coverUrl?.trim() ?? '';
+    if (imageProvider == null && trimmedRaw.isNotEmpty) {
+      final previewUrl = resolveInstantPreviewUrl(
+        trimmedRaw,
+        targetPixels: resolvedTargetPixels,
+      );
+      if (previewUrl != null) {
+        previewProvider = ResizeImage.resizeIfNeeded(
+          cardBucketPx,
+          null,
+          SeaowCachedNetworkImageProvider(
+            previewUrl,
+            priority: CoverFetchPriority.high,
+          ),
+        );
+      }
+    }
+
     final effectiveHue =
         hue ??
         (seedId != null && seedId!.isNotEmpty
@@ -250,6 +460,14 @@ class SeaowArtwork extends StatelessWidget {
           hue: effectiveHue,
           showGlyph: shouldShowGlyph,
         ),
+        if (previewProvider != null)
+          Image(
+            image: previewProvider,
+            fit: fit,
+            filterQuality: FilterQuality.medium,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
         if (effectiveProvider != null)
           Image(
             image: effectiveProvider,
@@ -263,7 +481,9 @@ class SeaowArtwork extends StatelessWidget {
                   int? frame,
                   bool wasSynchronouslyLoaded,
                 ) {
-                  if (wasSynchronouslyLoaded || fadeDuration == Duration.zero) {
+                  if (wasSynchronouslyLoaded ||
+                      isMemoryHot ||
+                      fadeDuration == Duration.zero) {
                     return child;
                   }
                   return AnimatedOpacity(

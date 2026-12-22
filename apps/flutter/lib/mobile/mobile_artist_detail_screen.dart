@@ -169,6 +169,7 @@ class _MobileArtistDetailScreenState extends State<MobileArtistDetailScreen> {
           ),
           CustomScrollView(
             key: const ValueKey<String>('mobile_artist_detail_scroll'),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
             slivers: <Widget>[
               SliverToBoxAdapter(
                 child: MobileDetailFullBleedHero(

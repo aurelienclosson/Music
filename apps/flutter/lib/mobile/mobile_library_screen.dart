@@ -212,6 +212,7 @@ class MobileLibraryScreen extends StatelessWidget {
     final tileWidth = _computeTileWidth(context);
     return GridView.builder(
       key: ValueKey<String>('mobile_lib_grid_${tab.name}'),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16.0, 8.0, 16.0, bottomContentPadding),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -263,6 +264,7 @@ class MobileLibraryScreen extends StatelessWidget {
     }
     return ListView.builder(
       key: const ValueKey<String>('mobile_lib_songs_list'),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.only(top: 6.0, bottom: bottomContentPadding),
       itemCount: songs.length,

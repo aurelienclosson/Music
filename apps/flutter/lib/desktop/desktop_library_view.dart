@@ -306,6 +306,7 @@ class DesktopLibraryView extends StatelessWidget {
       builder: (BuildContext context, BoxConstraints gridBox) {
         return GridView.builder(
           key: const ValueKey<String>('desktop_library_grid'),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
           padding: const EdgeInsets.only(bottom: 28.0),
           gridDelegate: buildDesktopMediaCardGridDelegate(
             context: context,
@@ -426,6 +427,7 @@ class DesktopLibraryView extends StatelessWidget {
         const SizedBox(height: 6.0),
         Expanded(
           child: ListView.separated(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(900.0),
             padding: const EdgeInsets.only(bottom: 28.0),
             itemCount: tracks.length,
             separatorBuilder: (_, _) => const SizedBox(height: 2.0),

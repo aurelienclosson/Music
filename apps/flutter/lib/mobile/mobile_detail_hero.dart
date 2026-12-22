@@ -90,17 +90,19 @@ class _MobileDetailRadialAuraState extends State<MobileDetailRadialAura> {
       _extractedColor = null;
       return;
     }
-    final key = SeaowArtwork.upgradeCoverUrlHiRes(raw, targetPx: 256);
+    final key = SeaowArtwork.upgradeCoverUrlHiRes(
+      raw,
+      targetPx: SeaowArtwork.thumbBucketPx,
+    );
     _activeKey = key;
     final cached = SeaowCoverPaletteExtractor.getCached(key);
     if (cached != null) {
       _extractedColor = cached.vibrantColor;
       return;
     }
-    final provider = SeaowArtwork.resolveImageProvider(
+    final provider = SeaowArtwork.resolvePaletteImageProvider(
       coverUrl: raw,
       bridge: widget.bridge,
-      targetPixels: 256,
     );
     if (provider == null) return;
     unawaited(
