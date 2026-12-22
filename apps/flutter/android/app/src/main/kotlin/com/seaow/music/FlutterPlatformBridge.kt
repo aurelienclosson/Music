@@ -229,7 +229,9 @@ internal class FlutterPlatformBridge(
             "playerSetShuffle" -> {
                 val enabled = args["enabled"] == true
                 val mode = FlutterChannelPayloads.parseShuffleMode(enabled, args["mode"])
-                ensureEngine().controller.setShuffleMode(mode)
+                val syncedQueue = args["queue"]?.let { FlutterChannelPayloads.parseTracks(it) }?.takeIf { it.isNotEmpty() }
+                val syncedIndex = (args["currentIndex"] as? Number)?.toInt()
+                ensureEngine().controller.setShuffleMode(mode, syncedQueue, syncedIndex)
                 result.success(null)
             }
             "playerSetFocusMode" -> {
@@ -454,7 +456,10 @@ internal class FlutterPlatformBridge(
         if (qualityRaw != null) {
             engine.controller.setStreamQuality(FlutterChannelPayloads.parseStreamQuality(qualityRaw))
         }
-        engine.controller.setQueue(tracks, startIndex, autoPlay = autoPlay)
+        val shuffleMode = args["shuffleMode"]?.let { raw ->
+            FlutterChannelPayloads.parseShuffleMode(raw.toString().lowercase() != "off", raw)
+        }
+        engine.controller.setQueue(tracks, startIndex, autoPlay = autoPlay, shuffleMode = shuffleMode)
         result.success(null)
     }
 

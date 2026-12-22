@@ -37,16 +37,16 @@ class MobileStoragePaths {
 @immutable
 class MobileAppInfo {
   const MobileAppInfo({
-    this.version = '2.4.9',
-    this.versionCode = 2040900,
+    this.version = '2.4.10',
+    this.versionCode = 2041000,
     this.distribution = 'direct',
     this.deviceName = '',
   });
 
   factory MobileAppInfo.fromJson(Map<String, dynamic> json) {
     return MobileAppInfo(
-      version: (json['version']?.toString() ?? '2.4.9').trim(),
-      versionCode: parseInt(json['versionCode'], fallback: 2040900),
+      version: (json['version']?.toString() ?? '2.4.10').trim(),
+      versionCode: parseInt(json['versionCode'], fallback: 2041000),
       distribution: (json['distribution']?.toString() ?? 'direct')
           .trim()
           .toLowerCase(),
@@ -103,6 +103,7 @@ abstract class MobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   });
   Future<void> playerPlay();
   Future<void> playerPause();
@@ -110,7 +111,12 @@ abstract class MobilePlatformGateway {
   Future<void> playerSkipNext();
   Future<void> playerSkipPrevious();
   Future<void> playerSetRepeat(RepeatMode mode);
-  Future<void> playerSetShuffle({required bool enabled, ShuffleMode? mode});
+  Future<void> playerSetShuffle({
+    required bool enabled,
+    ShuffleMode? mode,
+    List<TrackItem>? queue,
+    int? currentIndex,
+  });
   Future<void> playerSetFocusMode(bool enabled);
   Future<void> playerApplyAudioSettings(AudioSettings settings);
   Future<PlayerStateSnapshot?> playerGetSnapshot();
@@ -240,6 +246,7 @@ class MethodChannelMobilePlatform implements MobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   }) async {
     await _safeInvoke<void>('playerLoadQueue', <String, dynamic>{
       'tracks': tracks
@@ -248,6 +255,7 @@ class MethodChannelMobilePlatform implements MobilePlatformGateway {
       'startIndex': startIndex,
       'autoPlay': autoPlay,
       'quality': quality.wireValue,
+      if (shuffleMode != null) 'shuffleMode': shuffleMode.wireValue,
     });
   }
 
@@ -276,10 +284,20 @@ class MethodChannelMobilePlatform implements MobilePlatformGateway {
   );
 
   @override
-  Future<void> playerSetShuffle({required bool enabled, ShuffleMode? mode}) {
+  Future<void> playerSetShuffle({
+    required bool enabled,
+    ShuffleMode? mode,
+    List<TrackItem>? queue,
+    int? currentIndex,
+  }) {
     return _safeInvoke<void>('playerSetShuffle', <String, dynamic>{
       'enabled': enabled,
       if (mode != null) 'mode': mode.wireValue,
+      if (queue != null)
+        'queue': queue
+            .map((TrackItem t) => t.toMobilePlayerJson())
+            .toList(growable: false),
+      'currentIndex': ?currentIndex,
     });
   }
 

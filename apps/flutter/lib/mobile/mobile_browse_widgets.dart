@@ -299,7 +299,7 @@ class MobileBrowseActions {
   final Set<String> knownInPlaylistIds;
   final Set<String> downloadedCollectionIds;
   final VoidCallback onOpenSettings;
-  final void Function(List<TrackItem> tracks, int startIndex, {bool shuffle})
+  final void Function(List<TrackItem> tracks, int startIndex, {bool? shuffle})
   onPlayTracks;
   final void Function(String kind, String id, {bool shuffle}) onPlayCollection;
   final void Function(

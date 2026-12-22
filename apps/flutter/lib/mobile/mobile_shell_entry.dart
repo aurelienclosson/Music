@@ -543,7 +543,7 @@ class _MobileShellState extends State<MobileShell> {
             knownInPlaylistIds: _knownInPlaylistIds,
             downloadedCollectionIds: downloadedCollectionIds,
             onOpenSettings: _triggerSettings,
-            onPlayTracks: (List<TrackItem> t, int i, {bool shuffle = false}) =>
+            onPlayTracks: (List<TrackItem> t, int i, {bool? shuffle}) =>
                 unawaited(playMobileTracks(controller, t, i, shuffle: shuffle)),
             onPlayCollection: (String k, String id, {bool shuffle = false}) =>
                 unawaited(playMobileCollectionById(controller, k, id, shuffle: shuffle)),

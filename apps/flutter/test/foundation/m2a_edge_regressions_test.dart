@@ -57,6 +57,7 @@ class _GatedMobile extends FakeMobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   }) async {
     calls.add('playerLoadQueue');
     callPayloads.add(<String, dynamic>{'count': tracks.length, 'autoPlay': autoPlay});

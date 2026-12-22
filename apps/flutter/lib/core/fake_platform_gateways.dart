@@ -158,21 +158,27 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   }) async {
     _record('playerLoadQueue', <String, dynamic>{
       'count': tracks.length,
       'startIndex': startIndex,
       'autoPlay': autoPlay,
       'quality': quality.wireValue,
+      if (shuffleMode != null) 'shuffleMode': shuffleMode.wireValue,
     });
     final clamped = tracks.isEmpty ? -1 : startIndex.clamp(0, tracks.length - 1);
     final current = clamped >= 0 ? tracks[clamped] : null;
+    final prev = lastSnapshot;
     emitPlayerSnapshot(
       PlayerStateSnapshot(
         queue: tracks,
         currentIndex: clamped,
         playing: autoPlay && current != null,
         durationSeconds: (current?.durationSeconds ?? 0).toDouble(),
+        repeatMode: prev?.repeatMode ?? RepeatMode.off,
+        shuffleMode: shuffleMode ?? prev?.shuffleMode ?? ShuffleMode.off,
+        focusMode: prev?.focusMode ?? false,
         localOutputs: initialOutputs,
         hasVideoClip: current?.hasVideoClip ?? false,
       ),
@@ -224,11 +230,26 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
   Future<void> playerSetShuffle({
     required bool enabled,
     ShuffleMode? mode,
+    List<TrackItem>? queue,
+    int? currentIndex,
   }) async {
     _record('playerSetShuffle', <String, dynamic>{
       'enabled': enabled,
       if (mode != null) 'mode': mode.wireValue,
+      if (queue != null) 'queueLength': queue.length,
+      'currentIndex': ?currentIndex,
     });
+    if (lastSnapshot != null) {
+      final effectiveMode =
+          mode ?? (enabled ? ShuffleMode.shuffle : ShuffleMode.off);
+      emitPlayerSnapshot(
+        lastSnapshot!.copyWith(
+          shuffleMode: effectiveMode,
+          queue: queue,
+          currentIndex: currentIndex,
+        ),
+      );
+    }
   }
 
   @override

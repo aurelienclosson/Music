@@ -421,7 +421,7 @@ class SeaowExoPlayerEngine(
                 if (state.playing || !current.offlineSeaoPath.isNullOrBlank() || !current.streamUrl.isNullOrBlank()) {
                     resolveAndPrepareTrack(current, forceResolve = false)
                 }
-            }
+            } else if (state.playing) { scheduleNextTrackPrefetch(current.id) }
         } else {
             activeTrackIdLoadingOrLoaded = null
             resolveJob?.cancel()

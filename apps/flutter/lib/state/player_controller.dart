@@ -11,6 +11,7 @@ import '../models/settings.dart';
 import '../models/social.dart';
 import '../models/track.dart';
 import 'player_helpers.dart';
+import 'queue_shuffle.dart';
 
 part 'player_controller_engine.dart';
 part 'player_controller_mobile.dart';
@@ -53,6 +54,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> Function(int volume, bool muted)? onVolumeChanged;
 
   PlayerStateSnapshot _state = const PlayerStateSnapshot();
+  List<TrackItem> _unshuffledQueue = const <TrackItem>[];
   StreamSubscription<PlayerStateSnapshot>? _mobilePlayerSub;
   StreamSubscription<List<AudioOutputDevice>>? _mobileOutputsSub;
 
@@ -139,10 +141,15 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// Loads a queue of tracks starting at [startIndex] and optionally starts playback.
+  /// When [shuffle] is `true` activates shuffle and randomizes all tracks; when
+  /// `false` disables shuffle for sequential order; when `null` preserves the
+  /// current [ShuffleMode] (keeping `tracks[startIndex]` active at index 0 and
+  /// shuffling all remaining tracks when shuffle is already on).
   Future<void> loadQueue(
     List<TrackItem> tracks, {
     int startIndex = 0,
     bool autoPlay = true,
+    bool? shuffle,
   }) async {
     if (_isInactive) {
       return;
@@ -160,14 +167,35 @@ class PlayerController extends ChangeNotifier {
       }
     }
 
+    final previousMode = _state.shuffleMode;
+    final effectiveMode = shuffle == true
+        ? ShuffleMode.shuffle
+        : shuffle == false
+        ? ShuffleMode.off
+        : previousMode;
+    _unshuffledQueue = List<TrackItem>.unmodifiable(tracks);
+
+    final List<TrackItem> effectiveQueue;
+    final int effectiveIndex;
+    if (effectiveMode == ShuffleMode.shuffle && tracks.length > 1) {
+      effectiveQueue = shuffle == true
+          ? shuffleAllTracks(tracks)
+          : shuffleKeepingAnchorAtZero(tracks, anchorIndex: clamped);
+      effectiveIndex = 0;
+    } else {
+      effectiveQueue = _unshuffledQueue;
+      effectiveIndex = clamped;
+    }
+
     final supersededTrackId = _state.currentTrack?.id ?? previous?.id;
-    final target = tracks[clamped];
+    final target = effectiveQueue[effectiveIndex];
     _queueMutationEpoch++;
     _videoClipRequestSeq++;
     _resetTelemetryCounters();
     _state = _state.copyWith(
-      queue: List<TrackItem>.unmodifiable(tracks),
-      currentIndex: clamped,
+      queue: effectiveQueue,
+      currentIndex: effectiveIndex,
+      shuffleMode: effectiveMode,
       playing: autoPlay,
       buffering: autoPlay,
       positionSeconds: 0.0,
@@ -181,11 +209,12 @@ class PlayerController extends ChangeNotifier {
 
     if (!isDesktop && _mobilePlatform != null) {
       await _dispatchMobileQueueLoad(
-        tracks: tracks,
-        startIndex: clamped,
+        tracks: effectiveQueue,
+        startIndex: effectiveIndex,
         target: target,
         autoPlay: autoPlay,
         supersededTrackId: supersededTrackId,
+        shuffleMode: effectiveMode,
       );
     } else if (isDesktop) {
       await _startDesktopTrack(target, autoPlay: autoPlay, useCrossfade: false);
@@ -313,8 +342,16 @@ class PlayerController extends ChangeNotifier {
     }
 
     var nextIndex = _state.currentIndex + 1;
+    List<TrackItem>? reshuffledQueue;
     if (nextIndex >= _state.queue.length) {
       if (_state.repeatMode == RepeatMode.all || userInitiated) {
+        if (_state.shuffleMode == ShuffleMode.shuffle &&
+            _state.queue.length > 1) {
+          reshuffledQueue = shuffleAllTracks(
+            _state.queue,
+            avoidFirstId: previous?.id,
+          );
+        }
         nextIndex = 0;
       } else {
         await pause();
@@ -328,6 +365,7 @@ class PlayerController extends ChangeNotifier {
       nextIndex,
       autoPlay: true,
       useCrossfade: shouldCrossfade,
+      updatedQueue: reshuffledQueue,
     );
   }
 
@@ -383,16 +421,19 @@ class PlayerController extends ChangeNotifier {
     int index, {
     required bool autoPlay,
     required bool useCrossfade,
+    List<TrackItem>? updatedQueue,
   }) async {
-    if (_isInactive || index < 0 || index >= _state.queue.length) {
+    final activeQueue = updatedQueue ?? _state.queue;
+    if (_isInactive || index < 0 || index >= activeQueue.length) {
       return;
     }
     final supersededTrackId = _state.currentTrack?.id;
-    final target = _state.queue[index];
+    final target = activeQueue[index];
     _queueMutationEpoch++;
     _videoClipRequestSeq++;
     _resetTelemetryCounters();
     _state = _state.copyWith(
+      queue: activeQueue,
       currentIndex: index,
       playing: autoPlay,
       buffering: autoPlay,
@@ -407,7 +448,7 @@ class PlayerController extends ChangeNotifier {
 
     if (!isDesktop && _mobilePlatform != null) {
       await _dispatchMobileQueueLoad(
-        tracks: _state.queue,
+        tracks: activeQueue,
         startIndex: index,
         target: target,
         autoPlay: autoPlay,
@@ -491,6 +532,7 @@ class PlayerController extends ChangeNotifier {
     _dartSupersededMobileEmpty = false;
     _loadingDesktopTrack = false;
     _handledEndForEpoch = -1;
+    _unshuffledQueue = const <TrackItem>[];
     _resetTelemetryCounters();
     final hadFocus = _state.focusMode;
     _state = _state.copyWith(
@@ -557,17 +599,7 @@ class PlayerController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    _state = _state.copyWith(shuffleMode: mode);
-    _safeNotify();
-    if (!isDesktop && _mobilePlatform != null) {
-      await _mobilePlatform.playerSetShuffle(
-        enabled: mode != ShuffleMode.off,
-        mode: mode,
-      );
-    }
-    if (mode == ShuffleMode.smart) {
-      await _rerankUpcomingQueue();
-    }
+    await _applyShuffleModeChange(mode);
   }
 
   Future<void> toggleShuffle() {

@@ -178,6 +178,8 @@ class SeaowNativePlayerController(
     /** Invoked whenever Connect emits a wire command envelope to be sent over the live WebSocket. */
     var onConnectCommandReady: ((String) -> Unit)? = null
 
+    private var unshuffledQueue: List<NativePlayerTrack> = emptyList()
+
     var snapshot: SeaowPlayerSnapshot = buildInitialSnapshot()
         private set
 
@@ -207,19 +209,20 @@ class SeaowNativePlayerController(
 
     // --- Queue & Transport Controls ---
 
-    fun setQueue(tracks: List<NativePlayerTrack>, startIndex: Int = 0, autoPlay: Boolean = true) {
+    fun setQueue(
+        tracks: List<NativePlayerTrack>,
+        startIndex: Int = 0,
+        autoPlay: Boolean = true,
+        shuffleMode: NativeShuffleMode? = null
+    ) {
+        val effectiveShuffle = shuffleMode ?: snapshot.shuffleMode
         if (tracks.isEmpty()) {
-            publish(
-                snapshot.copy(
-                    queue = emptyList(),
-                    currentIndex = 0,
-                    playing = false,
-                    buffering = false,
-                    positionSeconds = 0.0,
-                    durationSeconds = 0.0
-                )
-            )
+            unshuffledQueue = emptyList()
+            publish(snapshot.copy(queue = emptyList(), currentIndex = 0, playing = false, buffering = false, positionSeconds = 0.0, durationSeconds = 0.0, shuffleMode = effectiveShuffle))
             return
+        }
+        if (effectiveShuffle == NativeShuffleMode.OFF || !SeaowQueueShuffle.hasSameTrackMultiset(unshuffledQueue, tracks)) {
+            unshuffledQueue = tracks.toList()
         }
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         val active = tracks[safeIdx]
@@ -230,22 +233,29 @@ class SeaowNativePlayerController(
                 playing = autoPlay && !snapshot.isRemoteConnectActive,
                 buffering = autoPlay && !snapshot.isRemoteConnectActive,
                 positionSeconds = 0.0,
-                durationSeconds = active.durationSeconds.coerceAtLeast(0).toDouble()
+                durationSeconds = active.durationSeconds.coerceAtLeast(0).toDouble(),
+                shuffleMode = effectiveShuffle
             )
         )
     }
 
-    fun playTrackAt(index: Int, completedNaturally: Boolean = false) {
-        if (index !in snapshot.queue.indices) return
+    fun playTrackAt(
+        index: Int,
+        completedNaturally: Boolean = false,
+        updatedQueue: List<NativePlayerTrack>? = null
+    ) {
+        val targetQueue = updatedQueue ?: snapshot.queue
+        if (index !in targetQueue.indices) return
         val prevTrack = snapshot.currentTrack
         val prevPos = snapshot.positionSeconds
-        val isSameTrack = prevTrack != null && index == snapshot.currentIndex
+        val isSameTrack = updatedQueue == null && prevTrack != null && index == snapshot.currentIndex
         if (prevTrack != null && (prevPos > 0.5 || completedNaturally)) {
             onTrackTransition?.invoke(prevTrack, prevPos, completedNaturally, isSameTrack)
         }
-        val active = snapshot.queue[index]
+        val active = targetQueue[index]
         publish(
             snapshot.copy(
+                queue = targetQueue,
                 currentIndex = index,
                 playing = !snapshot.isRemoteConnectActive,
                 buffering = !snapshot.isRemoteConnectActive && !isSameTrack,
@@ -323,7 +333,12 @@ class SeaowNativePlayerController(
         if (nextIdx < q.size) {
             playTrackAt(nextIdx, completedNaturally = autoTriggered)
         } else if (snapshot.repeatMode == NativeRepeatMode.ALL || !autoTriggered) {
-            playTrackAt(0, completedNaturally = autoTriggered)
+            val reshuffled = if (snapshot.shuffleMode == NativeShuffleMode.STANDARD && q.size > 1) {
+                SeaowQueueShuffle.shuffleAll(q, avoidFirstId = snapshot.currentTrack?.id)
+            } else {
+                null
+            }
+            playTrackAt(0, completedNaturally = autoTriggered, updatedQueue = reshuffled)
         } else {
             snapshot.currentTrack?.let { onTrackTransition?.invoke(it, snapshot.durationSeconds, true, false) }
             publish(snapshot.copy(playing = false, positionSeconds = snapshot.durationSeconds))
@@ -383,11 +398,33 @@ class SeaowNativePlayerController(
     }
 
     fun cycleShuffleMode() {
-        publish(snapshot.copy(shuffleMode = snapshot.shuffleMode.next()))
+        setShuffleMode(snapshot.shuffleMode.next())
     }
 
-    fun setShuffleMode(mode: NativeShuffleMode) {
-        if (snapshot.shuffleMode != mode) publish(snapshot.copy(shuffleMode = mode))
+    fun setShuffleMode(
+        mode: NativeShuffleMode,
+        syncedQueue: List<NativePlayerTrack>? = null,
+        syncedCurrentIndex: Int? = null
+    ) {
+        val prevMode = snapshot.shuffleMode
+        if (syncedQueue != null && syncedQueue.isNotEmpty()) {
+            if (prevMode == NativeShuffleMode.OFF && mode != NativeShuffleMode.OFF && unshuffledQueue.isEmpty()) {
+                unshuffledQueue = snapshot.queue.toList()
+            }
+            val safeIdx = (syncedCurrentIndex ?: 0).coerceIn(0, syncedQueue.lastIndex)
+            publish(snapshot.copy(queue = syncedQueue, currentIndex = safeIdx, shuffleMode = mode))
+            return
+        }
+        if (mode == NativeShuffleMode.STANDARD && prevMode != NativeShuffleMode.STANDARD && snapshot.queue.size > 1) {
+            if (unshuffledQueue.isEmpty()) unshuffledQueue = snapshot.queue.toList()
+            val shuffled = SeaowQueueShuffle.shuffleKeepingAnchorAtZero(snapshot.queue, snapshot.currentIndex)
+            publish(snapshot.copy(queue = shuffled, currentIndex = 0, shuffleMode = mode))
+        } else if (mode == NativeShuffleMode.OFF && prevMode != NativeShuffleMode.OFF && unshuffledQueue.isNotEmpty() && snapshot.queue.size > 1) {
+            val (restored, idx) = SeaowQueueShuffle.restoreUnshuffled(unshuffledQueue, snapshot.queue, snapshot.currentIndex)
+            publish(snapshot.copy(queue = restored, currentIndex = idx, shuffleMode = mode))
+        } else if (prevMode != mode) {
+            publish(snapshot.copy(shuffleMode = mode))
+        }
     }
 
     fun toggleFocusMode() {
@@ -465,12 +502,8 @@ class SeaowNativePlayerController(
 
     fun setCrossfade(enabled: Boolean, seconds: Int = snapshot.audioSettings.crossfadeSeconds.toInt()) {
         val clampedSec = seconds.coerceIn(1, 12).toUInt()
-        publish(
-            recomputeDsp(
-                snapshot.copy(audioSettings = snapshot.audioSettings.copy(crossfade = enabled, crossfadeSeconds = clampedSec)),
-                snapshot.activePresetId
-            )
-        )
+        val updated = snapshot.copy(audioSettings = snapshot.audioSettings.copy(crossfade = enabled, crossfadeSeconds = clampedSec))
+        publish(recomputeDsp(updated, snapshot.activePresetId))
     }
 
     fun setStreamQuality(quality: FfiStreamQuality) {
@@ -493,12 +526,7 @@ class SeaowNativePlayerController(
         val bandsForClamp = if (sanitized.bandsDb.isEmpty()) List(10) { 0.0 } else sanitized.bandsDb
         val eqBands = coreBridge.ffiClampEqBands(bandsForClamp)
         val loudness = coreBridge.ffiCalculateLoudnessGain(null, null, bandsForClamp, sanitized.normalize)
-        return state.copy(
-            audioSettings = sanitized.copy(bandsDb = bandsForClamp),
-            eqBands = eqBands,
-            loudnessGain = loudness,
-            activePresetId = presetId
-        )
+        return state.copy(audioSettings = sanitized.copy(bandsDb = bandsForClamp), eqBands = eqBands, loudnessGain = loudness, activePresetId = presetId)
     }
 
     // --- Audio Output Routing (`SORTIE AUDIO` vs `AUTRES APPAREILS`) ---
@@ -550,14 +578,7 @@ class SeaowNativePlayerController(
         )
         val wireJson = coreBridge.ffiSerializeConnectCommandJson(envelope)
         val updatedRemotes = snapshot.remoteDevices.map { it.copy(active = it.deviceId == remote.deviceId) }
-        publish(
-            snapshot.copy(
-                playing = false,
-                remoteDevices = updatedRemotes,
-                activeRemoteDeviceId = remote.deviceId,
-                lastConnectCommandJson = wireJson
-            )
-        )
+        publish(snapshot.copy(playing = false, remoteDevices = updatedRemotes, activeRemoteDeviceId = remote.deviceId, lastConnectCommandJson = wireJson))
         onConnectCommandReady?.invoke(wireJson)
         return wireJson
     }

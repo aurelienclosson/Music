@@ -48,6 +48,7 @@ class _AsyncLoadMobileGateway extends FakeMobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   }) async {
     final gate = loadQueueGate;
     if (gate != null) {

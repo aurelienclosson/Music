@@ -285,13 +285,12 @@ class _DesktopCollectionDetail extends StatelessWidget {
                         onPressed: tracks.isEmpty
                             ? null
                             : () {
-                                final shuffled = List<TrackItem>.from(tracks)
-                                  ..shuffle();
                                 unawaited(
                                   player.loadQueue(
-                                    shuffled,
+                                    tracks,
                                     startIndex: 0,
                                     autoPlay: true,
+                                    shuffle: true,
                                   ),
                                 );
                               },
@@ -310,6 +309,7 @@ class _DesktopCollectionDetail extends StatelessWidget {
                                       tracks,
                                       startIndex: 0,
                                       autoPlay: true,
+                                      shuffle: false,
                                     ),
                                   );
                                 },

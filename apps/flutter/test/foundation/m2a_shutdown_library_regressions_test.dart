@@ -22,6 +22,7 @@ class _DeferredEmitMobileGateway extends FakeMobilePlatformGateway {
     required int startIndex,
     bool autoPlay = true,
     StreamQuality quality = StreamQuality.high,
+    ShuffleMode? shuffleMode,
   }) async {
     calls.add('playerLoadQueue');
   }

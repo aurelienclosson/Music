@@ -88,8 +88,8 @@ android {
         applicationId = "com.seaow.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2_040_900
-        versionName = "2.4.9"
+        versionCode = 2_041_000
+        versionName = "2.4.10"
 
         vectorDrawables {
             useSupportLibrary = true

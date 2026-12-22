@@ -1,6 +1,6 @@
 [package]
 name = "seaowdesktop"
-version = "2.4.9"
+version = "2.4.10"
 description = "Seaow Music Tier B Native Single-Process Desktop Application"
 authors = ["Seaow"]
 edition = "2021"

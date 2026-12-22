@@ -130,6 +130,7 @@ extension PlayerControllerControls on PlayerController {
     required TrackItem target,
     required bool autoPlay,
     String? supersededTrackId,
+    ShuffleMode? shuffleMode,
   }) async {
     final platform = _mobilePlatform;
     if (platform == null || _isInactive) {
@@ -151,6 +152,7 @@ extension PlayerControllerControls on PlayerController {
         startIndex: startIndex,
         autoPlay: autoPlay,
         quality: _settingsProvider().audio.quality,
+        shuffleMode: shuffleMode,
       );
     } finally {
       if (switchSeq == _mobileSwitchSeq) {
@@ -228,6 +230,68 @@ extension PlayerControllerControls on PlayerController {
         ),
       );
       _safeNotify();
+    }
+  }
+
+  Future<void> _applyShuffleModeChange(ShuffleMode mode) async {
+    final prevMode = _state.shuffleMode;
+    List<TrackItem>? syncedQueue;
+    int? syncedIndex;
+
+    if (mode == ShuffleMode.shuffle &&
+        prevMode != ShuffleMode.shuffle &&
+        _state.queue.length > 1 &&
+        _state.currentIndex >= 0 &&
+        _state.currentIndex < _state.queue.length) {
+      if (_unshuffledQueue.isEmpty) {
+        _unshuffledQueue = List<TrackItem>.unmodifiable(_state.queue);
+      }
+      final shuffled = shuffleKeepingAnchorAtZero(
+        _state.queue,
+        anchorIndex: _state.currentIndex,
+      );
+      _queueMutationEpoch++;
+      _state = _state.copyWith(
+        queue: shuffled,
+        currentIndex: 0,
+        shuffleMode: mode,
+      );
+      syncedQueue = shuffled;
+      syncedIndex = 0;
+    } else if (mode == ShuffleMode.off &&
+        prevMode != ShuffleMode.off &&
+        _unshuffledQueue.isNotEmpty &&
+        _state.queue.length > 1 &&
+        _state.currentIndex >= 0 &&
+        _state.currentIndex < _state.queue.length) {
+      final restored = restoreUnshuffledOrder(
+        unshuffled: _unshuffledQueue,
+        currentQueue: _state.queue,
+        currentIndex: _state.currentIndex,
+      );
+      _queueMutationEpoch++;
+      _state = _state.copyWith(
+        queue: restored.queue,
+        currentIndex: restored.currentIndex,
+        shuffleMode: mode,
+      );
+      syncedQueue = restored.queue;
+      syncedIndex = restored.currentIndex;
+    } else {
+      _state = _state.copyWith(shuffleMode: mode);
+    }
+    _safeNotify();
+
+    if (!isDesktop && _mobilePlatform != null) {
+      await _mobilePlatform.playerSetShuffle(
+        enabled: mode != ShuffleMode.off,
+        mode: mode,
+        queue: syncedQueue,
+        currentIndex: syncedIndex,
+      );
+    }
+    if (mode == ShuffleMode.smart) {
+      await _rerankUpcomingQueue();
     }
   }
 

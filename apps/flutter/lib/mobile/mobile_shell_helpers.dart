@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/text_sanitizer.dart';
 import '../models/catalog.dart';
-import '../models/player_state.dart';
 import '../models/social.dart';
 import '../models/track.dart';
 import '../state/app_controller.dart';
@@ -110,25 +109,23 @@ String resolveMobileCollectionDisplayTitle(
   );
 }
 
-/// Plays a track queue with optional shuffle ordering.
+/// Plays a track queue with optional explicit shuffle override (`true` = turn
+/// shuffle on and randomize all tracks, `false` = sequential playback, `null` =
+/// preserve active shuffle mode while starting with `tracks[startIndex]`).
 Future<void> playMobileTracks(
   AppController controller,
   List<TrackItem> tracks,
   int startIndex, {
-  bool shuffle = false,
+  bool? shuffle,
 }) async {
   if (tracks.isEmpty) {
     return;
   }
-  final queue = shuffle ? (List<TrackItem>.from(tracks)..shuffle()) : tracks;
-  final targetMode = shuffle ? ShuffleMode.shuffle : ShuffleMode.off;
-  if (controller.player.state.shuffleMode != targetMode) {
-    await controller.player.setShuffleMode(targetMode);
-  }
   await controller.player.loadQueue(
-    queue,
-    startIndex: shuffle ? 0 : startIndex.clamp(0, tracks.length - 1),
+    tracks,
+    startIndex: startIndex.clamp(0, tracks.length - 1),
     autoPlay: true,
+    shuffle: shuffle,
   );
 }
 

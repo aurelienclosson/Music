@@ -280,9 +280,10 @@ Future<void> playDesktopCollectionItem({
   if (tracks.isEmpty) {
     return;
   }
-  final queue = List<TrackItem>.from(tracks);
-  if (shuffle) {
-    queue.shuffle();
-  }
-  await controller.player.loadQueue(queue, startIndex: 0, autoPlay: true);
+  await controller.player.loadQueue(
+    tracks,
+    startIndex: 0,
+    autoPlay: true,
+    shuffle: shuffle,
+  );
 }
