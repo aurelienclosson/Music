@@ -218,12 +218,8 @@ impl YtmClient {
         }
 
         if page.shelves.is_empty() && page.tracks.is_empty() {
-            if let Err(err) = pl_res {
-                return Err(err);
-            }
-            if let Err(err) = tr_res {
-                return Err(err);
-            }
+            pl_res?;
+            tr_res?;
         }
         Ok(page)
     }
