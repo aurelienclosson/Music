@@ -48,3 +48,13 @@ node --test tools/desktop/tests/native_packaging.test.mjs tools/desktop/tests/fl
 node --test tools/android/tests/*.test.cjs
 pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test
 ```
+
+---
+
+## 5. SSH Host `workspace`
+
+- **Session identity**: Full Stack Engineer sessions run as user `lyra` on the `workspace` SSH Host.
+- **Permissions & boundaries**: No `sudo`, no `docker`, and no infrastructure secrets (no NetBird, GCP, DNS, signing keys, or production SSH credentials). Never attempt to escalate privileges or read other users' home directories.
+- **Directories & build caches**: Repository checkout lives in `~/work/Music` (`~/work` points to the dedicated agent disk `/srv/agydata/lyra/work`). User-space toolchains and caches (`CARGO_HOME`, `RUSTUP_HOME`, `GRADLE_USER_HOME`, `PNPM_HOME`, `COREPACK_HOME`, `npm_config_cache`, `pnpm_config_store_dir`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`) live under `/srv/agydata/lyra/cache` (persisted in `~/.bashrc`, block `SEAOW_BUILDENV`).
+- **Environment check-up**: Run read-only `lyracheck` on user request or when diagnosing environment issues (not routinely on every session).
+- **Coordination with Iris (Infrastructure Engineer)**: Read-only infrastructure state is exposed in `~/infra/MEMORY.md` and Outline document **`Seaow Infra · État`** (never edit). Request system packages or infrastructure changes in Outline document **`Seaow Infra · Demandes`** (collection `Projects`), and keep product reference **`Seaow Music`** up to date.
