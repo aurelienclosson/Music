@@ -301,12 +301,14 @@ extension SeaowCoreBridgeDesktop on SeaowCoreBridge {
   Future<UpdateState> desktopUpdateCheckAndStage({
     String? currentVersion,
     String? channel,
+    String? installedChannel,
   }) async {
     final data = await invokeRaw(
       'desktop_update_check_and_stage',
       <String, dynamic>{
         'currentVersion': ?currentVersion,
         'channel': ?channel,
+        'installedChannel': ?installedChannel,
       },
       true,
     );

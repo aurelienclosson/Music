@@ -119,12 +119,12 @@ test('deploy_android.mjs validates APK paths, R2 keys, aapt2 metadata, manifest 
   deployAndroid.assertSafeAndroidR2Key('updates/android/beta/latest.json', 'beta');
   deployAndroid.assertSafeAndroidR2Key('updates/android/nightly/2.5.0/SeaowMusic_arm64-abc.apk', 'nightly');
   assert.equal(
-    deployAndroid.parseAapt2Badging("package: name='com.seaow.music.beta' versionCode='2050000' versionName='2.5.0'\n", 'beta').packageName,
-    'com.seaow.music.beta'
+    deployAndroid.parseAapt2Badging("package: name='com.seaow.music' versionCode='2050000' versionName='2.5.0'\n", 'beta').packageName,
+    'com.seaow.music'
   );
   assert.equal(
-    deployAndroid.parseAapt2Badging("package: name='com.seaow.music.nightly' versionCode='2050000' versionName='2.5.0'\n", 'nightly').packageName,
-    'com.seaow.music.nightly'
+    deployAndroid.parseAapt2Badging("package: name='com.seaow.music' versionCode='2050000' versionName='2.5.0'\n", 'nightly').packageName,
+    'com.seaow.music'
   );
 
   // 6. Public bytes & SHA-256 verification

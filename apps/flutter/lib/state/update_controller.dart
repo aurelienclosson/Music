@@ -6,6 +6,7 @@ import '../core/platform_channels.dart';
 import '../core/protocol_constants.dart';
 import '../core/seaow_core_bridge.dart';
 import '../l10n/seaow_strings.dart';
+import '../models/settings.dart';
 import '../models/update_state.dart';
 
 /// Unified OTA update controller for Mobile (Android direct/store) and Desktop.
@@ -16,7 +17,9 @@ class UpdateController extends ChangeNotifier {
     required this.isDesktop,
     this.currentVersion = '2.4.10',
     this._mobilePlatform,
-  }) {
+    this._channelProvider,
+    SeaowAppChannel? installedChannel,
+  }) : installedChannel = installedChannel ?? activeSeaowChannel() {
     if (!isDesktop && _mobilePlatform != null) {
       _updateSub = _mobilePlatform.updateEvents.listen(
         _onMobileUpdateEvent,
@@ -30,6 +33,8 @@ class UpdateController extends ChangeNotifier {
   final bool isDesktop;
   final String currentVersion;
   final MobilePlatformGateway? _mobilePlatform;
+  final SeaowAppChannel Function()? _channelProvider;
+  final SeaowAppChannel installedChannel;
 
   StreamSubscription<UpdateState>? _updateSub;
   UpdateState _state = const UpdateState();
@@ -39,6 +44,9 @@ class UpdateController extends ChangeNotifier {
   bool _disposed = false;
 
   UpdateState get state => _state;
+  SeaowAppChannel get selectedChannel =>
+      _channelProvider?.call() ?? installedChannel;
+  bool get isChannelSwitchPending => selectedChannel != installedChannel;
   bool get bannerDismissed => _bannerDismissed;
   bool get isBannerVisible => _state.isVisibleBanner && !_bannerDismissed;
   bool get _isInactive => _disposed || _shutdownLocked || _bridge.isDisposed;
@@ -87,14 +95,31 @@ class UpdateController extends ChangeNotifier {
     await checkForUpdates();
   }
 
+  /// Switches the target update channel, clears stale channel state, and checks
+  /// the newly selected feed immediately.
+  Future<void> switchChannel(SeaowAppChannel next) async {
+    if (_isInactive || _state.isStoreManaged) {
+      return;
+    }
+    _bannerDismissed = false;
+    _state = UpdateState(
+      distributionFlavor: _state.distributionFlavor,
+      isStoreManaged: _state.isStoreManaged,
+      storeDisplayName: _state.storeDisplayName,
+    );
+    _safeNotify();
+    await checkForUpdates(channelOverride: next);
+  }
+
   /// Checks for an available update and stages it quietly on Desktop.
-  Future<void> checkForUpdates() async {
+  Future<void> checkForUpdates({SeaowAppChannel? channelOverride}) async {
     if (_isInactive ||
         _state.isStoreManaged ||
         _state.checking ||
         (!isDesktop && _mobilePlatform == null)) {
       return;
     }
+    final targetChannel = channelOverride ?? selectedChannel;
     _state = _state.copyWith(
       stage: UpdateStage.checking,
       checking: true,
@@ -104,7 +129,9 @@ class UpdateController extends ChangeNotifier {
 
     try {
       if (!isDesktop && _mobilePlatform != null) {
-        var next = await _mobilePlatform.updateCheck();
+        var next = await _mobilePlatform.updateCheck(
+          channel: targetChannel.wireValue,
+        );
         if (_isInactive) {
           return;
         }
@@ -115,6 +142,8 @@ class UpdateController extends ChangeNotifier {
       } else if (isDesktop) {
         final next = await _bridge.desktopUpdateCheckAndStage(
           currentVersion: currentVersion,
+          channel: targetChannel.wireValue,
+          installedChannel: installedChannel.wireValue,
         );
         if (!_isInactive) {
           _applyIncomingState(next);
@@ -178,6 +207,8 @@ class UpdateController extends ChangeNotifier {
         }
         final staged = await _bridge.desktopUpdateCheckAndStage(
           currentVersion: currentVersion,
+          channel: selectedChannel.wireValue,
+          installedChannel: installedChannel.wireValue,
         );
         if (_isInactive) {
           return false;

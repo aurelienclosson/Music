@@ -37,7 +37,7 @@ export function expectedAndroidPackageName(channel = 'release') {
 	if (!VALID_ANDROID_CHANNELS.includes(normalized)) {
 		throw new Error(`Invalid Android channel: ${channel} (expected release, beta or nightly).`);
 	}
-	return normalized === 'release' ? 'com.seaow.music' : `com.seaow.music.${normalized}`;
+	return 'com.seaow.music';
 }
 
 export function sha256Bytes(buf) {

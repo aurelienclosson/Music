@@ -276,7 +276,7 @@ internal class FlutterPlatformBridge(
                 result.success(null)
             }
             "startGoogleSignIn" -> handleStartGoogleSignIn(args, result)
-            "updateCheck" -> handleUpdateCheck(result)
+            "updateCheck" -> handleUpdateCheck(args, result)
             "updateStart" -> {
                 AndroidUpdateController.get(appContext).downloadAvailableUpdate()
                 result.success(null)
@@ -568,10 +568,11 @@ internal class FlutterPlatformBridge(
         }
     }
 
-    private fun handleUpdateCheck(result: MethodChannel.Result) {
+    private fun handleUpdateCheck(args: Map<String, Any?>, result: MethodChannel.Result) {
         val controller = AndroidUpdateController.get(appContext)
         val (versionName, versionCode) = resolveAppVersion()
-        controller.checkForUpdates(versionName, versionCode)
+        val channel = args["channel"]?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        controller.checkForUpdates(versionName, versionCode, channel)
         scope.launch {
             val settled = withTimeoutOrNull(18_000L) {
                 controller.uiState.first { !it.checking }

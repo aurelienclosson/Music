@@ -40,8 +40,10 @@ data class UpdateUiState(
 }
 
 internal object AndroidUpdateManifest {
+    internal fun normalizeChannel(raw: String?): String = AndroidUpdatePolicy.normalizeChannel(raw)
+
     internal fun manifestUrlsForChannel(channel: String): List<String> {
-        val suffix = when (channel.trim().lowercase()) {
+        val suffix = when (normalizeChannel(channel)) {
             "beta" -> "beta/latest.json"
             "nightly" -> "nightly/latest.json"
             else -> "latest.json"
@@ -51,6 +53,23 @@ internal object AndroidUpdateManifest {
             "https://music.seaow.com/updates/android/$suffix"
         )
     }
+
+    internal fun evaluateCandidate(
+        currentVersionName: String,
+        currentVersionCode: Long,
+        installedChannel: String,
+        targetChannel: String,
+        installedApkSha256: String?,
+        manifest: UpdateManifestInfo
+    ): AndroidUpdatePolicy.ChannelCandidateDecision = AndroidUpdatePolicy.evaluateChannelCandidate(
+        installedChannel = installedChannel,
+        targetChannel = targetChannel,
+        currentVersionCode = currentVersionCode,
+        candidateVersionCode = manifest.versionCode,
+        isNewerSameChannel = isNewerRelease(currentVersionName, currentVersionCode, manifest),
+        installedApkSha256 = installedApkSha256,
+        candidateSha256 = manifest.sha256
+    )
 
     fun fetchLatestManifest(channel: String = "release"): Result<UpdateManifestInfo> {
         var lastErr: Throwable = IllegalStateException("manifest_unavailable")

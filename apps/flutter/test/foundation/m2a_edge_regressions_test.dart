@@ -67,9 +67,9 @@ class _GatedMobile extends FakeMobilePlatformGateway {
   }
 
   @override
-  Future<UpdateState?> updateCheck() async {
+  Future<UpdateState?> updateCheck({String? channel}) async {
     calls.add('updateCheck');
-    return checkGate != null ? checkGate!.future : super.updateCheck();
+    return checkGate != null ? checkGate!.future : super.updateCheck(channel: channel);
   }
 }
 

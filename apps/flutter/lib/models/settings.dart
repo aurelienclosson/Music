@@ -9,6 +9,40 @@ import 'json_parsers.dart';
 export '../theme/seaow_theme.dart'
     show SeaowThemePreference, parseSeaowThemePreference;
 
+/// Release channel determining update feed and brand emblem color accents.
+enum SeaowAppChannel {
+  release('release'),
+  beta('beta'),
+  nightly('nightly');
+
+  const SeaowAppChannel(this.wireValue);
+
+  final String wireValue;
+}
+
+/// Compile-time channel slug passed via `--dart-define=SEAOW_CHANNEL=...`.
+const String kSeaowChannel = String.fromEnvironment(
+  'SEAOW_CHANNEL',
+  defaultValue: 'release',
+);
+
+/// Parses a raw channel string into a canonical [SeaowAppChannel].
+SeaowAppChannel parseSeaowAppChannel(String? raw) {
+  switch (raw?.trim().toLowerCase()) {
+    case 'beta':
+    case 'ptb':
+      return SeaowAppChannel.beta;
+    case 'nightly':
+    case 'canary':
+      return SeaowAppChannel.nightly;
+    default:
+      return SeaowAppChannel.release;
+  }
+}
+
+/// Active application channel resolved from [kSeaowChannel].
+SeaowAppChannel activeSeaowChannel() => parseSeaowAppChannel(kSeaowChannel);
+
 /// Audio stream quality presets.
 enum StreamQuality {
   low('low'),
@@ -432,10 +466,12 @@ class AppSettings {
     this.closeToTray = false,
     this.launchAtStartup = false,
     int offlineStorageLimitMib = 4096,
+    SeaowAppChannel? updateChannel,
   }) : sidebarWidth = sidebarWidth.clamp(68, 360),
        volume = volume.clamp(0, 100),
        audio = audio ?? AudioSettings(),
-       offlineStorageLimitMib = offlineStorageLimitMib.clamp(256, 65536);
+       offlineStorageLimitMib = offlineStorageLimitMib.clamp(256, 65536),
+       updateChannel = updateChannel ?? activeSeaowChannel();
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     final audioMap = parseMap(json['audio']);
@@ -456,6 +492,11 @@ class AppSettings {
     final normalizedThemeKey = WireKeys.normalizeStoredThemeKey(
       json['themeMode']?.toString(),
     );
+
+    final rawChannel = json['updateChannel']?.toString();
+    final updateChannel = (rawChannel != null && rawChannel.trim().isNotEmpty)
+        ? parseSeaowAppChannel(rawChannel)
+        : activeSeaowChannel();
 
     return AppSettings(
       themePreference: parseSeaowThemePreference(normalizedThemeKey),
@@ -484,6 +525,7 @@ class AppSettings {
         min: 256,
         max: 65536,
       ),
+      updateChannel: updateChannel,
     );
   }
 
@@ -503,6 +545,7 @@ class AppSettings {
   final bool closeToTray;
   final bool launchAtStartup;
   final int offlineStorageLimitMib;
+  final SeaowAppChannel updateChannel;
 
   String get languageCode => locale.code;
 
@@ -521,6 +564,7 @@ class AppSettings {
     bool? closeToTray,
     bool? launchAtStartup,
     int? offlineStorageLimitMib,
+    SeaowAppChannel? updateChannel,
   }) {
     return AppSettings(
       themePreference: themePreference ?? this.themePreference,
@@ -538,6 +582,7 @@ class AppSettings {
       launchAtStartup: launchAtStartup ?? this.launchAtStartup,
       offlineStorageLimitMib:
           offlineStorageLimitMib ?? this.offlineStorageLimitMib,
+      updateChannel: updateChannel ?? this.updateChannel,
     );
   }
 
@@ -556,6 +601,7 @@ class AppSettings {
     WireKeys.keepInTray: closeToTray,
     'launchAtStartup': launchAtStartup,
     'offlineStorageLimitMib': offlineStorageLimitMib,
+    'updateChannel': updateChannel.wireValue,
   };
 
   @override
@@ -575,7 +621,8 @@ class AppSettings {
             lastfmUsername == other.lastfmUsername &&
             closeToTray == other.closeToTray &&
             launchAtStartup == other.launchAtStartup &&
-            offlineStorageLimitMib == other.offlineStorageLimitMib;
+            offlineStorageLimitMib == other.offlineStorageLimitMib &&
+            updateChannel == other.updateChannel;
   }
 
   @override
@@ -594,5 +641,6 @@ class AppSettings {
     closeToTray,
     launchAtStartup,
     offlineStorageLimitMib,
+    updateChannel,
   );
 }

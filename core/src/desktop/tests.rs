@@ -124,6 +124,7 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
     assert_eq!(defaults["ok"], true);
     assert_eq!(defaults["data"]["keepInTray"], false);
     assert_eq!(defaults["data"]["themeMode"], "espresso");
+    assert_eq!(defaults["data"]["updateChannel"], "release");
 
     // Seed existing settings.json with benign unknown field, legacy closeToTray: true, and secrets.
     fs::write(
@@ -163,6 +164,7 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
                 "sidebarWidth": 999,
                 "volume": 250,
                 "keepInTray": true,
+                "updateChannel": "nightly",
                 "api_secret": "must-strip",
                 "password": "nope"
             }
@@ -173,7 +175,18 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
     assert_eq!(saved["data"]["sidebarWidth"], 360);
     assert_eq!(saved["data"]["volume"], 100);
     assert_eq!(saved["data"]["keepInTray"], true);
+    assert_eq!(saved["data"]["updateChannel"], "nightly");
     assert_eq!(saved["data"]["customBenignFlag"], "preserve_me");
+
+    let sanitized_invalid_channel = invoke(
+        0,
+        "desktop_settings_save",
+        json!({
+            "configDir": cfg_dir.to_string_lossy(),
+            "settings": { "updateChannel": "invalid_channel" }
+        }),
+    );
+    assert_eq!(sanitized_invalid_channel["data"]["updateChannel"], "release");
 
     let raw_disk = fs::read_to_string(cfg_dir.join("settings.json")).unwrap();
     let lower = raw_disk.to_ascii_lowercase();

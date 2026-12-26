@@ -96,26 +96,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "${CHANNEL}" in
-  release)
+  release|beta|nightly)
     PKG_NAME="seaow-music"
     BINARY_NAME="seaow-music"
     DESKTOP_ID="com.seaow.music"
     DISPLAY_NAME="Seaow Music"
     BANNER_SUBDIR="Music"
-    ;;
-  beta)
-    PKG_NAME="seaow-music-beta"
-    BINARY_NAME="seaow-music-beta"
-    DESKTOP_ID="com.seaow.music.beta"
-    DISPLAY_NAME="Seaow Music Beta"
-    BANNER_SUBDIR="Music Beta"
-    ;;
-  nightly)
-    PKG_NAME="seaow-music-nightly"
-    BINARY_NAME="seaow-music-nightly"
-    DESKTOP_ID="com.seaow.music.nightly"
-    DISPLAY_NAME="Seaow Music Nightly"
-    BANNER_SUBDIR="Music Nightly"
     ;;
   ptb)
     PKG_NAME="seaow-music-ptb"

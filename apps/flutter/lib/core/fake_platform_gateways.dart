@@ -321,9 +321,12 @@ class FakeMobilePlatformGateway implements MobilePlatformGateway {
     return signInResult;
   }
 
+  String? lastUpdateCheckChannel;
+
   @override
-  Future<UpdateState?> updateCheck() async {
-    _record('updateCheck');
+  Future<UpdateState?> updateCheck({String? channel}) async {
+    lastUpdateCheckChannel = channel;
+    _record('updateCheck', channel != null ? <String, dynamic>{'channel': channel} : null);
     return updateState;
   }
 

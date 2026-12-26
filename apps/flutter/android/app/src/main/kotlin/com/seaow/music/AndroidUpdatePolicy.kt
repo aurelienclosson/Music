@@ -2,6 +2,35 @@ package com.seaow.music
 
 /** Small, Android-independent decisions shared by the updater and its JVM tests. */
 internal object AndroidUpdatePolicy {
+    enum class ChannelCandidateDecision { AVAILABLE, UP_TO_DATE, DOWNGRADE_REQUIRES_REINSTALL }
+
+    fun normalizeChannel(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "beta", "ptb" -> "beta"
+        "nightly", "canary" -> "nightly"
+        else -> "release"
+    }
+
+    fun evaluateChannelCandidate(
+        installedChannel: String,
+        targetChannel: String,
+        currentVersionCode: Long,
+        candidateVersionCode: Long,
+        isNewerSameChannel: Boolean,
+        installedApkSha256: String?,
+        candidateSha256: String
+    ): ChannelCandidateDecision {
+        if (normalizeChannel(installedChannel) == normalizeChannel(targetChannel)) {
+            return if (isNewerSameChannel) ChannelCandidateDecision.AVAILABLE else ChannelCandidateDecision.UP_TO_DATE
+        }
+        if (candidateVersionCode > 0L && currentVersionCode > 0L && candidateVersionCode < currentVersionCode) {
+            return ChannelCandidateDecision.DOWNGRADE_REQUIRES_REINSTALL
+        }
+        if (!installedApkSha256.isNullOrBlank() && installedApkSha256.equals(candidateSha256.trim(), ignoreCase = true)) {
+            return ChannelCandidateDecision.UP_TO_DATE
+        }
+        return ChannelCandidateDecision.AVAILABLE
+    }
+
     fun canRecover(expectedRevision: Long?, currentRevision: Long) = expectedRevision == null || expectedRevision == currentRevision
 
     fun isTerminal(stage: String) = stage in setOf("completed", "error", "cancelled")

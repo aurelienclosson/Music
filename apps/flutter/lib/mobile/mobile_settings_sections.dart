@@ -414,6 +414,7 @@ class MobileSettingsAboutSection extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final ext = context.seaowColors;
     final strings = controller.strings;
+    final settings = controller.settings;
     final updates = controller.updates;
     final state = updates.state;
     final hideOta = state.isStoreManaged || isStoreDistribution;
@@ -476,7 +477,10 @@ class MobileSettingsAboutSection extends StatelessWidget {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  const SeaowEmblem(size: 38.0),
+                  SeaowEmblem(
+                    size: 38.0,
+                    channelOverride: settings.updateChannel,
+                  ),
                   const SizedBox(width: 12.0),
                   Expanded(
                     child: Text(
@@ -507,6 +511,56 @@ class MobileSettingsAboutSection extends StatelessWidget {
                 ],
               ),
               if (!hideOta) ...<Widget>[
+                const SizedBox(height: 14.0),
+                Text(
+                  strings.aboutUpdateChannel,
+                  style: SeaowTypography.trackTitle.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 8.0),
+                SegmentedButton<SeaowAppChannel>(
+                  key: const ValueKey<String>(
+                    'mobile_settings_channel_segmented',
+                  ),
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+                      EdgeInsets.symmetric(horizontal: 6.0),
+                    ),
+                    minimumSize: WidgetStatePropertyAll<Size>(Size(0.0, 40.0)),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: <ButtonSegment<SeaowAppChannel>>[
+                    ButtonSegment<SeaowAppChannel>(
+                      value: SeaowAppChannel.release,
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(strings.channelProduction, maxLines: 1),
+                      ),
+                    ),
+                    ButtonSegment<SeaowAppChannel>(
+                      value: SeaowAppChannel.beta,
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(strings.channelBeta, maxLines: 1),
+                      ),
+                    ),
+                    ButtonSegment<SeaowAppChannel>(
+                      value: SeaowAppChannel.nightly,
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(strings.channelNightly, maxLines: 1),
+                      ),
+                    ),
+                  ],
+                  selected: <SeaowAppChannel>{settings.updateChannel},
+                  onSelectionChanged: (Set<SeaowAppChannel> next) {
+                    if (next.isNotEmpty) {
+                      unawaited(settings.setUpdateChannel(next.first));
+                    }
+                  },
+                ),
                 const SizedBox(height: 12.0),
                 if (showProgress) ...<Widget>[
                   ClipRRect(
@@ -563,7 +617,9 @@ class MobileSettingsAboutSection extends StatelessWidget {
                 ] else if (state.stage == UpdateStage.error) ...<Widget>[
                   const SizedBox(height: 6.0),
                   Text(
-                    strings.aboutUpdateError,
+                    state.reason == 'channel_downgrade_reinstall'
+                        ? strings.aboutChannelDowngradeAndroid
+                        : strings.aboutUpdateError,
                     style: SeaowTypography.timestamp.copyWith(
                       color: scheme.error,
                     ),
