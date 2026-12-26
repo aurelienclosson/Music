@@ -226,9 +226,7 @@ pub(crate) fn sanitize_header_description(raw: &str) -> String {
     }
     let lower = trimmed
         .to_lowercase()
-        .replace('é', "e")
-        .replace('è', "e")
-        .replace('ê', "e")
+        .replace(['é', 'è', 'ê'], "e")
         .replace('à', "a")
         .replace('’', "'");
     let stripped = lower.trim_matches(|c: char| matches!(c, '.' | '…' | ':' | '-' | ' '));
