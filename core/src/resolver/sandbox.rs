@@ -21,7 +21,7 @@ use std::{
         mpsc, Arc, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Function, Object, Persistent, Runtime, Value};
@@ -36,6 +36,7 @@ const WORKER_THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
 const SANDBOX_MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const SANDBOX_MAX_STACK_BYTES: usize = 2 * 1024 * 1024;
 const EVAL_DEADLINE_MS: u64 = 2_000;
+const WORKER_IDLE_TTL: Duration = Duration::from_secs(60);
 
 static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -328,13 +329,20 @@ impl PlayerWorker {
     /// Spawns a dedicated 4 MiB-stack QuickJS-NG worker thread for `extracted`, instantiating
     /// the tree-shaken script first and falling back to `fallback_js` if init fails.
     pub(super) fn spawn(extracted: ExtractedPlayer) -> Result<WorkerInitResult, SolverError> {
+        Self::spawn_with_idle_ttl(extracted, WORKER_IDLE_TTL)
+    }
+
+    pub(super) fn spawn_with_idle_ttl(
+        extracted: ExtractedPlayer,
+        idle_ttl: Duration,
+    ) -> Result<WorkerInitResult, SolverError> {
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(String, bool, bool), SolverError>>(1);
 
         let handle = thread::Builder::new()
             .name("seaow-qjs".to_owned())
             .stack_size(WORKER_THREAD_STACK_BYTES)
-            .spawn(move || run_worker_loop(extracted, cmd_rx, init_tx))
+            .spawn(move || run_worker_loop(extracted, cmd_rx, init_tx, idle_ttl))
             .map_err(|e| {
                 SolverError::InvalidPlayerScript(format!("failed to spawn QuickJS worker: {e}"))
             })?;
@@ -432,6 +440,7 @@ fn run_worker_loop(
     extracted: ExtractedPlayer,
     cmd_rx: mpsc::Receiver<WorkerCmd>,
     init_tx: mpsc::SyncSender<Result<(String, bool, bool), SolverError>>,
+    idle_ttl: Duration,
 ) {
     let ExtractedPlayer {
         shaken_js,
@@ -440,7 +449,7 @@ fn run_worker_loop(
         has_n: extracted_has_n,
     } = extracted;
 
-    let (mut engine, active_script) = match instantiate_with_fallback(
+    let (initial_engine, mut active_script) = match instantiate_with_fallback(
         shaken_js,
         &mut fallback_source,
         extracted_has_sig,
@@ -453,13 +462,31 @@ fn run_worker_loop(
         }
     };
 
-    let has_sig = extracted_has_sig && engine.has_sig();
-    let has_n = extracted_has_n && engine.has_n();
-    if init_tx.send(Ok((active_script, has_sig, has_n))).is_err() {
+    let has_sig = extracted_has_sig && initial_engine.has_sig();
+    let has_n = extracted_has_n && initial_engine.has_n();
+    if init_tx.send(Ok((active_script.clone(), has_sig, has_n))).is_err() {
         return;
     }
 
-    while let Ok(cmd) = cmd_rx.recv() {
+    let mut engine: Option<WarmEngine> = Some(initial_engine);
+
+    loop {
+        let cmd = match engine.is_some() {
+            true => match cmd_rx.recv_timeout(idle_ttl) {
+                Ok(cmd) => cmd,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // Release QuickJS-NG runtime + JS heap during idle playback.
+                    engine = None;
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+            false => match cmd_rx.recv() {
+                Ok(cmd) => cmd,
+                Err(_) => break,
+            },
+        };
+
         match cmd {
             WorkerCmd::Solve {
                 player_id,
@@ -467,19 +494,30 @@ fn run_worker_loop(
                 n,
                 reply,
             } => {
-                let mut result = engine.solve_batches(&player_id, &sig, &n);
+                if engine.is_none() {
+                    match WarmEngine::instantiate(&active_script) {
+                        Ok(fresh) => engine = Some(fresh),
+                        Err((err, _)) => {
+                            let _ = reply.send(Err(err));
+                            continue;
+                        }
+                    }
+                }
+                let eng = engine.as_mut().expect("engine initialized above");
+                let mut result = eng.solve_batches(&player_id, &sig, &n);
                 let mut swapped_script = None;
 
                 if result.is_ok() && (!sig.is_empty() || !n.is_empty()) {
                     // Tree-shaken slice solved real challenges cleanly; release fallback RAM.
                     fallback_source = None;
-                } else if result.is_err() && !engine.was_interrupted() {
+                } else if result.is_err() && !eng.was_interrupted() {
                     if let Some(raw_src) = fallback_source.take() {
                         if let Ok(raw) = extract_raw_fallback_script(&raw_src) {
                             if let Ok(fallback_engine) = WarmEngine::instantiate(&raw) {
-                                engine = fallback_engine;
-                                result = engine.solve_batches(&player_id, &sig, &n);
+                                *eng = fallback_engine;
+                                result = eng.solve_batches(&player_id, &sig, &n);
                                 if result.is_ok() {
+                                    active_script = raw.clone();
                                     swapped_script = Some(raw);
                                 }
                             }
@@ -490,5 +528,37 @@ fn run_worker_loop(
                 let _ = reply.send(result.map(|solved| (solved, swapped_script)));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    #[test]
+    fn quickjs_worker_releases_engine_after_idle_ttl_and_reinstantiates_transparently() {
+        let extracted = ExtractedPlayer {
+            shaken_js: "_result.sig = function(s){return s.split('').reverse().join('');};\n_result.n = function(n){return 'ok_' + n;};\n".into(),
+            fallback_source: None,
+            has_sig: true,
+            has_n: true,
+        };
+        let init = PlayerWorker::spawn_with_idle_ttl(extracted, Duration::from_millis(25))
+            .expect("worker spawn");
+        let (first, _) = init
+            .worker
+            .solve_batches("p1", &["abc".into()], &["42".into()])
+            .expect("first solve");
+        assert_eq!(first.sig.get("abc").map(String::as_str), Some("cba"));
+        assert_eq!(first.n.get("42").map(String::as_str), Some("ok_42"));
+
+        // Wait past idle TTL so QuickJS runtime is dropped, then verify lazy re-instantiation.
+        thread::sleep(Duration::from_millis(60));
+        let (second, _) = init
+            .worker
+            .solve_batches("p1", &["xyz".into()], &["99".into()])
+            .expect("second solve after idle drop");
+        assert_eq!(second.sig.get("xyz").map(String::as_str), Some("zyx"));
+        assert_eq!(second.n.get("99").map(String::as_str), Some("ok_99"));
     }
 }

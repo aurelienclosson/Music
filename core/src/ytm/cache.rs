@@ -3,7 +3,7 @@
 //!
 //! Invariants:
 //! - Entries expire after [`PAGE_CACHE_TTL`] (4 minutes) and total occupancy is strictly capped at
-//!   [`MAX_CACHE_ENTRIES`] (50) via least-recently-accessed eviction.
+//!   [`MAX_CACHE_ENTRIES`] (24) via least-recently-accessed eviction.
 //! - Every cache read/write synchronizes against [`super::client::YtmAuthProvider::account_epoch`]
 //!   under the cache mutex; any account switch or sign-out immediately flushes all cached pages
 //!   and bumps `playlist_snapshot_epoch`.
@@ -22,7 +22,7 @@ use super::client::{strip_vl_prefix, YtmClient};
 /// Browsable pages stay cached in memory for 4 minutes unless explicitly invalidated.
 pub const PAGE_CACHE_TTL: Duration = Duration::from_secs(4 * 60);
 /// Maximum number of cached pages kept in memory to bound total RAM usage.
-pub const MAX_CACHE_ENTRIES: usize = 50;
+pub const MAX_CACHE_ENTRIES: usize = 24;
 
 /// Maximum number of cached track -> video clip counterpart lookups kept in memory.
 pub const MAX_CLIP_CACHE_ENTRIES: usize = 512;

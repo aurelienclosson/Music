@@ -19,8 +19,8 @@ class SeaowCoverDiskCache {
   static const int maxEntryBytes = SeaowCoverNetworkPool.maxEntryBytes;
   static const int maxTotalBytes = 96 * 1024 * 1024; // 96 MiB disk budget
   static const int maxFileCount = 1200;
-  static const int maxMemoryBytes = 24 * 1024 * 1024; // 24 MiB RAM bytes LRU
-  static const int maxMemoryEntries = 600;
+  static const int maxMemoryBytes = 4 * 1024 * 1024; // 4 MiB RAM bytes LRU
+  static const int maxMemoryEntries = 120;
   static const int _evictEveryNWrites = 64;
   static const Duration _touchThrottle = Duration(hours: 6);
 
