@@ -80,6 +80,7 @@ class AppController extends ChangeNotifier {
       stringsProvider: () => settings.strings,
       isDesktop: isDesktop,
       mobilePlatform: mobilePlatform,
+      channelProvider: () => settings.updateChannel,
     );
 
     _wireControllers();
@@ -223,6 +224,7 @@ class AppController extends ChangeNotifier {
       }
       await catalog.refreshForYouNow();
     };
+    settings.onUpdateChannelChanged = updates.switchChannel;
 
     player.onNowPlayingChanged = (track) async {
       if (_isInactive) {

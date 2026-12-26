@@ -132,7 +132,7 @@ abstract class MobilePlatformGateway {
     bool switchAccount = false,
   });
 
-  Future<UpdateState?> updateCheck();
+  Future<UpdateState?> updateCheck({String? channel});
   Future<void> updateStart();
   Future<void> updateRetryConfirmation();
   Future<void> updateDismiss();
@@ -366,8 +366,11 @@ class MethodChannelMobilePlatform implements MobilePlatformGateway {
   }
 
   @override
-  Future<UpdateState?> updateCheck() async {
-    final raw = await _safeInvoke<Object?>('updateCheck');
+  Future<UpdateState?> updateCheck({String? channel}) async {
+    final args = channel != null && channel.trim().isNotEmpty
+        ? <String, dynamic>{'channel': channel.trim()}
+        : null;
+    final raw = await _safeInvoke<Object?>('updateCheck', args);
     final map = _decodeMapPayload(raw);
     return map.isEmpty ? null : UpdateState.fromJson(map);
   }

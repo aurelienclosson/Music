@@ -38,6 +38,7 @@ const KNOWN_SETTING_KEYS: &[&str] = &[
     "keepInTray",
     "launchAtStartup",
     "offlineStorageLimitMib",
+    "updateChannel",
 ];
 
 const STRIPPED_EXTRA_EXACT: &[&str] = &["closetotray", "close_to_tray"];
@@ -368,6 +369,15 @@ pub fn normalize_theme_mode(raw: &str) -> String {
     }
 }
 
+/// Normalizes persisted update channel identifiers into `"release" | "beta" | "nightly"`.
+pub fn normalize_update_channel(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "beta" | "ptb" => "beta".into(),
+        "nightly" | "canary" => "nightly".into(),
+        _ => "release".into(),
+    }
+}
+
 /// Persistent user preferences stored atomically in `Seaow/<channel>/settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -388,6 +398,7 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
     pub offline_storage_limit_mib: u32,
+    pub update_channel: String,
     /// Preserves benign unknown fields across versions while scrubbing secrets and legacy keys.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -410,6 +421,7 @@ impl Default for DesktopSettings {
             close_to_tray: false,
             launch_at_startup: false,
             offline_storage_limit_mib: 4096,
+            update_channel: "release".into(),
             extra: Map::new(),
         }
     }
@@ -449,6 +461,7 @@ impl DesktopSettings {
             .take(64)
             .collect();
         self.offline_storage_limit_mib = self.offline_storage_limit_mib.clamp(256, 65_536);
+        self.update_channel = normalize_update_channel(&self.update_channel);
         self.extra
             .retain(|k, _| !KNOWN_SETTING_KEYS.contains(&k.as_str()) && !is_forbidden_extra_key(k));
         self

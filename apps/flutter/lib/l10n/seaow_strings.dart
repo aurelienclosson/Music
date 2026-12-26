@@ -330,6 +330,11 @@ class SeaowStrings {
     required this.aboutDownloadingPrefix,
     required this.aboutInstallingPrefix,
     required this.aboutRetry,
+    required this.aboutUpdateChannel,
+    required this.channelProduction,
+    required this.channelBeta,
+    required this.channelNightly,
+    required this.aboutChannelDowngradeAndroid,
     // Consumer Errors
     required this.errorAuthNoBrowser,
     required this.errorAuthWindowClosed,
@@ -455,7 +460,9 @@ class SeaowStrings {
   final String aboutUpdateAvailable, aboutUpdateError, aboutCheckUpdates;
   final String aboutInstallRestart, aboutInstallUpdate, aboutInstallShort;
   final String aboutUpdateCta, aboutDownloadingPrefix, aboutInstallingPrefix;
-  final String aboutRetry;
+  final String aboutRetry, aboutUpdateChannel;
+  final String channelProduction, channelBeta, channelNightly;
+  final String aboutChannelDowngradeAndroid;
 
   final String errorAuthNoBrowser, errorAuthWindowClosed, errorAuthTimeout;
   final String errorAuthLaunchFailed, errorAuthFailed, errorSignInRequired;

@@ -133,12 +133,12 @@ android {
         }
         create("beta") {
             dimension = "channel"
-            applicationIdSuffix = ".beta"
+            applicationIdSuffix = ""
             buildConfigField("String", "SEAOW_CHANNEL", "\"beta\"")
         }
         create("nightly") {
             dimension = "channel"
-            applicationIdSuffix = ".nightly"
+            applicationIdSuffix = ""
             buildConfigField("String", "SEAOW_CHANNEL", "\"nightly\"")
         }
     }

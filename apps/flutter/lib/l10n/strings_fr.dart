@@ -305,6 +305,12 @@ const SeaowStrings seaowStringsFr = SeaowStrings(
   aboutDownloadingPrefix: 'Téléchargement\u{2026}',
   aboutInstallingPrefix: 'Installation\u{2026}',
   aboutRetry: 'Réessayer',
+  aboutUpdateChannel: 'Canal de mise à jour',
+  channelProduction: 'Production',
+  channelBeta: 'Beta',
+  channelNightly: 'Nightly',
+  aboutChannelDowngradeAndroid:
+      'Pour revenir à une version antérieure, désinstallez l\'application puis réinstallez ce canal, ou attendez la prochaine mise à jour.',
   // Consumer Errors
   errorAuthNoBrowser:
       'Installez Google Chrome ou Microsoft Edge, puis réessayez.',

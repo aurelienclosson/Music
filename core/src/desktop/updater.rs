@@ -25,10 +25,10 @@ use crate::library::fs_secure;
 use super::storage::{ReleaseChannel, StorageBanner};
 use super::updater_verify::{
     atomic_swap_staged_binary, create_unique_part_file, current_platform_key,
-    evaluate_manifest_for_platform, is_pinned_update_url, manifest_endpoint_url,
+    evaluate_manifest_for_platform_with_switch, is_pinned_update_url, manifest_endpoint_url,
     set_executable_mode, staged_artifact_paths, validate_updates_dir,
-    verify_file_signature_and_sha256, verify_staged_on_disk, DesktopUpdateManifest, TempPartGuard,
-    UpdaterError, MAX_UPDATE_DOWNLOAD_BYTES, SEAOW_DESKTOP_MINISIGN_PUBKEY_B64,
+    verify_file_signature_and_sha256, verify_staged_on_disk_for_channel, DesktopUpdateManifest,
+    TempPartGuard, UpdaterError, MAX_UPDATE_DOWNLOAD_BYTES, SEAOW_DESKTOP_MINISIGN_PUBKEY_B64,
 };
 
 /// Live superset status snapshot compatible with both C-ABI callers and Flutter `UpdateState.fromJson`.
@@ -76,6 +76,7 @@ impl Default for DesktopUpdateStatus {
 struct StagedContext {
     updates_dir: PathBuf,
     current_version: String,
+    installed_channel: ReleaseChannel,
 }
 
 #[derive(Default)]
@@ -209,6 +210,7 @@ fn build_http_client(#[cfg(test)] test_base: Option<&str>) -> Result<reqwest::Cl
 
 async fn check_and_stage_async(
     channel: ReleaseChannel,
+    installed_channel: ReleaseChannel,
     current_version: String,
     local_dir: PathBuf,
     lang: String,
@@ -260,10 +262,12 @@ async fn check_and_stage_async(
             .await
             .map_err(|e| UpdaterError::Network(e.to_string()))?;
 
-        let Some(entry) = evaluate_manifest_for_platform(
+        let allow_channel_switch = channel != installed_channel;
+        let Some(entry) = evaluate_manifest_for_platform_with_switch(
             &manifest,
             &current_version,
             current_platform_key(),
+            allow_channel_switch,
             #[cfg(test)]
             test_base.as_deref(),
         )?
@@ -283,13 +287,19 @@ async fn check_and_stage_async(
         let notes_opt = manifest.notes.clone().filter(|s| !s.trim().is_empty());
         let notes_str = notes_opt.clone().unwrap_or_default();
 
-        if let Ok(existing) = verify_staged_on_disk(&updates_dir, &current_version, pubkey_str) {
-            if existing.version == manifest.version.trim() {
+        if let Ok(existing) = verify_staged_on_disk_for_channel(
+            &updates_dir,
+            &current_version,
+            Some(installed_channel),
+            pubkey_str,
+        ) {
+            if existing.version == manifest.version.trim() && existing.channel == Some(channel) {
                 let staged_str = existing.binary_path.to_string_lossy().into_owned();
                 return Ok(set_status(|st| {
                     st.last_staged = Some(StagedContext {
                         updates_dir: updates_dir.clone(),
                         current_version: current_version.clone(),
+                        installed_channel,
                     });
                     st.status = DesktopUpdateStatus {
                         stage: "ready".into(),
@@ -417,12 +427,15 @@ async fn check_and_stage_async(
             .map_err(|e| UpdaterError::Io(e.to_string()))?;
         fs_secure::write_private_atomic(&paths.version_file, manifest.version.trim().as_bytes())
             .map_err(|e| UpdaterError::Io(e.to_string()))?;
+        fs_secure::write_private_atomic(&paths.channel_file, channel.slug().as_bytes())
+            .map_err(|e| UpdaterError::Io(e.to_string()))?;
 
         let staged_str = paths.final_bin.to_string_lossy().into_owned();
         Ok(set_status(|st| {
             st.last_staged = Some(StagedContext {
                 updates_dir: updates_dir.clone(),
                 current_version: current_version.clone(),
+                installed_channel,
             });
             st.status = DesktopUpdateStatus {
                 stage: "ready".into(),
@@ -463,6 +476,7 @@ async fn check_and_stage_async(
 pub fn check_and_stage(
     runtime: Option<&Arc<FfiSeaowRuntime>>,
     channel: ReleaseChannel,
+    installed_channel: ReleaseChannel,
     current_version: String,
     local_dir: PathBuf,
     lang: String,
@@ -481,7 +495,7 @@ pub fn check_and_stage(
     });
 
     let fallback_lang = lang.clone();
-    let fut = check_and_stage_async(channel, current_version, local_dir, lang);
+    let fut = check_and_stage_async(channel, installed_channel, current_version, local_dir, lang);
     if let Some(rt) = runtime {
         rt.tokio_rt().block_on(fut)
     } else {
@@ -528,6 +542,11 @@ pub fn install_and_restart(
         },
     };
 
+    let installed_channel = last_ctx
+        .as_ref()
+        .map(|c| c.installed_channel)
+        .unwrap_or_else(ReleaseChannel::detect);
+
     let current_version = current_version_override
         .or_else(|| last_ctx.map(|c| c.current_version))
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
@@ -540,7 +559,12 @@ pub fn install_and_restart(
     let pubkey_str = active_pubkey();
 
     // Step 1: Re-verify staged binary on disk BEFORE stopping subsystems or releasing lock!
-    let verified = match verify_staged_on_disk(&updates_dir, &current_version, pubkey_str) {
+    let verified = match verify_staged_on_disk_for_channel(
+        &updates_dir,
+        &current_version,
+        Some(installed_channel),
+        pubkey_str,
+    ) {
         Ok(v) => v,
         Err(err) => {
             let localized = err.user_message(lang);

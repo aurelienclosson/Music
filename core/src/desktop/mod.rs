@@ -16,6 +16,7 @@ pub mod mpv_ffi;
 pub mod seao_stream;
 pub mod storage;
 pub mod updater;
+mod updater_semver;
 pub mod updater_verify;
 
 #[cfg(test)]

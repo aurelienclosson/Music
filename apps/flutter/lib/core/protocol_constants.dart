@@ -132,6 +132,9 @@ abstract final class ProtocolConstants {
         lower.contains('blocked_stream_host')) {
       return strings.errorPlayback;
     }
+    if (lower.contains('channel_downgrade_reinstall')) {
+      return strings.aboutChannelDowngradeAndroid;
+    }
     return null;
   }
 

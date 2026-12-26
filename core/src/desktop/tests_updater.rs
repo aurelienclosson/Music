@@ -415,3 +415,82 @@ fn updater_semver_2_url_pinning_and_corrupt_version_purge_regressions() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn updater_allows_verified_cross_channel_switch_and_blocks_same_channel_downgrade() {
+    use super::storage::ReleaseChannel;
+    use super::updater_verify::{
+        evaluate_manifest_for_platform_with_switch, verify_staged_on_disk_for_channel,
+        DesktopUpdateManifest, PlatformArtifactEntry,
+    };
+
+    let payload = STANDARD.decode(TEST_SIGNED_PAYLOAD_B64).unwrap();
+    let payload_sha = sha256_hex(&payload);
+    let manifest = DesktopUpdateManifest {
+        version: "2.4.10".into(),
+        notes: Some("Production build".into()),
+        pub_date: None,
+        platforms: [(
+            current_platform_key().to_owned(),
+            PlatformArtifactEntry {
+                signature: TEST_VALID_SIG_B64.into(),
+                url: "https://cdn.seaow.com/updates/release/2.4.10/seaow-music-linux-x86_64".into(),
+                sha256: Some(payload_sha.clone()),
+            },
+        )]
+        .into_iter()
+        .collect(),
+    };
+
+    // Same-channel downgrade (2.5.0-nightly.1 -> 2.4.10 without channel switch) must return None.
+    assert!(evaluate_manifest_for_platform_with_switch(
+        &manifest,
+        "2.5.0-nightly.1",
+        current_platform_key(),
+        false,
+        None,
+    )
+    .unwrap()
+    .is_none());
+
+    // Cross-channel switch (Nightly 2.5.0-nightly.1 -> Release 2.4.10) is allowed when verified.
+    assert!(evaluate_manifest_for_platform_with_switch(
+        &manifest,
+        "2.5.0-nightly.1",
+        current_platform_key(),
+        true,
+        None,
+    )
+    .unwrap()
+    .is_some());
+
+    // On-disk re-verification accepts cross-channel staged binary and still rejects same-channel downgrade.
+    let root = temp_dir("cross_channel_staged");
+    let updates_dir = root.join("updates");
+    fs::create_dir_all(&updates_dir).unwrap();
+    let paths = staged_artifact_paths(&updates_dir);
+    fs::write(&paths.final_bin, &payload).unwrap();
+    fs::write(&paths.sig_file, TEST_VALID_SIG_B64).unwrap();
+    fs::write(&paths.sha256_file, &payload_sha).unwrap();
+    fs::write(&paths.version_file, "2.4.10").unwrap();
+    fs::write(&paths.channel_file, "release").unwrap();
+
+    let verified = verify_staged_on_disk_for_channel(
+        &updates_dir,
+        "2.5.0-nightly.1",
+        Some(ReleaseChannel::Nightly),
+        TEST_MINISIGN_PUBKEY_B64,
+    )
+    .expect("verified cross-channel switch must pass");
+    assert_eq!(verified.version, "2.4.10");
+    assert_eq!(verified.channel, Some(ReleaseChannel::Release));
+
+    let rejected_same_channel = verify_staged_on_disk_for_channel(
+        &updates_dir,
+        "2.5.0-nightly.1",
+        Some(ReleaseChannel::Release),
+        TEST_MINISIGN_PUBKEY_B64,
+    );
+    assert!(matches!(rejected_same_channel, Err(UpdaterError::NotReady)));
+    let _ = fs::remove_dir_all(&root);
+}

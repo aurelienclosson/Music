@@ -3,10 +3,17 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../models/settings.dart';
 import '../theme/seaow_colors.dart';
 import '../theme/seaow_typography.dart';
 import 'seaow_icon_painters.dart';
 
+export '../models/settings.dart'
+    show
+        SeaowAppChannel,
+        activeSeaowChannel,
+        kSeaowChannel,
+        parseSeaowAppChannel;
 export 'seaow_icon_painters.dart';
 
 /// Canonical icon glyph aliases for uniform usage across shared, Mobile, and
@@ -130,32 +137,6 @@ class SeaowIcon extends StatelessWidget {
 
 /// Bar count variants for the circular waveform brand emblem.
 enum SeaowEmblemBars { five, seven }
-
-/// Release channel determining brand emblem color accents.
-enum SeaowAppChannel { release, beta, nightly }
-
-/// Compile-time channel slug passed via `--dart-define=SEAOW_CHANNEL=...`.
-const String kSeaowChannel = String.fromEnvironment(
-  'SEAOW_CHANNEL',
-  defaultValue: 'release',
-);
-
-/// Parses a raw channel string into a canonical [SeaowAppChannel].
-SeaowAppChannel parseSeaowAppChannel(String raw) {
-  switch (raw.trim().toLowerCase()) {
-    case 'beta':
-    case 'ptb':
-      return SeaowAppChannel.beta;
-    case 'nightly':
-    case 'canary':
-      return SeaowAppChannel.nightly;
-    default:
-      return SeaowAppChannel.release;
-  }
-}
-
-/// Active application channel resolved from [kSeaowChannel].
-SeaowAppChannel activeSeaowChannel() => parseSeaowAppChannel(kSeaowChannel);
 
 /// Channel-specific emblem brand palette (Beta Crema Light & Nightly Cold Brew Midnight).
 @immutable

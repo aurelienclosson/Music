@@ -103,44 +103,50 @@ internal class AndroidUpdateController private constructor(context: Context) {
     fun distributionDecision(): AndroidDistributionPolicy.DistributionDecision =
         AndroidUpdateApkValidator.resolveDistribution(app)
 
-    fun checkForUpdates(currentVersionName: String, currentVersionCode: Long) {
+    fun checkForUpdates(currentVersionName: String, currentVersionCode: Long, requestedChannel: String? = null) {
         val decision = distributionDecision()
+        val installedChannel = AndroidUpdateManifest.normalizeChannel(BuildConfig.SEAOW_CHANNEL)
+        val targetChannel = AndroidUpdateManifest.normalizeChannel(requestedChannel ?: installedChannel)
         synchronized(lock) {
             if (!decision.allowsDirectApkSideload) {
-                checkingManifest = false
-                upToDateFlag = false
-                latestManifest = null
+                checkingManifest = false; upToDateFlag = false; latestManifest = null
                 state = JSONObject().put("stage", "error").put("reason", "store_managed_update")
                 emitUiStateLocked(decision)
                 return
             }
             if (checkingManifest) return
-            checkingManifest = true
-            upToDateFlag = false
+            checkingManifest = true; upToDateFlag = false
             emitUiStateLocked(decision)
         }
         worker.execute {
-            val res = AndroidUpdateManifest.fetchLatestManifest(BuildConfig.SEAOW_CHANNEL)
+            val res = AndroidUpdateManifest.fetchLatestManifest(targetChannel)
+            val installedSha = if (targetChannel != installedChannel) {
+                runCatching { sha256(File(app.packageManager.getApplicationInfo(app.packageName, 0).sourceDir)) }.getOrNull()
+            } else null
             synchronized(lock) {
                 checkingManifest = false
                 val manifest = res.getOrNull()
                 if (manifest == null) {
-                    latestManifest = null
-                    upToDateFlag = false
-                    state = JSONObject()
-                        .put("stage", "error")
-                        .put("reason", res.exceptionOrNull()?.message ?: "check_failed")
-                } else if (AndroidUpdateManifest.isNewerRelease(currentVersionName, currentVersionCode, manifest)) {
-                    latestManifest = manifest
-                    upToDateFlag = false
-                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
-                        state = JSONObject().put("stage", "available")
+                    latestManifest = null; upToDateFlag = false
+                    state = JSONObject().put("stage", "error").put("reason", res.exceptionOrNull()?.message ?: "check_failed")
+                } else when (AndroidUpdateManifest.evaluateCandidate(currentVersionName, currentVersionCode, installedChannel, targetChannel, installedSha, manifest)) {
+                    AndroidUpdatePolicy.ChannelCandidateDecision.AVAILABLE -> {
+                        latestManifest = manifest; upToDateFlag = false
+                        if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                            state = JSONObject().put("stage", "available")
+                        }
                     }
-                } else {
-                    latestManifest = null
-                    upToDateFlag = true
-                    if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
-                        state = JSONObject().put("stage", "idle")
+                    AndroidUpdatePolicy.ChannelCandidateDecision.DOWNGRADE_REQUIRES_REINSTALL -> {
+                        latestManifest = null; upToDateFlag = false
+                        if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                            state = JSONObject().put("stage", "error").put("reason", "channel_downgrade_reinstall")
+                        }
+                    }
+                    AndroidUpdatePolicy.ChannelCandidateDecision.UP_TO_DATE -> {
+                        latestManifest = null; upToDateFlag = true
+                        if (AndroidUpdatePolicy.isTerminal(stage()) || stage().isEmpty()) {
+                            state = JSONObject().put("stage", "idle")
+                        }
                     }
                 }
                 emitUiStateLocked(decision)

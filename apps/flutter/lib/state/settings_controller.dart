@@ -17,6 +17,7 @@ class SettingsController extends ChangeNotifier {
     this.onLanguageChanged,
     this.onAudioSettingsChanged,
     this.onRecommendationsReset,
+    this.onUpdateChannelChanged,
   }) : _settings = initialSettings ?? AppSettings() {
     _bridge.setLocale(_settings.locale);
   }
@@ -27,6 +28,7 @@ class SettingsController extends ChangeNotifier {
   Future<void> Function(SeaowLocale locale)? onLanguageChanged;
   Future<void> Function(AudioSettings audio)? onAudioSettingsChanged;
   Future<void> Function()? onRecommendationsReset;
+  Future<void> Function(SeaowAppChannel channel)? onUpdateChannelChanged;
 
   AppSettings _settings;
   String? _mobileStorageDir;
@@ -41,6 +43,7 @@ class SettingsController extends ChangeNotifier {
   SeaowLocale get locale => _settings.locale;
   SeaowStrings get strings => SeaowStrings.of(_settings.locale);
   SeaowThemePreference get themePreference => _settings.themePreference;
+  SeaowAppChannel get updateChannel => _settings.updateChannel;
   List<EqPreset> get eqPresets => _eqPresets;
   EqPresetId get activeEqPreset => _activeEqPreset;
   bool get recommendationsResetDone => _recommendationsResetDone;
@@ -204,6 +207,21 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> setThemeFromKey(String? rawKey) {
     return setThemePreference(parseSeaowThemePreference(rawKey));
+  }
+
+  /// Persists the preferred release channel (`release` / `beta` / `nightly`)
+  /// and notifies the updater to check the selected feed immediately.
+  Future<void> setUpdateChannel(SeaowAppChannel channel) async {
+    if (_disposed || _settings.updateChannel == channel) {
+      return;
+    }
+    _settings = _settings.copyWith(updateChannel: channel);
+    _safeNotify();
+    await _persistSettings();
+    if (_isInactive) {
+      return;
+    }
+    await onUpdateChannelChanged?.call(channel);
   }
 
   /// Switches FR <-> EN instantaneously, updates core `lang`, persists, and

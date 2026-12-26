@@ -149,15 +149,15 @@ case "${CHANNEL}" in
     SETUP_STEM="SeaowMusic"
     ;;
   beta)
-    PRODUCT_NAME="Seaow Music Beta"
-    APP_EXE="seaow-music-beta.exe"
-    APP_REG_KEY="Software\\Seaow\\Music Beta"
+    PRODUCT_NAME="Seaow Music"
+    APP_EXE="seaow-music.exe"
+    APP_REG_KEY="Software\\Seaow\\Music"
     SETUP_STEM="SeaowMusic-Beta"
     ;;
   nightly)
-    PRODUCT_NAME="Seaow Music Nightly"
-    APP_EXE="seaow-music-nightly.exe"
-    APP_REG_KEY="Software\\Seaow\\Music Nightly"
+    PRODUCT_NAME="Seaow Music"
+    APP_EXE="seaow-music.exe"
+    APP_REG_KEY="Software\\Seaow\\Music"
     SETUP_STEM="SeaowMusic-Nightly"
     ;;
   *)

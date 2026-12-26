@@ -270,15 +270,12 @@ test('build_flutter_windows_nsis.sh builds a full Flutter NSIS setup and refuses
   }
 });
 
-test('build_flutter_linux.sh builds isolated beta and nightly .deb packages with distinct identities', async () => {
+test('build_flutter_linux.sh builds unified single-install beta and nightly .deb packages with per-channel icons', async () => {
   const tmpRoot = await fs.realpath(os.tmpdir());
   const work = await fs.mkdtemp(path.join(tmpRoot, 'seaow_flutter_channels_'));
   try {
     const bundleDir = await createFakeLinuxBundle(work);
-    for (const [channel, pkg, bin, desktopId, displayName] of [
-      ['beta', 'seaow-music-beta', 'seaow-music-beta', 'com.seaow.music.beta', 'Seaow Music Beta'],
-      ['nightly', 'seaow-music-nightly', 'seaow-music-nightly', 'com.seaow.music.nightly', 'Seaow Music Nightly'],
-    ]) {
+    for (const channel of ['beta', 'nightly']) {
       const outDir = path.join(work, `out_${channel}`);
       const res = spawnSync(
         bash,
@@ -291,14 +288,21 @@ test('build_flutter_linux.sh builds isolated beta and nightly .deb packages with
       const extract = spawnSync('dpkg-deb', ['-R', debPath, inspectDir], { encoding: 'utf8' });
       assert.equal(extract.status, 0, extract.stderr);
       const control = await fs.readFile(path.join(inspectDir, 'DEBIAN', 'control'), 'utf8');
-      assert.match(control, new RegExp(`^Package: ${pkg}$`, 'm'));
+      assert.match(control, /^Package: seaow-music$/m);
       const desktop = await fs.readFile(
-        path.join(inspectDir, 'usr', 'share', 'applications', `${desktopId}.desktop`),
+        path.join(inspectDir, 'usr', 'share', 'applications', 'com.seaow.music.desktop'),
         'utf8'
       );
-      assert.match(desktop, new RegExp(`^Name=${displayName}$`, 'm'));
-      assert.match(desktop, new RegExp(`^Exec=${bin} %U$`, 'm'));
-      assert.match(desktop, new RegExp(`^Icon=${bin}$`, 'm'));
+      assert.match(desktop, /^Name=Seaow Music$/m);
+      assert.match(desktop, /^Exec=seaow-music %U$/m);
+      assert.match(desktop, /^Icon=seaow-music$/m);
+      const packagedIcon = await fs.readFile(
+        path.join(inspectDir, 'usr', 'share', 'icons', 'hicolor', '64x64', 'apps', 'seaow-music.png')
+      );
+      const expectedIcon = await fs.readFile(
+        path.join(repository, 'apps/flutter/assets/icons/channels', channel, '64x64.png')
+      );
+      assert.deepEqual(packagedIcon, expectedIcon);
     }
   } finally {
     await fs.rm(work, { recursive: true, force: true });

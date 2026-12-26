@@ -377,6 +377,7 @@ class _AboutPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = controller.strings;
+    final settings = controller.settings;
     final updates = controller.updates;
     final state = updates.state;
     final scheme = Theme.of(context).colorScheme;
@@ -398,7 +399,9 @@ class _AboutPane extends StatelessWidget {
           ? '${strings.aboutUpdateAvailable} \u00B7 $ver'
           : strings.aboutUpdateAvailable;
     } else if (state.stage == UpdateStage.error) {
-      statusText = strings.aboutUpdateError;
+      statusText = state.reason == 'channel_downgrade_reinstall'
+          ? strings.aboutChannelDowngradeAndroid
+          : strings.aboutUpdateError;
     } else {
       statusText = strings.aboutUpToDate;
     }
@@ -409,7 +412,10 @@ class _AboutPane extends StatelessWidget {
         _SettingsCard(
           child: Row(
             children: <Widget>[
-              const SeaowEmblem(size: 46.0),
+              SeaowEmblem(
+                size: 46.0,
+                channelOverride: settings.updateChannel,
+              ),
               const SizedBox(width: 14.0),
               Expanded(
                 child: Column(
@@ -457,6 +463,21 @@ class _AboutPane extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+        const SizedBox(height: 16.0),
+        _SettingSectionLabel(label: strings.aboutUpdateChannel),
+        const SizedBox(height: 8.0),
+        _PillSegmentRow<SeaowAppChannel>(
+          key: const ValueKey<String>('desktop_settings_channel_selector'),
+          selected: settings.updateChannel,
+          options: <(SeaowAppChannel, String)>[
+            (SeaowAppChannel.release, strings.channelProduction),
+            (SeaowAppChannel.beta, strings.channelBeta),
+            (SeaowAppChannel.nightly, strings.channelNightly),
+          ],
+          onSelected: (SeaowAppChannel ch) {
+            unawaited(settings.setUpdateChannel(ch));
+          },
         ),
         const SizedBox(height: 12.0),
         Text(
@@ -524,6 +545,7 @@ class _SettingSectionLabel extends StatelessWidget {
 
 class _PillSegmentRow<T> extends StatelessWidget {
   const _PillSegmentRow({
+    super.key,
     required this.selected,
     required this.options,
     required this.onSelected,

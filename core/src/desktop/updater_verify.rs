@@ -17,6 +17,7 @@ use crate::ffi::runtime_types::FfiCoreError;
 use crate::library::fs_secure;
 
 use super::storage::ReleaseChannel;
+pub use super::updater_semver::{is_newer_version, ParsedSemVer};
 
 /// Official Seaow Desktop Minisign public key (key ID `481DFBE96ADEDA3F`).
 pub const SEAOW_DESKTOP_MINISIGN_PUBKEY_B64: &str =
@@ -155,121 +156,6 @@ pub struct DesktopUpdateManifest {
     #[serde(default)]
     pub pub_date: Option<String>,
     pub platforms: BTreeMap<String, PlatformArtifactEntry>,
-}
-
-/// Parsed SemVer 2.0 release triple with optional pre-release tag.
-#[derive(Debug, Clone)]
-pub struct ParsedSemVer {
-    pub major: u64,
-    pub minor: u64,
-    pub patch: u64,
-    pub prerelease: Option<String>,
-}
-
-fn is_ascii_digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn parse_semver_part(part: Option<&str>, raw: &str) -> Result<u64, UpdaterError> {
-    part.filter(|s| is_ascii_digits(s))
-        .and_then(|s| s.parse::<u64>().ok())
-        .ok_or_else(|| UpdaterError::InvalidVersion(raw.to_owned()))
-}
-
-fn cmp_prerelease_ident(a: &str, b: &str) -> std::cmp::Ordering {
-    match (is_ascii_digits(a), is_ascii_digits(b)) {
-        (true, true) => match (a.parse::<u64>(), b.parse::<u64>()) {
-            (Ok(na), Ok(nb)) => na.cmp(&nb),
-            _ => {
-                let (ta, tb) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
-                ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb))
-            }
-        },
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        (false, false) => a.cmp(b),
-    }
-}
-
-fn cmp_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
-    let (mut ia, mut ib) = (a.split('.'), b.split('.'));
-    loop {
-        match (ia.next(), ib.next()) {
-            (Some(sa), Some(sb)) => match cmp_prerelease_ident(sa, sb) {
-                std::cmp::Ordering::Equal => continue,
-                non_eq => return non_eq,
-            },
-            (None, None) => return std::cmp::Ordering::Equal,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-        }
-    }
-}
-
-impl ParsedSemVer {
-    pub fn parse(raw: &str) -> Result<Self, UpdaterError> {
-        let raw_trimmed = raw.trim();
-        let trimmed = raw_trimmed.strip_prefix('v').unwrap_or(raw_trimmed);
-        if trimmed.is_empty() {
-            return Err(UpdaterError::InvalidVersion(raw.to_owned()));
-        }
-        let without_build = match trimmed.split_once('+') {
-            Some((core_pre, build)) if !build.is_empty() => core_pre,
-            Some(_) => return Err(UpdaterError::InvalidVersion(raw.to_owned())),
-            None => trimmed,
-        };
-        let (core, prerelease) = match without_build.split_once('-') {
-            Some((c, pre))
-                if !pre.is_empty()
-                    && pre.split('.').all(|s| {
-                        !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    }) =>
-            {
-                (c, Some(pre.to_owned()))
-            }
-            Some(_) => return Err(UpdaterError::InvalidVersion(raw.to_owned())),
-            None => (without_build, None),
-        };
-        let mut parts = core.split('.');
-        let major = parse_semver_part(parts.next(), raw)?;
-        let minor = parse_semver_part(parts.next(), raw)?;
-        let patch = parse_semver_part(parts.next(), raw)?;
-        if parts.next().is_some() {
-            return Err(UpdaterError::InvalidVersion(raw.to_owned()));
-        }
-        Ok(Self { major, minor, patch, prerelease })
-    }
-}
-
-impl PartialEq for ParsedSemVer {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == std::cmp::Ordering::Equal
-    }
-}
-impl Eq for ParsedSemVer {}
-
-impl Ord for ParsedSemVer {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.major, self.minor, self.patch)
-            .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| match (&self.prerelease, &other.prerelease) {
-                (None, None) => std::cmp::Ordering::Equal,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (Some(a), Some(b)) => cmp_prerelease(a, b),
-            })
-    }
-}
-
-impl PartialOrd for ParsedSemVer {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// Returns `true` strictly when `candidate` is newer than `current`.
-pub fn is_newer_version(current: &str, candidate: &str) -> Result<bool, UpdaterError> {
-    Ok(ParsedSemVer::parse(candidate)? > ParsedSemVer::parse(current)?)
 }
 
 /// Returns the manifest platform key for the running OS/architecture.
@@ -517,6 +403,7 @@ pub struct StagedPaths {
     pub sig_file: PathBuf,
     pub sha256_file: PathBuf,
     pub version_file: PathBuf,
+    pub channel_file: PathBuf,
 }
 
 /// Computes canonical staged artifact paths inside `updates_dir`.
@@ -526,6 +413,7 @@ pub fn staged_artifact_paths(updates_dir: &Path) -> StagedPaths {
         sig_file: updates_dir.join(format!("{STAGED_UPDATE_FILENAME}.sig")),
         sha256_file: updates_dir.join(format!("{STAGED_UPDATE_FILENAME}.sha256")),
         version_file: updates_dir.join(format!("{STAGED_UPDATE_FILENAME}.version")),
+        channel_file: updates_dir.join(format!("{STAGED_UPDATE_FILENAME}.channel")),
     }
 }
 
@@ -535,6 +423,7 @@ pub fn purge_staged_files(paths: &StagedPaths) {
     let _ = fs::remove_file(&paths.sig_file);
     let _ = fs::remove_file(&paths.sha256_file);
     let _ = fs::remove_file(&paths.version_file);
+    let _ = fs::remove_file(&paths.channel_file);
 }
 
 /// Receipt emitted after verifying an already-staged update artifact on disk.
@@ -543,6 +432,7 @@ pub struct VerifiedStagedUpdate {
     pub version: String,
     pub binary_path: PathBuf,
     pub sha256: String,
+    pub channel: Option<ReleaseChannel>,
 }
 
 /// Re-verifies the staged update on disk (SemVer > `current_version`, Minisign Ed25519, SHA-256).
@@ -551,6 +441,18 @@ pub struct VerifiedStagedUpdate {
 pub fn verify_staged_on_disk(
     updates_dir: &Path,
     current_version: &str,
+    pubkey_text: &str,
+) -> Result<VerifiedStagedUpdate, UpdaterError> {
+    verify_staged_on_disk_for_channel(updates_dir, current_version, None, pubkey_text)
+}
+
+/// Re-verifies the staged update on disk, allowing verified cross-channel switching when the
+/// staged `.channel` sidecar differs from `installed_channel` while keeping strict anti-downgrade
+/// for same-channel updates.
+pub fn verify_staged_on_disk_for_channel(
+    updates_dir: &Path,
+    current_version: &str,
+    installed_channel: Option<ReleaseChannel>,
     pubkey_text: &str,
 ) -> Result<VerifiedStagedUpdate, UpdaterError> {
     let paths = staged_artifact_paths(updates_dir);
@@ -566,7 +468,16 @@ pub fn verify_staged_on_disk(
             .trim()
             .to_owned();
         let staged_ver = ParsedSemVer::parse(&version)?;
-        if staged_ver <= cur_ver {
+        let staged_channel = fs::read_to_string(&paths.channel_file)
+            .ok()
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty())
+            .map(|raw| ReleaseChannel::from_identifier(&raw));
+        let is_channel_switch = matches!(
+            (staged_channel, installed_channel),
+            (Some(staged), Some(installed)) if staged != installed
+        );
+        if !is_channel_switch && staged_ver <= cur_ver {
             return Err(UpdaterError::NotReady);
         }
         let sig = fs::read_to_string(&paths.sig_file)
@@ -583,6 +494,7 @@ pub fn verify_staged_on_disk(
             version,
             binary_path: paths.final_bin.clone(),
             sha256,
+            channel: staged_channel,
         })
     })();
 
@@ -599,7 +511,30 @@ pub fn evaluate_manifest_for_platform(
     platform_key: &str,
     #[cfg(test)] test_base: Option<&str>,
 ) -> Result<Option<PlatformArtifactEntry>, UpdaterError> {
-    if !is_newer_version(current_version, &manifest.version)? {
+    evaluate_manifest_for_platform_with_switch(
+        manifest,
+        current_version,
+        platform_key,
+        false,
+        #[cfg(test)]
+        test_base,
+    )
+}
+
+/// Validates a parsed manifest, optionally allowing explicit cross-channel switches (e.g.
+/// `Nightly` -> `Production`) while still enforcing strict SemVer syntax, URL pinning, and
+/// Minisign signature format.
+pub fn evaluate_manifest_for_platform_with_switch(
+    manifest: &DesktopUpdateManifest,
+    current_version: &str,
+    platform_key: &str,
+    allow_channel_switch: bool,
+    #[cfg(test)] test_base: Option<&str>,
+) -> Result<Option<PlatformArtifactEntry>, UpdaterError> {
+    if allow_channel_switch {
+        ParsedSemVer::parse(current_version)?;
+        ParsedSemVer::parse(&manifest.version)?;
+    } else if !is_newer_version(current_version, &manifest.version)? {
         return Ok(None);
     }
     let entry = manifest

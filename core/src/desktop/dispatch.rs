@@ -360,13 +360,23 @@ pub(crate) fn dispatch_desktop_op(
 
     match op {
         "desktop_update_check_and_stage" => {
-            let channel = parse_channel_opt(args)?.unwrap_or_else(ReleaseChannel::detect);
+            let installed_channel = opt_non_empty_str(args, &["installedChannel", "installed_channel"])?
+                .map(ReleaseChannel::from_identifier)
+                .unwrap_or_else(ReleaseChannel::detect);
+            let channel = parse_channel_opt(args)?.unwrap_or(installed_channel);
             let current_version = opt_non_empty_str(args, &["currentVersion", "current_version"])?
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
                 .to_owned();
             let local_dir = resolve_local_dir(runtime, args)?;
             let lang = opt_lang(args);
-            let status = check_and_stage(runtime, channel, current_version, local_dir, lang);
+            let status = check_and_stage(
+                runtime,
+                channel,
+                installed_channel,
+                current_version,
+                local_dir,
+                lang,
+            );
             to_value(&status)
         }
         "desktop_update_status" => to_value(&status_snapshot()),

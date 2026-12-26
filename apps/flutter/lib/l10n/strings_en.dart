@@ -304,6 +304,12 @@ const SeaowStrings seaowStringsEn = SeaowStrings(
   aboutDownloadingPrefix: 'Downloading\u{2026}',
   aboutInstallingPrefix: 'Installing\u{2026}',
   aboutRetry: 'Try again',
+  aboutUpdateChannel: 'Update channel',
+  channelProduction: 'Production',
+  channelBeta: 'Beta',
+  channelNightly: 'Nightly',
+  aboutChannelDowngradeAndroid:
+      'To return to an earlier version, uninstall the app and reinstall this channel, or wait for the next update.',
   // Consumer Errors
   errorAuthNoBrowser: 'Install Google Chrome or Microsoft Edge, then try again.',
   errorAuthWindowClosed: 'The sign-in window was closed.',

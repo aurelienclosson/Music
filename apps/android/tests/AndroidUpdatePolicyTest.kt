@@ -131,4 +131,31 @@ class AndroidUpdatePolicyTest {
         restored.record("completed", "{\"stage\":\"completed\"}")
         assertEquals("{\"stage\":\"completed\"}", restored.snapshot("{}"))
     }
+
+    @Test fun channelCandidateEvaluationHandlesForwardSwitchEqualCodeAndDowngrade() {
+        assertEquals("release", AndroidUpdatePolicy.normalizeChannel(null))
+        assertEquals("beta", AndroidUpdatePolicy.normalizeChannel("BETA"))
+        assertEquals("nightly", AndroidUpdatePolicy.normalizeChannel("canary"))
+
+        assertEquals(
+            AndroidUpdatePolicy.ChannelCandidateDecision.AVAILABLE,
+            AndroidUpdatePolicy.evaluateChannelCandidate("release", "release", 2041000L, 2041100L, true, null, "a".repeat(64))
+        )
+        assertEquals(
+            AndroidUpdatePolicy.ChannelCandidateDecision.UP_TO_DATE,
+            AndroidUpdatePolicy.evaluateChannelCandidate("release", "release", 2041000L, 2041000L, false, null, "a".repeat(64))
+        )
+        assertEquals(
+            AndroidUpdatePolicy.ChannelCandidateDecision.AVAILABLE,
+            AndroidUpdatePolicy.evaluateChannelCandidate("release", "beta", 2041000L, 2041000L, false, "b".repeat(64), "a".repeat(64))
+        )
+        assertEquals(
+            AndroidUpdatePolicy.ChannelCandidateDecision.UP_TO_DATE,
+            AndroidUpdatePolicy.evaluateChannelCandidate("release", "beta", 2041000L, 2041000L, false, "a".repeat(64), "a".repeat(64))
+        )
+        assertEquals(
+            AndroidUpdatePolicy.ChannelCandidateDecision.DOWNGRADE_REQUIRES_REINSTALL,
+            AndroidUpdatePolicy.evaluateChannelCandidate("nightly", "release", 2050000L, 2041000L, false, "b".repeat(64), "a".repeat(64))
+        )
+    }
 }
