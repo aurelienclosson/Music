@@ -40,8 +40,15 @@ test('music.seaow.com serves landing, download, and privacy while isolating /upd
   const downloadBody = await download.text();
   assert.match(downloadBody, /Download Seaow Music/);
   assert.match(downloadBody, /\/updates\/release\/latest\.json/);
+  assert.match(downloadBody, /\/updates\/beta\/latest\.json/);
+  assert.match(downloadBody, /\/updates\/nightly\/latest\.json/);
   assert.match(downloadBody, /\/updates\/android\/latest\.json/);
+  assert.match(downloadBody, /\/updates\/android\/beta\/latest\.json/);
+  assert.match(downloadBody, /\/updates\/android\/nightly\/latest\.json/);
   assert.match(downloadBody, /\/updates\/android\/SeaowMusic_latest_arm64\.apk/);
+  assert.match(downloadBody, /#161210/);
+  assert.match(downloadBody, /#FFF8F4/);
+  assert.match(downloadBody, /#12141E/);
 
   const privacy = await worker.fetch(new Request('https://music.seaow.com/privacy?lang=en'));
   assert.equal(privacy.status, 200);

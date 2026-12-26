@@ -59,7 +59,8 @@ header {
 }
 .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.02em; font-size: 16px; }
-.dot { width: 10px; height: 10px; border-radius: 999px; background: var(--accent); display: inline-block; }
+.brand-mark { width: 26px; height: 26px; display: inline-flex; flex-shrink: 0; }
+.channel-dot { width: 14px; height: 14px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
 .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; color: var(--muted); }
 .nav-links a:hover { color: var(--fg); }
 .hero { padding: 76px 0 52px; }
@@ -116,6 +117,13 @@ export function resolveLang(request) {
   return 'fr';
 }
 
+const ESPRESSO_FAVICON_SVG =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23161210' stroke='%23372F2A' stroke-width='2'/%3E%3Cg fill='%23F2B880'%3E%3Crect x='11' y='29' width='4' height='6' rx='2'/%3E%3Crect x='17' y='23' width='4' height='18' rx='2'/%3E%3Crect x='23' y='17' width='4' height='30' rx='2'/%3E%3Crect x='30' y='11' width='4' height='42' rx='2'/%3E%3Crect x='37' y='17' width='4' height='30' rx='2'/%3E%3Crect x='43' y='23' width='4' height='18' rx='2'/%3E%3Crect x='49' y='29' width='4' height='6' rx='2'/%3E%3C/g%3E%3C/svg%3E";
+
+function renderBrandMarkSvg(bg = '#161210', rim = '#372F2A', bar = '#F2B880', size = 26) {
+  return `<svg class="brand-mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" fill="${bg}" stroke="${rim}" stroke-width="2"/><g fill="${bar}"><rect x="11" y="29" width="4" height="6" rx="2"/><rect x="17" y="23" width="4" height="18" rx="2"/><rect x="23" y="17" width="4" height="30" rx="2"/><rect x="30" y="11" width="4" height="42" rx="2"/><rect x="37" y="17" width="4" height="30" rx="2"/><rect x="43" y="23" width="4" height="18" rx="2"/><rect x="49" y="29" width="4" height="6" rx="2"/></g></svg>`;
+}
+
 function pageShell({ lang, title, description, brand, navHtml, bodyHtml, footerNote }) {
   return `<!doctype html>
 <html lang="${lang}">
@@ -123,13 +131,14 @@ function pageShell({ lang, title, description, brand, navHtml, bodyHtml, footerN
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="description" content="${description}" />
+  <link rel="icon" type="image/svg+xml" href="${ESPRESSO_FAVICON_SVG}" />
   <title>${title}</title>
   <style>${SHARED_STYLES}</style>
 </head>
 <body>
   <header>
     <div class="wrap nav">
-      <a class="brand" href="/"><span class="dot"></span>${brand}</a>
+      <a class="brand" href="/">${renderBrandMarkSvg()}${brand}</a>
       <nav class="nav-links">${navHtml}</nav>
     </div>
   </header>
@@ -299,6 +308,24 @@ function renderMusicLanding(lang, section = 'home') {
             <h3>Linux</h3>
             <p>${fr ? 'Packages .deb, .rpm, AppImage et Arch via le script officiel :' : '.deb, .rpm, AppImage, and Arch packages via the official installer:'}</p>
             <pre class="codebox">curl -fsSL https://music.seaow.com/install.sh | sh</pre>
+          </article>
+        </section>
+        <section class="grid">
+          <article class="card">
+            <h3>${renderBrandMarkSvg('#FFF8F4', '#D7C3B7', '#784922', 20)} Seaow Music Beta</h3>
+            <p>${fr ? 'Pré-versions stabilisées (logo Crema Light), installables à côté de la version Production.' : 'Pre-release builds (Crema Light emblem), installable alongside Production.'}</p>
+            <div class="cta-row" style="margin-top:12px">
+              <a class="btn" href="/updates/beta/latest.json">${fr ? 'Desktop Beta' : 'Desktop Beta'}</a>
+              <a class="btn" href="/updates/android/beta/latest.json">${fr ? 'Android Beta' : 'Android Beta'}</a>
+            </div>
+          </article>
+          <article class="card">
+            <h3>${renderBrandMarkSvg('#12141E', '#2A314A', '#9DB4FF', 20)} Seaow Music Nightly</h3>
+            <p>${fr ? 'Builds expérimentaux (logo Cold Brew Midnight), isolés de Production et Beta.' : 'Experimental builds (Cold Brew Midnight emblem), isolated from Production and Beta.'}</p>
+            <div class="cta-row" style="margin-top:12px">
+              <a class="btn" href="/updates/nightly/latest.json">${fr ? 'Desktop Nightly' : 'Desktop Nightly'}</a>
+              <a class="btn" href="/updates/android/nightly/latest.json">${fr ? 'Android Nightly' : 'Android Nightly'}</a>
+            </div>
           </article>
         </section>
       `,

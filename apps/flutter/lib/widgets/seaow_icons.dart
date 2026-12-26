@@ -131,6 +131,82 @@ class SeaowIcon extends StatelessWidget {
 /// Bar count variants for the circular waveform brand emblem.
 enum SeaowEmblemBars { five, seven }
 
+/// Release channel determining brand emblem color accents.
+enum SeaowAppChannel { release, beta, nightly }
+
+/// Compile-time channel slug passed via `--dart-define=SEAOW_CHANNEL=...`.
+const String kSeaowChannel = String.fromEnvironment(
+  'SEAOW_CHANNEL',
+  defaultValue: 'release',
+);
+
+/// Parses a raw channel string into a canonical [SeaowAppChannel].
+SeaowAppChannel parseSeaowAppChannel(String raw) {
+  switch (raw.trim().toLowerCase()) {
+    case 'beta':
+    case 'ptb':
+      return SeaowAppChannel.beta;
+    case 'nightly':
+    case 'canary':
+      return SeaowAppChannel.nightly;
+    default:
+      return SeaowAppChannel.release;
+  }
+}
+
+/// Active application channel resolved from [kSeaowChannel].
+SeaowAppChannel activeSeaowChannel() => parseSeaowAppChannel(kSeaowChannel);
+
+/// Channel-specific emblem brand palette (Beta Crema Light & Nightly Cold Brew Midnight).
+@immutable
+class SeaowEmblemPalette {
+  const SeaowEmblemPalette({
+    required this.backdrop,
+    required this.rim,
+    required this.primaryBar,
+    required this.outerBar,
+  });
+
+  final Color backdrop;
+  final Color rim;
+  final Color primaryBar;
+  final Color outerBar;
+
+  static const SeaowEmblemPalette productionEspresso = SeaowEmblemPalette(
+    backdrop: SeaowDarkColors.background,
+    rim: SeaowDarkColors.surfaceContainerHighest,
+    primaryBar: SeaowDarkColors.primary,
+    outerBar: SeaowDarkColors.primary,
+  );
+
+  static const SeaowEmblemPalette betaCrema = SeaowEmblemPalette(
+    backdrop: SeaowLightColors.background,
+    rim: SeaowLightColors.outlineVariant,
+    primaryBar: SeaowLightColors.primary,
+    outerBar: SeaowLightColors.primary,
+  );
+
+  static const SeaowEmblemPalette nightlyMidnight = SeaowEmblemPalette(
+    backdrop: Color(0xFF12141E),
+    rim: Color(0xFF2A314A),
+    primaryBar: Color(0xFF9DB4FF),
+    outerBar: Color(0xFF9DB4FF),
+  );
+
+  /// Returns the fixed brand palette for non-production channels, or `null` for
+  /// `release` so production keeps dynamic Espresso Dark / Crema Light theme tokens.
+  static SeaowEmblemPalette? forChannel(SeaowAppChannel channel) {
+    switch (channel) {
+      case SeaowAppChannel.beta:
+        return betaCrema;
+      case SeaowAppChannel.nightly:
+        return nightlyMidnight;
+      case SeaowAppChannel.release:
+        return null;
+    }
+  }
+}
+
 /// Pure GPU circular waveform emblem with zero text chrome.
 class SeaowEmblem extends StatelessWidget {
   const SeaowEmblem({
@@ -139,6 +215,7 @@ class SeaowEmblem extends StatelessWidget {
     this.bars = SeaowEmblemBars.five,
     this.showCircularBackdrop = true,
     this.monochrome = false,
+    this.channelOverride,
     this.primaryBarColor,
     this.outerBarColor,
     this.backdropColor,
@@ -149,6 +226,7 @@ class SeaowEmblem extends StatelessWidget {
   final SeaowEmblemBars bars;
   final bool showCircularBackdrop;
   final bool monochrome;
+  final SeaowAppChannel? channelOverride;
   final Color? primaryBarColor;
   final Color? outerBarColor;
   final Color? backdropColor;
@@ -158,13 +236,20 @@ class SeaowEmblem extends StatelessWidget {
   Widget build(BuildContext context) {
     final safeSize = size.isFinite && size > 0.0 ? size : 38.0;
     final scheme = Theme.of(context).colorScheme;
-    final effectiveOuter = outerBarColor ?? scheme.onSurface;
+    final channelPalette = SeaowEmblemPalette.forChannel(
+      channelOverride ?? activeSeaowChannel(),
+    );
+    final effectiveOuter =
+        outerBarColor ?? channelPalette?.outerBar ?? scheme.onSurface;
     final effectivePrimary = monochrome
         ? effectiveOuter
-        : (primaryBarColor ?? scheme.primary);
-    final effectiveBackdrop = backdropColor ?? scheme.surfaceContainerHigh;
+        : (primaryBarColor ?? channelPalette?.primaryBar ?? scheme.primary);
+    final effectiveBackdrop =
+        backdropColor ?? channelPalette?.backdrop ?? scheme.surfaceContainerHigh;
     final effectiveRim =
-        rimColor ?? scheme.outlineVariant.withValues(alpha: 0.72);
+        rimColor ??
+        channelPalette?.rim ??
+        scheme.outlineVariant.withValues(alpha: 0.72);
 
     return ExcludeSemantics(
       child: SizedBox.square(
