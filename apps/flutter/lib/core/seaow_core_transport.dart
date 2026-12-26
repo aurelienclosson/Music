@@ -1,4 +1,4 @@
-/// Abstract asynchronous transport for invoking Rust `seaowcore` operations.
+/// Abstract asynchronous transport for invoking Rust `engine` operations.
 ///
 /// Implemented by [FfiCoreTransport] (real background worker Isolate over
 /// `dart:ffi`) and [FakeCoreTransport] (hermetic in-memory test double).

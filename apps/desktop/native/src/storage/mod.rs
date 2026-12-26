@@ -2,7 +2,7 @@
 //!
 //! Enforces zero external directory leaks (`com.seaow.music`, `mpv`, `deno`, `yt-dlp`, `EBWebView`,
 //! `Crashpad` are never created), channel isolation (`Music`, `Music PTB`, `Music Canary`), owner-only
-//! permissions (`0700` dirs / `0600` files via `seaowcore::library::fs_secure`), crash-safe atomic
+//! permissions (`0700` dirs / `0600` files via `engine::library::fs_secure`), crash-safe atomic
 //! JSON settings persistence, and kernel-backed single-instance locking inside `Seaow/<channel>`.
 
 #[cfg(test)]
@@ -11,8 +11,8 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-use seaowcore::audio::Audio;
-use seaowcore::library::{fs_secure, paths};
+use engine::audio::Audio;
+use engine::library::{fs_secure, paths};
 use serde::{Deserialize, Serialize};
 
 /// Forbidden legacy or third-party directory names that must never be created by Tier B Desktop.
@@ -326,7 +326,7 @@ impl Default for DesktopSettings {
 }
 
 impl DesktopSettings {
-    /// Clamps out-of-range fields and normalizes enum strings and `seaowcore::audio::Audio`.
+    /// Clamps out-of-range fields and normalizes enum strings and `engine::audio::Audio`.
     pub fn sanitized(mut self) -> Self {
         if !matches!(
             self.theme_mode.as_str(),

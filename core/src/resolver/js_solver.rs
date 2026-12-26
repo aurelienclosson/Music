@@ -47,7 +47,7 @@ pub struct SolvedChallenges {
 /// Errors produced while loading a YouTube player script or solving `sig` / `n` challenges.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SolverError {
-    /// `seaowcore` was built without the default `js_solver` Cargo feature.
+    /// `engine` was built without the default `js_solver` Cargo feature.
     #[error("Playback stream preparation is unavailable.")]
     EngineDisabled,
 

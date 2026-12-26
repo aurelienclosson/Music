@@ -1,4 +1,4 @@
-//! Comprehensive unit and async tests for `seaowcore::auth` covering `SAPISIDHASH` determinism,
+//! Comprehensive unit and async tests for `engine::auth` covering `SAPISIDHASH` determinism,
 //! cookie injection rejection, v1.0.x `SavedIdentity` migration, HKDF-SHA256 `.seao` vault key
 //! parity, Google Account `Prénom Nom` resolution, offline grace, and sign-out zeroing/callbacks.
 

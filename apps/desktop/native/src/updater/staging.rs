@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use seaowcore::library::fs_secure;
+use engine::library::fs_secure;
 
 use super::{
     is_newer_version, sha256_hex, verify_native_binary_signature,

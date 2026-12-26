@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
-use seaowcore::offline::seao::is_safe_id;
+use engine::offline::seao::is_safe_id;
 
 use crate::player::Player;
 use crate::require_main_window;

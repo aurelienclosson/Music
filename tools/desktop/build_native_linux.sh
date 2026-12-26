@@ -203,7 +203,7 @@ Maintainer: Seaow <support@seaow.com>
 Homepage: https://music.seaow.com
 Description: ${DISPLAY_NAME} native single-process desktop music player
  Pure-Rust GPU-accelerated desktop music player powered by iced, wgpu,
- seaowcore, and dynamic in-process libmpv.
+ engine, and dynamic in-process libmpv.
 EOF
 chmod 0644 "${CONTROL_FILE}"
 

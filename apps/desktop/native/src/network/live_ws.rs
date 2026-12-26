@@ -1,7 +1,7 @@
 //! Live `iced::Subscription` WebSocket bridges for Seaow Connect (`wss://api.seaow.com`) and
 //! end-to-end encrypted Listen Together rooms (`wss://together.seaow.com`).
 //!
-//! Wraps `seaowcore::connect::{ConnectClient, TogetherTransport}` inside pure-Rust async streams
+//! Wraps `engine::connect::{ConnectClient, TogetherTransport}` inside pure-Rust async streams
 //! with shared bounded outbound senders so `AppState` pushes transport snapshots and E2E frames
 //! without blocking the UI thread.
 
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use iced::futures::SinkExt;
 use iced::{stream, Subscription};
-use seaowcore::connect::{
+use engine::connect::{
     derive_from_short_room_code, ConnectClient, ConnectClientFrame, ConnectCredentials,
     TogetherMessagePayload, TogetherRoomSession, TogetherSenderRole, TogetherTransport,
     TogetherWsEvent,

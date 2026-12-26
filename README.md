@@ -18,7 +18,7 @@ Cross-platform music player built with **Rust**, **Tauri 2**, **Svelte 5**, and 
 
 ```text
 Music/
-├── core/                  # Pure Rust domain core (seaowcore: audio, catalog, connect, library, offline, sync, ffi)
+├── core/                  # Pure Rust domain core (engine: audio, catalog, connect, library, offline, sync, ffi)
 ├── apps/
 │   ├── desktop/
 │   │   ├── shell/         # Minimal Tauri 2 host shell (Windows & Linux + Android bridge)

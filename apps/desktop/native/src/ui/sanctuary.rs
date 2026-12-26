@@ -97,7 +97,7 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     let remote_output = !matches!(
         state.network.active_output(),
-        seaowcore::connect::ActiveOutputTarget::Local
+        engine::connect::ActiveOutputTarget::Local
     );
     let green_dot = Canvas::new(GreenDotCanvas {
         rgb: tokens.success,

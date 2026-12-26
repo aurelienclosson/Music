@@ -37,13 +37,13 @@ void main() {
     });
   });
 
-  group('FfiCoreTransport real background worker Isolate over libseaowcore.so', () {
-    test('Discovers release libseaowcore.so, handles 20 concurrent calls, maps FR/EN errors, survives errors, and disposes cleanly', () async {
+  group('FfiCoreTransport real background worker Isolate over libengine.so', () {
+    test('Discovers release libengine.so, handles 20 concurrent calls, maps FR/EN errors, survives errors, and disposes cleanly', () async {
       final discovered = FfiCoreTransport.discoverLibraryPath();
       expect(
         discovered,
         isNotNull,
-        reason: 'Expected pre-built target/release/libseaowcore.so with C-ABI symbols',
+        reason: 'Expected pre-built target/release/libengine.so with C-ABI symbols',
       );
 
       final tempRoot = await Directory.systemTemp.createTemp('seaow_ffi_test_');

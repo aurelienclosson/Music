@@ -32,7 +32,7 @@ This document is the **single calibration reference** for both **human contribut
 
 ```text
 Music/
-├── core/                              # Pure Rust shared domain core (seaowcore + C-ABI + UniFFI)
+├── core/                              # Pure Rust shared domain core (engine + C-ABI + UniFFI)
 │   ├── src/
 │   │   ├── audio/                     # 10-band EQ, loudness normalization, volume-ramp crossfade, quality models
 │   │   ├── auth/                      # 1-click Google Sign-In, SAPISIDHASH, v1.0.x identity/master.key migration
@@ -109,7 +109,7 @@ Music/
 
 1. **SSH-Signed Conventional Commits**: Sign commits with SSH (`gpg.format = ssh`, `commit.gpgsign = true`) using clear English Conventional Commits (`feat(flutter): ...`, `feat(core): ...`, `fix(android): ...`, `docs: ...`).
 2. **Required Checks Before Merging or Tagging** (all must exit `0` with **0 warnings / 0 failures**):
-   - Rust & Windows Cross-Check: `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings`, `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace`, `cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc`, and `cargo xwin build --release -p seaowcore --target x86_64-pc-windows-msvc`
+   - Rust & Windows Cross-Check: `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings`, `TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace`, `cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc`, and `cargo xwin build --release -p engine --target x86_64-pc-windows-msvc`
    - Unified Flutter App: `(cd apps/flutter && flutter analyze && flutter test)`
    - Desktop Packaging: `node --test tools/desktop/tests/native_packaging.test.mjs tools/desktop/tests/flutter_packaging.test.mjs`
    - Android Native & Packaging: `bash apps/android/tests/run_native_tests.sh` and `node --test tools/android/tests/*.test.cjs`

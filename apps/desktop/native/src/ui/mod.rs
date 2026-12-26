@@ -281,9 +281,9 @@ mod tests {
     use crate::state::player::DesktopPlayerTab;
     use crate::storage::{ReleaseChannel, StorageBanner};
     use crate::theme::{CoverPaletteSamples, ThemePreference};
-    use seaowcore::auth::AuthSnapshot;
-    use seaowcore::catalog::model::{Entry, Kind};
-    use seaowcore::sync::SubscriptionPlan;
+    use engine::auth::AuthSnapshot;
+    use engine::catalog::model::{Entry, Kind};
+    use engine::sync::SubscriptionPlan;
 
     fn make_test_app(tag: &str) -> AppState {
         let root = std::env::temp_dir().join(format!("seaow_ui_{tag}_{}", std::process::id()));

@@ -1,5 +1,5 @@
 [package]
-name = "seaowcore"
+name = "engine"
 version = "2.4.10"
 description = "Seaow Music pure Rust domain core"
 authors = ["Seaow"]
@@ -7,7 +7,7 @@ edition = "2021"
 publish = false
 
 [lib]
-name = "seaowcore"
+name = "engine"
 crate-type = ["rlib", "cdylib"]
 
 [features]
@@ -23,7 +23,7 @@ js_solver = [
 bindgen = ["uniffi/cli"]
 
 [[bin]]
-name = "seaowcore_bindgen"
+name = "engine_bindgen"
 path = "src/ffi/bindgen.rs"
 required-features = ["bindgen"]
 

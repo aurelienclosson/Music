@@ -1,4 +1,4 @@
-//! Tauri command bridge for Last.fm scrobbling, delegating to `seaowcore::sync::lastfm`.
+//! Tauri command bridge for Last.fm scrobbling, delegating to `engine::sync::lastfm`.
 
 use std::collections::HashMap;
 
@@ -11,5 +11,5 @@ pub async fn lastfm_post(
     params: HashMap<String, String>,
 ) -> Result<String, String> {
     crate::require_main_window(&caller)?;
-    seaowcore::sync::lastfm::post(params).await
+    engine::sync::lastfm::post(params).await
 }

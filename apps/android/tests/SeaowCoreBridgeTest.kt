@@ -13,11 +13,11 @@ import java.nio.file.Files
 
 /**
  * JVM & UniFFI JNA unit tests verifying 100% of all 39 `ffi*` functions on [SeaowCoreBridge]
- * (`uniffi.seaowcore` contract v29) across Audio DSP, InnerTube Catalog JSON parsers, `.seao` v2
+ * (`uniffi.engine` contract v29) across Audio DSP, InnerTube Catalog JSON parsers, `.seao` v2
  * 64 KiB ChaCha20-Poly1305 AEAD cryptography, `Seaow/Music` paths, Connect, and Last.fm signing.
  *
- * When executed under Gradle (`testDirectDebugUnitTest`), `SeaowCoreFfi` loads `seaowcore` +
- * generated `uniffi.seaowcore.SeaowcoreKt` (`isNativeUniffiLoaded == true`) so all 39 methods run
+ * When executed under Gradle (`testDirectDebugUnitTest`), `SeaowCoreFfi` loads `engine` +
+ * generated `uniffi.engine.EngineKt` (`isNativeUniffiLoaded == true`) so all 39 methods run
  * end-to-end through JNA into Rust; under standalone `kotlinc` (`run_native_tests.{ps1,sh}`), the
  * exact same assertions verify `SeaowCoreJvmFallback`.
  */
@@ -25,12 +25,12 @@ class SeaowCoreBridgeTest {
 
     @Test
     fun nativeUniffiBindingLoadsWhenGeneratedFacadeAndCdylibArePresent() {
-        val hasGeneratedFacade = runCatching { Class.forName("uniffi.seaowcore.SeaowcoreKt") }.isSuccess
+        val hasGeneratedFacade = runCatching { Class.forName("uniffi.engine.EngineKt") }.isSuccess
         val hasJna = runCatching { Class.forName("com.sun.jna.Native") }.isSuccess
         val jnaPath = System.getProperty("jna.library.path").orEmpty()
         if (hasGeneratedFacade && hasJna && jnaPath.isNotBlank()) {
             assertTrue(
-                "SeaowCoreBridge must activate UniffiJnaBindings (contract v29) when seaowcore + SeaowcoreKt are present",
+                "SeaowCoreBridge must activate UniffiJnaBindings (contract v29) when engine + EngineKt are present",
                 SeaowCoreBridge.isNativeUniffiLoaded
             )
         }

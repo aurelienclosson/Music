@@ -1,3 +1,3 @@
-//! Re-exports the pure Rust audio DSP configuration from `seaowcore::audio`.
+//! Re-exports the pure Rust audio DSP configuration from `engine::audio`.
 
-pub use seaowcore::audio::*;
+pub use engine::audio::*;

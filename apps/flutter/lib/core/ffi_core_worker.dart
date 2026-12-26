@@ -46,7 +46,7 @@ _OpenedLibrary _loadCoreLibrary({String? explicitPath}) {
     }
   }
   throw StateError(
-    'Unable to load seaowcore native library with C-ABI symbols.',
+    'Unable to load engine native library with C-ABI symbols.',
   );
 }
 
@@ -76,11 +76,11 @@ List<String> _candidateLibraryPaths({String? explicitPath}) {
   addIfNonEmpty(Platform.environment['SEAOW_CORE_LIB_PATH']);
 
   if (Platform.isAndroid) {
-    addIfNonEmpty('libseaowcore.so');
+    addIfNonEmpty('libengine.so');
     return result;
   }
 
-  final fileName = Platform.isWindows ? 'seaowcore.dll' : 'libseaowcore.so';
+  final fileName = Platform.isWindows ? 'engine.dll' : 'libengine.so';
   final sep = Platform.pathSeparator;
   final exeDir = File(Platform.resolvedExecutable).parent.path;
 

@@ -261,8 +261,8 @@ impl AppState {
     pub fn receive_listen_together_frame(
         &mut self,
         wire_bytes: &[u8],
-    ) -> Result<seaowcore::connect::TogetherMessage, seaowcore::connect::TogetherCryptoError> {
-        use seaowcore::connect::TogetherMessagePayload;
+    ) -> Result<engine::connect::TogetherMessage, engine::connect::TogetherCryptoError> {
+        use engine::connect::TogetherMessagePayload;
         let msg = self.network.receive_together_wire_frame(wire_bytes)?;
         match &msg.payload {
             TogetherMessagePayload::Hello { .. } | TogetherMessagePayload::Here { .. } => {
@@ -291,9 +291,9 @@ impl AppState {
     /// Applies an inbound Seaow Connect server frame and executes any accepted remote command.
     pub fn apply_connect_frame(
         &mut self,
-        frame: seaowcore::connect::ConnectServerFrame,
-    ) -> seaowcore::connect::ConnectFrameOutcome {
-        use seaowcore::connect::{ConnectFrameOutcome, RemoteTransportCommand};
+        frame: engine::connect::ConnectServerFrame,
+    ) -> engine::connect::ConnectFrameOutcome {
+        use engine::connect::{ConnectFrameOutcome, RemoteTransportCommand};
         let outcome = self.network.apply_connect_server_frame(frame);
         if let ConnectFrameOutcome::ExecuteCommand { ref command, .. } = outcome {
             match command {
@@ -352,7 +352,7 @@ impl AppState {
         message: &crate::state::Message,
     ) -> bool {
         use crate::state::Message;
-        use seaowcore::audio::BANDS;
+        use engine::audio::BANDS;
 
         match message {
             Message::StartListenTogetherRoom => {
@@ -514,7 +514,7 @@ mod tests {
     use crate::platform::window_modes::{WindowMode, MINI_PLAYER_HEIGHT, MINI_PLAYER_WIDTH};
     use crate::state::{AppState, Message};
     use crate::storage::{ReleaseChannel, StorageBanner};
-    use seaowcore::catalog::model::{Entry, Kind};
+    use engine::catalog::model::{Entry, Kind};
 
     fn make_runtime_state(startup: StartupArgs) -> AppState {
         let root = std::env::temp_dir().join(format!(

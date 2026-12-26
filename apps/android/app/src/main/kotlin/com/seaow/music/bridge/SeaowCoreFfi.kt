@@ -6,13 +6,13 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 
 /**
- * JNA / UniFFI (`uniffi = "0.29"`) native library adapter for `libseaowcore.so` (`package uniffi.seaowcore`).
+ * JNA / UniFFI (`uniffi = "0.29"`) native library adapter for `libengine.so` (`package uniffi.engine`).
  *
- * Binds `seaowcore` (`uniffi::setup_scaffolding!("seaowcore")`) packaged inside Android `jniLibs`
- * (`arm64-v8a`, `x86_64`) via `com.sun.jna.Native`, verifies `ffi_seaowcore_uniffi_contract_version() == 29`,
- * and forwards **100% of all `ffi*` functions** to `uniffi.seaowcore.SeaowcoreKt` via
- * [SeaowCoreUniffiMapper] — falling back to [SeaowCoreJvmFallback] exclusively when `libseaowcore`
- * or `uniffi.seaowcore.SeaowcoreKt` is not loaded in standalone host JVM unit tests.
+ * Binds `engine` (`uniffi::setup_scaffolding!("engine")`) packaged inside Android `jniLibs`
+ * (`arm64-v8a`, `x86_64`) via `com.sun.jna.Native`, verifies `ffi_engine_uniffi_contract_version() == 29`,
+ * and forwards **100% of all `ffi*` functions** to `uniffi.engine.EngineKt` via
+ * [SeaowCoreUniffiMapper] — falling back to [SeaowCoreJvmFallback] exclusively when `libengine`
+ * or `uniffi.engine.EngineKt` is not loaded in standalone host JVM unit tests.
  */
 interface SeaowCoreUniffiJnaLibrary : Library {
     @Structure.FieldOrder("capacity", "len", "data")
@@ -31,22 +31,22 @@ interface SeaowCoreUniffiJnaLibrary : Library {
     }
 
     // UniFFI 0.29 scaffolding contract check and exported C-ABI checksums from `core/src/ffi/`
-    fun ffi_seaowcore_uniffi_contract_version(): Int
-    fun uniffi_seaowcore_checksum_func_ffi_core_version(): Short
-    fun uniffi_seaowcore_checksum_func_ffi_eq_band_frequencies(): Short
-    fun uniffi_seaowcore_checksum_func_ffi_decrypt_seao_v2_range(): Short
+    fun ffi_engine_uniffi_contract_version(): Int
+    fun uniffi_engine_checksum_func_ffi_core_version(): Short
+    fun uniffi_engine_checksum_func_ffi_eq_band_frequencies(): Short
+    fun uniffi_engine_checksum_func_ffi_decrypt_seao_v2_range(): Short
 }
 
 object SeaowCoreFfi {
-    const val LIBRARY_NAME = "seaowcore"
-    const val UNIFFI_PACKAGE = "uniffi.seaowcore"
-    const val UNIFFI_FACADE_CLASS = "uniffi.seaowcore.SeaowcoreKt"
+    const val LIBRARY_NAME = "engine"
+    const val UNIFFI_PACKAGE = "uniffi.engine"
+    const val UNIFFI_FACADE_CLASS = "uniffi.engine.EngineKt"
     const val EXPECTED_UNIFFI_CONTRACT_VERSION = 29
 
     @Volatile
     private var cachedJnaLibrary: SeaowCoreUniffiJnaLibrary? = null
 
-    /** Loads `libseaowcore.so` (or host `seaowcore`) via JNA if available on `jna.library.path`. */
+    /** Loads `libengine.so` (or host `engine`) via JNA if available on `jna.library.path`. */
     @JvmStatic
     fun loadJnaLibraryOrNull(): SeaowCoreUniffiJnaLibrary? {
         cachedJnaLibrary?.let { return it }
@@ -61,13 +61,13 @@ object SeaowCoreFfi {
      * Entry point called reflectively by [SeaowCoreBridge] so pure-Kotlin JVM tests execute without
      * requiring the Android `jna.aar` artifact on the host `kotlinc` classpath.
      *
-     * Returns [UniffiJnaBindings] forwarding 100% of all `ffi*` calls to `uniffi.seaowcore.SeaowcoreKt`
-     * when `libseaowcore` (`contractVersion == 29`) and `SeaowcoreKt` are both present; otherwise `null`.
+     * Returns [UniffiJnaBindings] forwarding 100% of all `ffi*` calls to `uniffi.engine.EngineKt`
+     * when `libengine` (`contractVersion == 29`) and `EngineKt` are both present; otherwise `null`.
      */
     @JvmStatic
     fun tryCreateNativeBindings(): SeaowCoreBindings? {
         val jna = loadJnaLibraryOrNull() ?: return null
-        val contractVersion = runCatching { jna.ffi_seaowcore_uniffi_contract_version() }.getOrDefault(-1)
+        val contractVersion = runCatching { jna.ffi_engine_uniffi_contract_version() }.getOrDefault(-1)
         if (contractVersion != EXPECTED_UNIFFI_CONTRACT_VERSION) return null
         val generatedFacade = runCatching { Class.forName(UNIFFI_FACADE_CLASS) }.getOrNull() ?: return null
         return UniffiJnaBindings(jna, generatedFacade)
@@ -82,13 +82,13 @@ object SeaowCoreFfi {
 
         override val isNativeUniffiLoaded: Boolean
             get() = runCatching {
-                jna.ffi_seaowcore_uniffi_contract_version() == EXPECTED_UNIFFI_CONTRACT_VERSION
+                jna.ffi_engine_uniffi_contract_version() == EXPECTED_UNIFFI_CONTRACT_VERSION
             }.getOrDefault(false)
 
         override fun ffiCoreVersion(): String =
             SeaowCoreUniffiMapper.invokeFacade(facade, "ffiCoreVersion") as String
 
-        // --- 1. Audio DSP (11/11 delegated to uniffi.seaowcore) ---
+        // --- 1. Audio DSP (11/11 delegated to uniffi.engine) ---
 
         override fun ffiEqBandFrequencies(): List<UInt> =
             SeaowCoreUniffiMapper.toUIntList(
@@ -166,7 +166,7 @@ object SeaowCoreFfi {
                 steps
             ) as List<*>).mapNotNull { it?.let(SeaowCoreUniffiMapper::fromUniffiCrossfadePoint) }
 
-        // --- 2. Catalog & InnerTube JSON Parsers (8/8 delegated to uniffi.seaowcore) ---
+        // --- 2. Catalog & InnerTube JSON Parsers (8/8 delegated to uniffi.engine) ---
 
         override fun ffiParseHomeJson(rawJson: String): List<FfiHomeShelf> =
             (SeaowCoreUniffiMapper.invokeFacade(facade, "ffiParseHomeJson", rawJson) as List<*>)

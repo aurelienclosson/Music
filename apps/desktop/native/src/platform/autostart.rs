@@ -14,7 +14,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 #[cfg(any(target_os = "linux", test))]
-use seaowcore::library::fs_secure;
+use engine::library::fs_secure;
 
 use crate::storage::ReleaseChannel;
 

@@ -14,11 +14,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Deterministic pure-Kotlin JVM fallback implementing 100% of `uniffi.seaowcore` ([SeaowCoreBindings])
+ * Deterministic pure-Kotlin JVM fallback implementing 100% of `uniffi.engine` ([SeaowCoreBindings])
  * with bit-for-bit parity against `core/src/ffi/{audio,catalog,offline,platform}.rs`.
  *
  * Delegates `.seao` v2 AEAD container cryptography to [SeaowCoreSeaoJvmCrypto] and catalog/Connect
- * JSON parsing to [SeaowCoreJsonSupport]. Activated automatically on host JVMs when `libseaowcore.so`
+ * JSON parsing to [SeaowCoreJsonSupport]. Activated automatically on host JVMs when `libengine.so`
  * is not loaded in `java.library.path`.
  */
 internal object SeaowCoreJvmFallback : SeaowCoreBindings {

@@ -230,7 +230,7 @@ fn playlist_picker_card<'a>(
     state: &'a AppState,
     track: &'a crate::state::player::TrackItem,
     loading: bool,
-    choices: &'a [seaowcore::catalog::model::PlaylistChoice],
+    choices: &'a [engine::catalog::model::PlaylistChoice],
     new_title: &'a str,
     error: Option<&'a str>,
 ) -> Element<'a, Message> {

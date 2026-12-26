@@ -19,7 +19,7 @@
 //! - `download`: worker loop, HTTP `206` range resume, streaming `.seao` v2 sealing, cover/lyrics cache.
 //! - `commands`: main-window-gated Tauri IPC commands.
 
-pub use seaowcore::offline::seao::*;
+pub use engine::offline::seao::*;
 
 mod commands;
 mod download;

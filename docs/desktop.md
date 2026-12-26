@@ -18,7 +18,7 @@ Platform guide dedicated exclusively to the **Desktop (Windows & Linux)** builds
   - **Storage Confinement (`Seaow/Music`)**: `%APPDATA%\Seaow\Music` & `%LOCALAPPDATA%\Seaow\Music` (Windows), `$XDG_CONFIG_HOME/Seaow/Music` & `$XDG_DATA_HOME/Seaow/Music` (Linux), reading existing `v1.0.x`/`v2.3.0` `identity.json`, `master.key`, `taste.json`, `settings.json` (`keepInTray: false` default), and `.seao` v2 offline vaults seamlessly.
 - **Fast Windows CI & Local Zero-Trust Packaging**:
   - `.github/workflows/build_flutter_windows.yml` (`timeout-minutes: 15`, cached Flutter `3.50.0`) runs ONLY `flutter build windows --release` — zero Rust, zero Cargo, zero signing keys on CI.
-  - `seaowcore.dll` is cross-compiled locally via `cargo-xwin`, merged with `libmpv-2.dll` + `libmpv-source.txt` and packaged via `tools/desktop/build_flutter_windows_nsis.sh` + `tools/desktop/flutter_installer.nsi` (`makensis`, supporting `SEAOW_UPDATE_RESTART` silent auto-relaunch OTA and self-PID-safe `taskkill`).
+  - `engine.dll` is cross-compiled locally via `cargo-xwin`, merged with `libmpv-2.dll` + `libmpv-source.txt` and packaged via `tools/desktop/build_flutter_windows_nsis.sh` + `tools/desktop/flutter_installer.nsi` (`makensis`, supporting `SEAOW_UPDATE_RESTART` silent auto-relaunch OTA and self-PID-safe `taskkill`).
   - Linux is packaged via `tools/desktop/build_flutter_linux.sh` into deterministic root-owned `SeaowMusic_latest_x86_64.deb` (`Depends: libmpv2 | libmpv1, libgtk-3-0, libc6`, `/usr/lib/seaow-music/` + `/usr/bin/seaow-music` symlink) and self-extracting `seaow-music-linux-x86_64` (`0700` atomic extraction into `Seaow/Music/bundle/<ver>/`).
   - Legacy `apps/desktop/{native,shell,web}/` and `tools/desktop/build_native_*` remain intact and version-aligned (`2.4.0`) for regression continuity.
 
@@ -40,8 +40,8 @@ Platform guide dedicated exclusively to the **Desktop (Windows & Linux)** builds
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace
 cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc
-cargo xwin build --release -p seaowcore --target x86_64-pc-windows-msvc
-cargo build --release -p seaowcore
+cargo xwin build --release -p engine --target x86_64-pc-windows-msvc
+cargo build --release -p engine
 (cd apps/flutter && flutter analyze && flutter test)
 node --test tools/desktop/tests/native_packaging.test.mjs tools/desktop/tests/flutter_packaging.test.mjs
 pnpm --dir apps/desktop/web check && pnpm --dir apps/desktop/web test

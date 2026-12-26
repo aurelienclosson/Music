@@ -1,6 +1,6 @@
 //! UniFFI audio DSP wrappers delegating to [`crate::audio`].
 //!
-//! Enforces `seaowcore` audio invariants across native hosts:
+//! Enforces `engine` audio invariants across native hosts:
 //! - 10-band octave equalizer centered at `31 Hz .. 16 kHz` clamped to `[-12.0, +12.0]` dB
 //!   (`[-1200, +1200]` millibels for Android Media3 / `Equalizer`).
 //! - Loudness normalization targeting `-14.0` LUFS with `-1.5` dBTP true-peak headroom and

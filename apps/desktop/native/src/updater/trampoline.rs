@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use seaowcore::library::fs_secure;
+use engine::library::fs_secure;
 
 use super::staging::{
     sync_mpv_companions_only, verify_installed_shadow_binary_with_key, NATIVE_SHADOW_BIN_NAME,

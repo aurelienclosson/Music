@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use iced::Task;
-use seaowcore::ytm::LikeStatus;
+use engine::ytm::LikeStatus;
 
 use super::artwork::fetch_and_decode_cover;
 use crate::state::library::OverlayModal;

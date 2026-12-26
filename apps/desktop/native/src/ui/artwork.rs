@@ -2,7 +2,7 @@
 //! pre-blurred `64x64` aura generator, and real 4-zone WCAG 2.1 luminance palette extractor.
 //!
 //! Enforces strict security and performance invariants:
-//! - Only allowlisted HTTPS cover hosts (`seaowcore::offline::seao::is_allowed_cover_url`) and
+//! - Only allowlisted HTTPS cover hosts (`engine::offline::seao::is_allowed_cover_url`) and
 //!   allowlisted redirects (`is_allowed_media_redirect`) are ever fetched, capped at 5 MiB.
 //! - Disk cache resides strictly inside `Seaow/<channel>/cache/covers/` with `0700`/`0600` perms.
 //! - Offline tracks decrypt their `.seao` v2 covers in RAM via `SeaowRuntime::read_offline_cover`
@@ -20,9 +20,9 @@ use iced::widget::canvas::Canvas;
 use iced::widget::image as iced_image;
 use iced::{ContentFit, Element, Length};
 use image::imageops::FilterType;
-use seaowcore::library::fs_secure;
-use seaowcore::offline::seao::{is_allowed_cover_url, is_allowed_media_redirect};
-use seaowcore::runtime::SeaowRuntime;
+use engine::library::fs_secure;
+use engine::offline::seao::{is_allowed_cover_url, is_allowed_media_redirect};
+use engine::runtime::SeaowRuntime;
 
 use super::artwork_blur::{box_blur_rgba_3pass, smooth_aura};
 use super::rounded::{round_corners_rgba, square_crop, square_variant};

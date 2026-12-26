@@ -2,7 +2,7 @@
 //! `ReplayWindow` (`seq: u64`) anti-replay protection for Seaow Music Listen Together.
 //!
 //! Re-exports [`super::together_keys`] and [`super::together_state`] so callers importing
-//! `seaowcore::connect::together_e2e::*` access key derivation, AEAD framing, and synchronized
+//! `engine::connect::together_e2e::*` access key derivation, AEAD framing, and synchronized
 //! session state from a single boundary while keeping every file `<= 700` lines.
 
 use std::collections::{HashMap, VecDeque};

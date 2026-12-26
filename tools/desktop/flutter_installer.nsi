@@ -2,7 +2,7 @@
 ; Seaow Music — Unified Flutter Material Design 3 Windows NSIS Installer
 ;
 ; Packages the complete Flutter Windows x64 release bundle (`seaow-music.exe`,
-; `flutter_windows.dll`, `seaowcore.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
+; `flutter_windows.dll`, `engine.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
 ; any additional runtime DLLs, recursive `data/`, and `icons\icon.ico`) into
 ; `$LOCALAPPDATA\Programs\Seaow Music`.
 ;
@@ -160,7 +160,7 @@ Section "Install" SecInstall
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}/${APP_EXE}"
   File "${STAGE_DIR}/flutter_windows.dll"
-  File "${STAGE_DIR}/seaowcore.dll"
+  File "${STAGE_DIR}/engine.dll"
   File "${STAGE_DIR}/libmpv-2.dll"
   File "${STAGE_DIR}/libmpv-source.txt"
   File /nonfatal "${STAGE_DIR}/*.dll"

@@ -1792,6 +1792,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
+name = "engine"
+version = "2.4.10"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hkdf",
+ "libloading 0.8.9",
+ "log",
+ "minisign-verify",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_parser",
+ "oxc_span",
+ "pbkdf2",
+ "reqwest 0.12.28",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "souvlaki",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "uniffi",
+ "url",
+]
+
+[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6119,6 +6152,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "discord-rich-presence",
+ "engine",
  "getrandom 0.3.4",
  "hkdf",
  "libloading 0.8.9",
@@ -6126,7 +6160,6 @@ dependencies = [
  "minisign-verify",
  "raw-window-handle",
  "reqwest 0.12.28",
- "seaowcore",
  "semver",
  "serde",
  "serde_json",
@@ -6145,43 +6178,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "seaowcore"
-version = "2.4.10"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "chacha20poly1305",
- "futures-util",
- "getrandom 0.3.4",
- "hkdf",
- "libloading 0.8.9",
- "log",
- "minisign-verify",
- "oxc_allocator",
- "oxc_ast",
- "oxc_ast_visit",
- "oxc_parser",
- "oxc_span",
- "pbkdf2",
- "reqwest 0.12.28",
- "rquickjs",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "souvlaki",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "uniffi",
- "url",
-]
-
-[[package]]
 name = "seaowdesktop"
 version = "2.4.10"
 dependencies = [
  "base64 0.22.1",
+ "engine",
  "iced",
  "image 0.25.10",
  "libloading 0.8.9",
@@ -6189,7 +6190,6 @@ dependencies = [
  "minisign-verify",
  "qrcode",
  "reqwest 0.12.28",
- "seaowcore",
  "serde",
  "serde_json",
  "sha2",

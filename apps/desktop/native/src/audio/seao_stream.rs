@@ -4,7 +4,7 @@
 //! Enforces strict zero-leak offline playback invariants:
 //! - Decrypts 64 KiB `ChaCha20-Poly1305` AEAD chunks on demand strictly in RAM with zero
 //!   plaintext disk files and zero localhost TCP sockets.
-//! - Rejects path traversal or malformed track IDs via `seaowcore::offline::seao::is_safe_id`.
+//! - Rejects path traversal or malformed track IDs via `engine::offline::seao::is_safe_id`.
 //! - Zeroizes derived AEAD file keys and cached plaintext chunk buffers on stream close (`Drop`).
 //! - Wraps all C ABI callbacks with `std::panic::catch_unwind` so Rust panics never unwind across FFI.
 
@@ -16,11 +16,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use seaowcore::offline::seao::{
+use engine::offline::seao::{
     self, chunk_disk_offset, chunk_plain_len, decrypt_chunk, derive_file_keys, is_safe_id,
     read_container_header, SeaoFileKeys, SeaoHeader, SEAO_TAG_LEN,
 };
-use seaowcore::runtime::SeaowRuntime;
+use engine::runtime::SeaowRuntime;
 
 /// `MPV_ERROR_SUCCESS` (`0`).
 pub const MPV_ERROR_SUCCESS: c_int = 0;

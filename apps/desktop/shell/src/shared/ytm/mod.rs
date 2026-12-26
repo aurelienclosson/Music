@@ -2,7 +2,7 @@
 //!
 //! Talks to the same `music.youtube.com/youtubei/v1` API as a browser: anonymously until the user
 //! signs in (`auth`), then with their session cookies and `SAPISIDHASH` authorization. Domain
-//! models and JSON parsers live in `seaowcore::catalog::{model, parse}`; this module composes:
+//! models and JSON parsers live in `engine::catalog::{model, parse}`; this module composes:
 //! - `client`: HTTP/2 transport, retries, cancellation handles, per-playlist locks, video matching.
 //! - `cache`: bounded LRU page cache with TTL and `playlist_snapshot_epoch` stale-write guards.
 //! - `browse`: search, home, explore/podcasts, page resolution, continuations, InnerTube bridge.
@@ -12,7 +12,7 @@
 //! - `strict_snapshot`: fail-closed strict playlist snapshots for offline reconciliation.
 //! - `playlists`: main-window-gated playlist CRUD, deduplicated additions, and cover sync.
 
-pub use seaowcore::catalog::{model, parse};
+pub use engine::catalog::{model, parse};
 pub mod sync_cover;
 
 mod browse;

@@ -1,9 +1,9 @@
 //! Native single-process network runtime (`NativeNetworkRuntime`) bridging `seaowdesktop`
-//! to `seaowcore::connect` (Seaow Connect multi-device handoff + live WebSocket + Listen Together
+//! to `engine::connect` (Seaow Connect multi-device handoff + live WebSocket + Listen Together
 //! `AES-256-GCM` + `PBKDF2-SHA256` 210,000-iteration E2E rooms with monotonic anti-replay `seq`)
 //! and Last.fm credential helpers.
 //!
-//! Authentication & account identity live strictly inside `seaowcore::runtime::SeaowRuntime`
+//! Authentication & account identity live strictly inside `engine::runtime::SeaowRuntime`
 //! (`banner.local_dir`) so there is never a duplicate `AccountSessionGuard` on `config_dir`.
 
 pub mod live_ws;
@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use seaowcore::connect::{
+use engine::connect::{
     derive_from_short_room_code, generate_random_token, generate_short_room_code,
     is_valid_connect_id, sanitize_device_name, ActiveOutputTarget, ConnectClientFrame,
     ConnectCredentials, ConnectFrameOutcome, ConnectProtocolError, ConnectRepeatMode,
@@ -22,7 +22,7 @@ use seaowcore::connect::{
     TogetherEnvelope, TogetherMessage, TogetherMessagePayload, TogetherRoomSession,
     TogetherSenderRole,
 };
-use seaowcore::library::fs_secure;
+use engine::library::fs_secure;
 
 use crate::state::player::{PlayerState, RepeatMode};
 use crate::storage::StorageBanner;
@@ -430,8 +430,8 @@ mod tests {
     use super::*;
     use crate::state::{AppState, Message};
     use crate::storage::ReleaseChannel;
-    use seaowcore::sync::{AccountTransitionKind, SubscriptionPlan};
-    use seaowcore::taste::{ListeningContext, TasteSignal, TasteSignalKind, TasteTrackCandidate};
+    use engine::sync::{AccountTransitionKind, SubscriptionPlan};
+    use engine::taste::{ListeningContext, TasteSignal, TasteSignalKind, TasteTrackCandidate};
     use serde_json::json;
 
     fn sandboxed_app(tag: &str) -> (PathBuf, AppState) {

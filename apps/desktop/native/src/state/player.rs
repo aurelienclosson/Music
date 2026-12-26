@@ -6,9 +6,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use seaowcore::catalog::model::{ArtistRef, Entry, Kind, Lyrics};
-use seaowcore::taste::TasteTrackCandidate;
-use seaowcore::ytm::LikeStatus;
+use engine::catalog::model::{ArtistRef, Entry, Kind, Lyrics};
+use engine::taste::TasteTrackCandidate;
+use engine::ytm::LikeStatus;
 use serde::{Deserialize, Serialize};
 
 use crate::theme::CoverPaletteSamples;
@@ -108,7 +108,7 @@ impl DensityMode {
     }
 }
 
-/// Rich playable track model bridged directly to `seaowcore::catalog::model::{Entry, Lyrics}`.
+/// Rich playable track model bridged directly to `engine::catalog::model::{Entry, Lyrics}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackItem {
     pub id: String,

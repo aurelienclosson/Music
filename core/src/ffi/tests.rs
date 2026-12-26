@@ -1,5 +1,5 @@
 //! Comprehensive unit tests exercising every UniFFI export in [`crate::ffi`] against real
-//! `seaowcore` domain data (10-band EQ DSP, InnerTube catalog JSON parsing, `.seao` v2 AEAD
+//! `engine` domain data (10-band EQ DSP, InnerTube catalog JSON parsing, `.seao` v2 AEAD
 //! encryption & 64 KiB range decryption, `Seaow/Music` storage paths, Seaow Connect protocol
 //! framing, and Last.fm RFC 1321 signing).
 

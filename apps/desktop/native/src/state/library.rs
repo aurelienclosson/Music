@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use seaowcore::catalog::model::{Kind, PlaylistChoice};
-use seaowcore::offline::seao;
-use seaowcore::ytm::LikeStatus;
+use engine::catalog::model::{Kind, PlaylistChoice};
+use engine::offline::seao;
+use engine::ytm::LikeStatus;
 
 use super::navigation::{ExploreSection, HomeMood};
 use super::player::TrackItem;
@@ -169,7 +169,7 @@ pub struct LibraryState {
     pub loading_artist: bool,
     pub loading_search: bool,
     pub last_error: Option<String>,
-    /// Validated `.seao` v2 AEAD chunk size (`64 KiB`, `seaowcore::offline::seao`).
+    /// Validated `.seao` v2 AEAD chunk size (`64 KiB`, `engine::offline::seao`).
     pub offline_chunk_bytes: u32,
 }
 

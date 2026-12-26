@@ -36,7 +36,7 @@ impl Native {
     fn has_js_runtime(&self, tools: &Tools) -> bool {
         self.app_handle().is_some()
             || tools.deno.is_some()
-            || seaowcore::resolver::JsChallengeSolver::is_available()
+            || engine::resolver::JsChallengeSolver::is_available()
     }
 
     /// Reads the page and the player script, and prepares the script in the primary isolated
@@ -165,7 +165,7 @@ impl Native {
             )
             .await;
         }
-        if seaowcore::resolver::JsChallengeSolver::is_available() {
+        if engine::resolver::JsChallengeSolver::is_available() {
             let (inprocess, owned_id, owned_code) =
                 (self.inprocess_solver.clone(), id.to_owned(), code.clone());
             return match tokio::time::timeout(
@@ -420,7 +420,7 @@ impl Native {
             )
             .await;
         }
-        if seaowcore::resolver::JsChallengeSolver::is_available() {
+        if engine::resolver::JsChallengeSolver::is_available() {
             let (inprocess, player, code, sig_c, n_c) = (
                 self.inprocess_solver.clone(),
                 session.player_id.clone(),

@@ -15,7 +15,7 @@ Seaow Music Desktop (`v2.3.0`) enforces a strict **Single-Banner Invariant**:
 | Dimension | Legacy Multi-Process Stack (`apps/desktop/shell/` + WebView2) | v2.3.0 Production Native Desktop (`apps/desktop/native/`) |
 | :--- | :--- | :--- |
 | **OS Processes** | Host binary + `msedgewebview2.exe` (×5 Chromium processes) + `Crashpad` + `deno.exe` + fallback `yt-dlp.exe` | **1 single native process**: `Seaow Music` (`seaow-music.exe` / `seaow-music-linux-x86_64`) |
-| **Steady-State RAM** | ~510+ MB combined (`msedgewebview2.exe` + `Crashpad` ~474 MB, `deno.exe` ~36 MB, plus host) | **~60–85 MB RAM** total (GPU buffers + in-process `libmpv` + `seaowcore`) |
+| **Steady-State RAM** | ~510+ MB combined (`msedgewebview2.exe` + `Crashpad` ~474 MB, `deno.exe` ~36 MB, plus host) | **~60–85 MB RAM** total (GPU buffers + in-process `libmpv` + `engine`) |
 | **UI Rendering** | DOM/CSS inside Chromium WebView2 (Windows) or WebKit2GTK (Linux) | Pure-Rust **`iced 0.13` + `wgpu`** GPU rendering (`tiny-skia` software fallback) |
 | **YouTube JS Challenges** | WebWorker solver or external `deno.exe` subprocess | In-process **`oxc_parser` AST + persistent QuickJS-NG (`rquickjs`)** (**~185 ms cold**, **< 5 ms warm**) |
 | **Audio / Demux Engine** | Dynamic `libmpv` + external `yt-dlp` CLI fallback | In-process dynamic **`libmpv` FFI** (`vo=null`, `config=no`, `ytdl=no`, volume-ramp crossfade, in-RAM `seao://` callback, stereo FLAC/ALAC Lossless ready) |
@@ -37,12 +37,12 @@ flowchart TD
     UI["apps/desktop/native (seaowdesktop)<br/>iced 0.13 + wgpu + Google Sans TTFs + 2x Lanczos3 SDF Rounded Artwork + 372x128 Mini-Player"]
     OS["seaowdesktop::platform & updater<br/>Win11 DWM + SMTC/MPRIS + Wakeup IPC + Optional Tray + Discord IPC + Streaming Updater"]
     MPV["In-Process libmpv FFI (libloading)<br/>libmpv-2.dll / libmpv.so.2 (vo=null, config=no, ytdl=no, seao:// RAM stream, volume-ramp crossfade)"]
-    CORE["core/ (seaowcore :: SeaowRuntime)<br/>Unified Pure-Rust Shared Domain Core"]
-    SOLVER["seaowcore::resolver<br/>oxc_parser + Tree-Shaker + Persistent QuickJS-NG (185 ms) + FLAC/ALAC"]
-    TASTE["seaowcore::taste<br/>On-Device TasteEngine (Daypart ListeningContext + Anti-15-Skips + Markov + Search Rerank)"]
-    NET["seaowcore::auth, ytm, connect & sync<br/>InnerTube HTTP + v1.0.x Migration + Connect/TogetherRoomSession + Last.fm MobileSession"]
-    SEAO["seaowcore::offline & library<br/>.seao v2 ChaCha20-Poly1305 OfflineManager + Seaow/Music (0600/0700)"]
-    ANDROID["apps/android (Jetpack Compose + Media3)<br/>Direct UniFFI FfiSeaowRuntime (libseaowcore.so)"]
+    CORE["core/ (engine :: SeaowRuntime)<br/>Unified Pure-Rust Shared Domain Core"]
+    SOLVER["engine::resolver<br/>oxc_parser + Tree-Shaker + Persistent QuickJS-NG (185 ms) + FLAC/ALAC"]
+    TASTE["engine::taste<br/>On-Device TasteEngine (Daypart ListeningContext + Anti-15-Skips + Markov + Search Rerank)"]
+    NET["engine::auth, ytm, connect & sync<br/>InnerTube HTTP + v1.0.x Migration + Connect/TogetherRoomSession + Last.fm MobileSession"]
+    SEAO["engine::offline & library<br/>.seao v2 ChaCha20-Poly1305 OfflineManager + Seaow/Music (0600/0700)"]
+    ANDROID["apps/android (Jetpack Compose + Media3)<br/>Direct UniFFI FfiSeaowRuntime (libengine.so)"]
 
     UI --> OS
     UI --> CORE
@@ -55,9 +55,9 @@ flowchart TD
     ANDROID -. "UniFFI (FfiSeaowRuntime)" .-> CORE
 ```
 
-### 2.1 Shared Pure-Rust Domain Core (`core/`, crate `seaowcore`)
+### 2.1 Shared Pure-Rust Domain Core (`core/`, crate `engine`)
 
-`seaowcore` contains zero Tauri, WebView, or UI framework dependencies and powers both `seaowdesktop` and native Android (`libseaowcore.so` via UniFFI):
+`engine` contains zero Tauri, WebView, or UI framework dependencies and powers both `seaowdesktop` and native Android (`libengine.so` via UniFFI):
 
 - **`resolver/`** (default feature `js_solver`):
   - **185 ms `oxc_parser` + Persistent QuickJS-NG (`rquickjs`) Solver**: Parses YouTube `base.js` natively in Rust with `oxc_parser`, extracts solver symbols with zero JS codegen, tree-shakes only transitive dependencies by slicing original source bytes, and evaluates inside persistent warm QuickJS-NG worker realms (LRU=4, 64 MiB memory, 2 MiB stack, 2 s interrupt deadline, frozen `location`). Achieves **~185 ms cold** and **< 5 ms warm** with zero disk/network/process side effects.

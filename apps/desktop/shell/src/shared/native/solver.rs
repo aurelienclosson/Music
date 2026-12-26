@@ -7,7 +7,7 @@
 //! - Secondary zero-permission Deno worker (`vendor/solver_worker.js` + `vendor/ytdlpejs`) with
 //!   `DENO_DIR` strictly confined inside `Seaow/<channel>/native/deno_cache`.
 //! - Headless zero-WebView zero-Deno fallback: timeout-bounded pure-Rust in-process
-//!   `seaowcore::resolver::JsChallengeSolver` (`boa_engine`) executing strictly in RAM with zero
+//!   `engine::resolver::JsChallengeSolver` (`boa_engine`) executing strictly in RAM with zero
 //!   OS/FS/network capabilities.
 
 use std::{
@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use seaowcore::resolver::{JsChallengeSolver, SolverError};
+use engine::resolver::{JsChallengeSolver, SolverError};
 use serde_json::{json, Value};
 
 use crate::fs_secure;

@@ -1,4 +1,4 @@
-//! Pure Rust domain core for Seaow Music (`seaowcore`).
+//! Pure Rust domain core for Seaow Music (`engine`).
 //!
 //! Shared across Desktop (Windows / Linux), Android, and future native targets with zero Tauri,
 //! WebView, or OS windowing dependencies:
@@ -14,7 +14,7 @@
 //! - [`taste`]: Pure-Rust on-device listening affinity, session pivot, and local ranking engine.
 //! - [`ffi`]: Zero-Tauri UniFFI bridge boundary for native Kotlin (Android) and Swift bindings.
 
-uniffi::setup_scaffolding!("seaowcore");
+uniffi::setup_scaffolding!("engine");
 
 pub mod audio;
 pub mod auth;

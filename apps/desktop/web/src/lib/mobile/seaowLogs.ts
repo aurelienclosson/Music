@@ -30,7 +30,7 @@ const MODULE_RULES: readonly [RegExp, string][] = [
 	[/ui_update|updater|update|minisign|apk|installer|packageinstaller|ota/i, 'seaow::updater'],
 	[/together|relay|websocket|ws\b|sync|connect|cast|device/i, 'seaow::sync'],
 	[/lastfm|scrobble/i, 'seaow::scrobble'],
-	[/ui|tauri|webview|chromium|panic|diag|settings|runtime|seaow_music|seaowcore|app/i, 'seaow::runtime']
+	[/ui|tauri|webview|chromium|panic|diag|settings|runtime|seaow_music|engine|app/i, 'seaow::runtime']
 ];
 
 const TEXT_REPLACEMENTS: readonly [RegExp, string][] = [
@@ -63,7 +63,7 @@ const TEXT_REPLACEMENTS: readonly [RegExp, string][] = [
 	[/\biframe_api\b/gi, 'stream-bootstrap'],
 	[/\bpoToken\b/gi, 'streamToken'],
 	// Framework / Rust / infra crate branding -> seaow core libraries
-	[/\b(?:seaow_music_lib|seaowcore)::[a-z0-9_:]+/gi, 'seaow::core'],
+	[/\b(?:seaow_music_lib|engine)::[a-z0-9_:]+/gi, 'seaow::core'],
 	[/\btauri(?:[-_][a-z0-9_-]+)?\b/gi, 'seaow-runtime'],
 	[/\bwebview2?\b/gi, 'seaow-render'],
 	[/\bchromium\b/gi, 'seaow-render'],

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use iced::widget::text_input;
 use iced::{window, Size, Task};
-use seaowcore::sync::lastfm_http::LastFmTrack;
-use seaowcore::ytm::LyricsTrackMeta;
+use engine::sync::lastfm_http::LastFmTrack;
+use engine::ytm::LyricsTrackMeta;
 
 pub use super::catalog_tasks::bootstrap_signed_in_tasks;
 use super::catalog_tasks::{

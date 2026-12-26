@@ -16,7 +16,7 @@ use std::sync::Arc;
 use reqwest::header;
 use tauri::{AppHandle, Manager};
 
-use seaowcore::offline::seao::{
+use engine::offline::seao::{
     derive_file_keys, encode_header, encrypt_chunk, is_allowed_cover_mime, is_allowed_cover_url,
     is_allowed_stream_url, mime_to_code, normalize_cover_url, random_salt, write_encrypted_blob,
     SEAO_CHUNK_SIZE, SEAO_HEADER_LEN,

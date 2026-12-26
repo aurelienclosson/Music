@@ -1,9 +1,9 @@
 package com.seaow.music.bridge
 
 /**
- * Typed Kotlin domain bridge matching the Rust `seaowcore` UniFFI (`uniffi = "0.29"`) contract 1:1.
+ * Typed Kotlin domain bridge matching the Rust `engine` UniFFI (`uniffi = "0.29"`) contract 1:1.
  *
- * Mirrors every enum, error variant, record, and `ffi*` function generated in `package uniffi.seaowcore`
+ * Mirrors every enum, error variant, record, and `ffi*` function generated in `package uniffi.engine`
  * from `core/src/ffi/{mod,audio,catalog,offline,platform}.rs`:
  * - **Audio DSP**: 10-band EQ (`31 Hz .. 16 kHz`, `[-12, +12]` dB, millibels), presets, loudness
  *   normalization (`-14.0` LUFS, `-1.5` dBTP ceiling), and equal-power (`cos`/`sin`) crossfade curves.
@@ -15,7 +15,7 @@ package com.seaow.music.bridge
  * - **Platform, Connect & Last.fm**: `Seaow/Music` Scoped Storage paths, Seaow Connect pair codes
  *   and snapshot/command JSON framing, and Last.fm allowlist + RFC 1321 MD5 signing.
  *
- * Automatically delegates to `libseaowcore.so` via [SeaowCoreFfi] when loaded on Android and falls
+ * Automatically delegates to `libengine.so` via [SeaowCoreFfi] when loaded on Android and falls
  * back deterministically to [SeaowCoreJvmFallback] in host JVM unit tests.
  */
 sealed class FfiException(override val message: String) : Exception(message) {
@@ -300,7 +300,7 @@ data class FfiConnectCommandEnvelope(
     val positionSeconds: Double? = null
 )
 
-// --- 1:1 UniFFI Function Contract (`package uniffi.seaowcore`) ---
+// --- 1:1 UniFFI Function Contract (`package uniffi.engine`) ---
 
 interface SeaowCoreBindings {
     val isNativeUniffiLoaded: Boolean
@@ -404,9 +404,9 @@ interface SeaowCoreBindings {
 }
 
 object SeaowCoreBridge : SeaowCoreBindings {
-    const val UNIFFI_NAMESPACE = "seaowcore"
-    const val UNIFFI_KOTLIN_PACKAGE = "uniffi.seaowcore"
-    const val NATIVE_LIBRARY_NAME = "seaowcore"
+    const val UNIFFI_NAMESPACE = "engine"
+    const val UNIFFI_KOTLIN_PACKAGE = "uniffi.engine"
+    const val NATIVE_LIBRARY_NAME = "engine"
 
     const val SEAO_HEADER_BYTES = 80
     const val SEAO_CHUNK_BYTES = 65_536

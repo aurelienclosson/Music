@@ -140,7 +140,7 @@ pub(crate) fn normalize_registry_path(raw: &str) -> PathBuf {
 }
 
 /// Stateful UniFFI runtime bridging Native Android Kotlin and Flutter `dart:ffi` directly to
-/// `seaowcore::SeaowRuntime`.
+/// `engine::SeaowRuntime`.
 #[derive(uniffi::Object)]
 pub struct FfiSeaowRuntime {
     tokio_rt: Arc<tokio::runtime::Runtime>,

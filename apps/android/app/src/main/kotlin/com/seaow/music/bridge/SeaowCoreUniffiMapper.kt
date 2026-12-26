@@ -6,11 +6,11 @@ import java.lang.reflect.Method
 
 /**
  * 1:1 reflective marshaling layer between `com.seaow.music.bridge.Ffi*` domain types and the
- * `uniffi-bindgen` (`uniffi = "0.29"`) generated `uniffi.seaowcore.*` Kotlin classes.
+ * `uniffi-bindgen` (`uniffi = "0.29"`) generated `uniffi.engine.*` Kotlin classes.
  *
  * Handles Kotlin `@JvmInline value class` (`UInt` / `ULong`) JVM method-name mangling, primitive
  * `int`/`long` vs boxed `kotlin.UInt`/`kotlin.ULong` parameter adaptation, `DefaultConstructorMarker`
- * primary constructors, and `uniffi.seaowcore.FfiException` -> [FfiException] translation.
+ * primary constructors, and `uniffi.engine.FfiException` -> [FfiException] translation.
  */
 internal object SeaowCoreUniffiMapper {
     private const val DEFAULT_CTOR_MARKER = "kotlin.jvm.internal.DefaultConstructorMarker"
@@ -104,7 +104,7 @@ internal object SeaowCoreUniffiMapper {
     private inline fun <reified E : Enum<E>> fromUniffiEnum(raw: Any): E =
         java.lang.Enum.valueOf(E::class.java, (raw as Enum<*>).name)
 
-    // --- Outbound (Bridge -> uniffi.seaowcore) ---
+    // --- Outbound (Bridge -> uniffi.engine) ---
 
     fun toUniffiAudioSettings(loader: ClassLoader?, pkg: String, s: FfiAudioSettings): Any =
         instantiateRecord(
@@ -173,7 +173,7 @@ internal object SeaowCoreUniffiMapper {
             e.positionSeconds
         )
 
-    // --- Inbound (uniffi.seaowcore -> Bridge) ---
+    // --- Inbound (uniffi.engine -> Bridge) ---
 
     fun toUIntList(raw: Any?): List<UInt> =
         (raw as? List<*>).orEmpty().map { elem ->

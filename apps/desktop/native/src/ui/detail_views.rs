@@ -36,8 +36,8 @@ pub(super) fn collection_detail_view<'a>(state: &'a AppState, id: &str) -> Eleme
     };
 
     let overline = match col.kind {
-        seaowcore::catalog::model::Kind::Album => tr.overline_album,
-        seaowcore::catalog::model::Kind::Podcast => tr.overline_podcast,
+        engine::catalog::model::Kind::Album => tr.overline_album,
+        engine::catalog::model::Kind::Podcast => tr.overline_podcast,
         _ => tr.overline_playlist,
     };
 

@@ -13,7 +13,7 @@
  *   `0700` directory permissions, `exec`ing `seaow-music`, and pruning older
  *   bundles when `SEAOW_UPDATE_RESTART` is set.
  * - Flutter Windows NSIS script invariants: full bundle (`seaow-music.exe`,
- *   `flutter_windows.dll`, `seaowcore.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
+ *   `flutter_windows.dll`, `engine.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
  *   recursive `data/`, `icons/icon.ico`), `SEAOW_UPDATE_RESTART` silent mode
  *   before `MUI_LANGDLL_DISPLAY`, auto-relaunch, self-PID-safe `taskkill`,
  *   `makensis` compilation, and strict refusal of forbidden legacy artifacts.
@@ -46,13 +46,13 @@ async function createFakeLinuxBundle(baseDir) {
     '#!/bin/sh',
     'set -eu',
     'printf "RAN:%s|ARG:%s|OTA:%s\\n" "$0" "${1:-}" "${SEAOW_UPDATE_RESTART:-}"',
-    'test -f "$(dirname "$0")/lib/libseaowcore.so"',
+    'test -f "$(dirname "$0")/lib/libengine.so"',
     'test -f "$(dirname "$0")/data/icudtl.dat"',
   ].join('\n') + '\n';
   await fs.writeFile(path.join(bundleDir, 'seaow-music'), runnerScript, { mode: 0o755 });
   await fs.writeFile(path.join(bundleDir, 'lib', 'libflutter_linux_gtk.so'), 'FAKE_GTK_SO\n');
   await fs.writeFile(path.join(bundleDir, 'lib', 'libapp.so'), 'FAKE_APP_SO\n');
-  await fs.writeFile(path.join(bundleDir, 'lib', 'libseaowcore.so'), 'FAKE_CORE_SO\n');
+  await fs.writeFile(path.join(bundleDir, 'lib', 'libengine.so'), 'FAKE_CORE_SO\n');
   await fs.writeFile(path.join(bundleDir, 'data', 'icudtl.dat'), 'FAKE_ICU\n');
   await fs.writeFile(path.join(bundleDir, 'data', 'flutter_assets', 'AssetManifest.json'), '{}\n');
   return bundleDir;
@@ -63,7 +63,7 @@ async function createFakeWindowsBundle(baseDir) {
   await fs.mkdir(path.join(bundleDir, 'data', 'flutter_assets', 'fonts'), { recursive: true });
   await fs.writeFile(path.join(bundleDir, 'seaow-music.exe'), 'MZ_FAKE_FLUTTER_EXE');
   await fs.writeFile(path.join(bundleDir, 'flutter_windows.dll'), 'MZ_FAKE_FLUTTER_DLL');
-  await fs.writeFile(path.join(bundleDir, 'seaowcore.dll'), 'MZ_FAKE_CORE_DLL');
+  await fs.writeFile(path.join(bundleDir, 'engine.dll'), 'MZ_FAKE_CORE_DLL');
   await fs.writeFile(path.join(bundleDir, 'libmpv-2.dll'), 'MZ_FAKE_MPV_DLL');
   await fs.writeFile(path.join(bundleDir, 'libmpv-source.txt'), 'libmpv LGPL source notice\n');
   await fs.writeFile(path.join(bundleDir, 'extra_runtime.dll'), 'MZ_FAKE_EXTRA_DLL');
@@ -126,7 +126,7 @@ test('build_flutter_linux.sh builds root-owned .deb and working 0700 self-extrac
     assert.match(listRes.stdout, /root\/root/);
     assert.match(listRes.stdout, /\.\/usr\/bin\/seaow-music\s*->\s*\/usr\/lib\/seaow-music\/seaow-music/);
     assert.match(listRes.stdout, /\.\/usr\/lib\/seaow-music\/lib\/libflutter_linux_gtk\.so/);
-    assert.match(listRes.stdout, /\.\/usr\/lib\/seaow-music\/lib\/libseaowcore\.so/);
+    assert.match(listRes.stdout, /\.\/usr\/lib\/seaow-music\/lib\/libengine\.so/);
     assert.match(listRes.stdout, /\.\/usr\/lib\/seaow-music\/data\/icudtl\.dat/);
     assert.match(listRes.stdout, /\.\/usr\/share\/applications\/com\.seaow\.music\.desktop/);
     assert.doesNotMatch(listRes.stdout, /webkit|webview|deno|yt-dlp|\.dll|\.exe/i);
@@ -177,7 +177,7 @@ test('flutter_installer.nsi enforces SEAOW_UPDATE_RESTART silent mode before MUI
   assert.match(nsi, /\$LOCALAPPDATA\\Programs\\\$\{PRODUCT_NAME\}/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/\$\{APP_EXE\}"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/flutter_windows\.dll"/);
-  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/seaowcore\.dll"/);
+  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/engine\.dll"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-2\.dll"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-source\.txt"/);
   assert.match(nsi, /File\s+\/r\s+"\$\{STAGE_DIR\}\/data\/\*"/);

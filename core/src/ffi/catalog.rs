@@ -1,7 +1,7 @@
 //! UniFFI catalog models and InnerTube JSON parser exports delegating directly to
 //! [`crate::catalog::model`] and [`crate::catalog::parse`].
 //!
-//! Preserves all `seaowcore` catalog invariants:
+//! Preserves all `engine` catalog invariants:
 //! - Suggestions shelves are excluded from playlist/album/artist track lists and continuations.
 //! - Play-count subtitles on artist/album pages never overwrite the owner credit.
 //! - Navigation endpoints (never translated labels) determine [`FfiItemKind`].

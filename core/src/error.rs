@@ -1,4 +1,4 @@
-//! Zero-jargon consumer error boundary (`CoreError`) for `seaowcore`.
+//! Zero-jargon consumer error boundary (`CoreError`) for `engine`.
 //!
 //! Translates internal transport, authentication, playback, storage, and scrobbling failures into
 //! clean, localized (`"fr"` / `"en"`) consumer-facing sentences with zero cryptographic, protocol,

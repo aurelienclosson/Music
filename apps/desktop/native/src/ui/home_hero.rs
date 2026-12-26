@@ -10,7 +10,7 @@ use iced::{
     Alignment, Background, Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Theme,
     Vector,
 };
-use seaowcore::catalog::model::Kind;
+use engine::catalog::model::Kind;
 
 use super::artwork::{cover_art, full_bleed_sharp_cover};
 use super::icons::{icon, icon_rgb, playing_bars_icon, Icon};

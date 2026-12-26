@@ -4,19 +4,19 @@ import android.content.Context
 import android.util.Log
 import com.seaow.music.AndroidStoragePaths
 import java.io.File
-import uniffi.seaowcore.FfiAuthSnapshot as UniffiAuthSnapshot
-import uniffi.seaowcore.FfiCoreException as UniffiCoreException
-import uniffi.seaowcore.FfiLyricsResult as UniffiLyricsResult
-import uniffi.seaowcore.FfiOfflineCoverBytes as UniffiOfflineCoverBytes
-import uniffi.seaowcore.FfiResolvedStream as UniffiResolvedStream
-import uniffi.seaowcore.FfiResolvedVideoStream as UniffiResolvedVideoStream
-import uniffi.seaowcore.FfiSeaowRuntime
-import uniffi.seaowcore.FfiSignOutResult as UniffiSignOutResult
-import uniffi.seaowcore.FfiStreamQuality as UniffiStreamQuality
-import uniffi.seaowcore.FfiSubscriptionPlan as UniffiSubscriptionPlan
+import uniffi.engine.FfiAuthSnapshot as UniffiAuthSnapshot
+import uniffi.engine.FfiCoreException as UniffiCoreException
+import uniffi.engine.FfiLyricsResult as UniffiLyricsResult
+import uniffi.engine.FfiOfflineCoverBytes as UniffiOfflineCoverBytes
+import uniffi.engine.FfiResolvedStream as UniffiResolvedStream
+import uniffi.engine.FfiResolvedVideoStream as UniffiResolvedVideoStream
+import uniffi.engine.FfiSeaowRuntime
+import uniffi.engine.FfiSignOutResult as UniffiSignOutResult
+import uniffi.engine.FfiStreamQuality as UniffiStreamQuality
+import uniffi.engine.FfiSubscriptionPlan as UniffiSubscriptionPlan
 
 /**
- * Direct UniFFI adapter wrapping `uniffi.seaowcore.FfiSeaowRuntime` (`libseaowcore.so`) for
+ * Direct UniFFI adapter wrapping `uniffi.engine.FfiSeaowRuntime` (`libengine.so`) for
  * Pure Native Android, plus the process-wide [SeaowRuntimeHost] singleton shared between
  * `SeaowMediaService`, `SeaowAppViewModel`, and `SeaoCoverFetcher`.
  *

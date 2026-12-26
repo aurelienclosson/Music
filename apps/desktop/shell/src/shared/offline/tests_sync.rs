@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use seaowcore::offline::seao::write_encrypted_blob;
+use engine::offline::seao::write_encrypted_blob;
 
 use crate::auth::Auth;
 use crate::ytm::model::{Entry, Header, Kind, Page};

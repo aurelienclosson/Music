@@ -5,7 +5,7 @@
 
 use iced::widget::{button, column, container, row, text, text_input, Column, Row};
 use iced::{Alignment, Element, Length};
-use seaowcore::sync::SubscriptionPlan;
+use engine::sync::SubscriptionPlan;
 
 use super::icons::{icon_rgb, Icon};
 use super::onboarding::connect_pairing_card;
@@ -26,7 +26,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
     let ob = &state.onboarding;
     let local_active = matches!(
         state.network.active_output(),
-        seaowcore::connect::ActiveOutputTarget::Local
+        engine::connect::ActiveOutputTarget::Local
     );
 
     let mut device_row = Row::new().spacing(8);
@@ -53,7 +53,7 @@ pub(super) fn connections_pane<'a>(state: &'a AppState) -> Element<'a, Message> 
         let unlink_id = pid.clone();
         let active = matches!(
             state.network.active_output(),
-            seaowcore::connect::ActiveOutputTarget::Remote { device_id, .. } if device_id == &pid
+            engine::connect::ActiveOutputTarget::Remote { device_id, .. } if device_id == &pid
         );
         let peer_content: Element<'a, Message> = if active {
             row![

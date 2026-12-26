@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use libloading::Library;
-use seaowcore::runtime::SeaowRuntime;
+use engine::runtime::SeaowRuntime;
 
 use super::seao_stream::{seao_open_ro, seao_protocol_scheme, MpvStreamCbOpenRoFn, SeaoProtocolContext};
 

@@ -6,9 +6,9 @@ package com.seaow.music.bridge
  * Mutations, Lyrics/LRCLIB, Pure-Rust Resolver, Authoritative Video Clips, Offline Storage,
  * Connect/Together WebSockets, Last.fm Session Auth, and `TasteEngine`).
  *
- * Kept free of generated `uniffi.seaowcore.*` types so standalone JVM tests (`run_native_tests.sh`)
+ * Kept free of generated `uniffi.engine.*` types so standalone JVM tests (`run_native_tests.sh`)
  * can mock or test business logic cleanly while Android production builds bind directly to
- * `uniffi.seaowcore.FfiSeaowRuntime` via [UniffiSeaowRuntimeGateway].
+ * `uniffi.engine.FfiSeaowRuntime` via [UniffiSeaowRuntimeGateway].
  */
 interface SeaowRuntimeGateway : AutoCloseable {
     val isLiveNativeRuntime: Boolean

@@ -3,7 +3,7 @@
 # Seaow Music — Linux-Host Flutter Windows NSIS Installer Builder
 #
 # Packages the complete Flutter Windows x64 release bundle (`seaow-music.exe`,
-# `flutter_windows.dll`, `seaowcore.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
+# `flutter_windows.dll`, `engine.dll`, `libmpv-2.dll`, `libmpv-source.txt`,
 # any additional runtime DLLs, recursive `data/`, and `icons/icon.ico`) into
 # `SeaowMusic_<version>_x64-setup.exe` using `makensis`.
 #
@@ -22,7 +22,7 @@ DEFAULT_ICON="${ROOT_DIR}/apps/desktop/shell/icons/icon.ico"
 
 CHANNEL="release"
 BUNDLE_DIR=""
-SEAOWCORE_PATH=""
+ENGINE_PATH=""
 LIBMPV_PATH=""
 LIBMPV_SOURCE_PATH=""
 VERSION=""
@@ -36,7 +36,7 @@ Usage: build_flutter_windows_nsis.sh \
   --version <semver> \
   --out <dir> \
   [--channel release|beta|nightly] \
-  [--seaowcore <path/to/seaowcore.dll>] \
+  [--engine <path/to/engine.dll>] \
   [--libmpv <path/to/libmpv-2.dll>] \
   [--libmpv-source <path/to/libmpv-source.txt>] \
   [--icon <path/to/icon.ico>]
@@ -63,13 +63,13 @@ while [[ $# -gt 0 ]]; do
       BUNDLE_DIR="${1#*=}"
       shift
       ;;
-    --seaowcore)
-      [[ $# -ge 2 ]] || { echo "--seaowcore requires a file path" >&2; exit 2; }
-      SEAOWCORE_PATH="$2"
+    --engine)
+      [[ $# -ge 2 ]] || { echo "--engine requires a file path" >&2; exit 2; }
+      ENGINE_PATH="$2"
       shift 2
       ;;
-    --seaowcore=*)
-      SEAOWCORE_PATH="${1#*=}"
+    --engine=*)
+      ENGINE_PATH="${1#*=}"
       shift
       ;;
     --libmpv)
@@ -217,7 +217,7 @@ assert_dir_free_of_forbidden() {
 
 assert_dir_free_of_forbidden "${BUNDLE_DIR}"
 
-RESOLVED_SEAOWCORE="${SEAOWCORE_PATH:-${BUNDLE_DIR}/seaowcore.dll}"
+RESOLVED_ENGINE="${ENGINE_PATH:-${BUNDLE_DIR}/engine.dll}"
 RESOLVED_LIBMPV="${LIBMPV_PATH:-${BUNDLE_DIR}/libmpv-2.dll}"
 RESOLVED_LIBMPV_SOURCE="${LIBMPV_SOURCE_PATH:-${BUNDLE_DIR}/libmpv-source.txt}"
 
@@ -226,7 +226,7 @@ for candidate in \
   "${BUNDLE_DIR}/flutter_windows.dll" \
   "${BUNDLE_DIR}/data/app.so" \
   "${BUNDLE_DIR}/data/icudtl.dat" \
-  "${RESOLVED_SEAOWCORE}" \
+  "${RESOLVED_ENGINE}" \
   "${RESOLVED_LIBMPV}" \
   "${RESOLVED_LIBMPV_SOURCE}" \
   "${ICON_PATH}"; do
@@ -241,8 +241,8 @@ if [[ ! -d "${BUNDLE_DIR}/data/flutter_assets" ]] || [[ -z "$(find "${BUNDLE_DIR
   echo "Required Flutter assets directory missing or empty: ${BUNDLE_DIR}/data/flutter_assets" >&2
   exit 1
 fi
-if [[ "$(basename "${RESOLVED_SEAOWCORE}")" != "seaowcore.dll" ]]; then
-  echo "Expected --seaowcore filename to be seaowcore.dll, got: ${RESOLVED_SEAOWCORE}" >&2
+if [[ "$(basename "${RESOLVED_ENGINE}")" != "engine.dll" ]]; then
+  echo "Expected --engine filename to be engine.dll, got: ${RESOLVED_ENGINE}" >&2
   exit 1
 fi
 if [[ "$(basename "${RESOLVED_LIBMPV}")" != "libmpv-2.dll" ]]; then
@@ -281,7 +281,7 @@ while IFS= read -r -d '' dll_file; do
   install -m 0644 "${dll_file}" "${STAGE_DIR}/$(basename "${dll_file}")"
 done < <(find "${BUNDLE_DIR}" -maxdepth 1 -type f -iname '*.dll' -print0)
 
-install -m 0644 "${RESOLVED_SEAOWCORE}" "${STAGE_DIR}/seaowcore.dll"
+install -m 0644 "${RESOLVED_ENGINE}" "${STAGE_DIR}/engine.dll"
 install -m 0644 "${RESOLVED_LIBMPV}" "${STAGE_DIR}/libmpv-2.dll"
 install -m 0644 "${RESOLVED_LIBMPV_SOURCE}" "${STAGE_DIR}/libmpv-source.txt"
 install -m 0644 "${ICON_PATH}" "${STAGE_DIR}/icons/icon.ico"

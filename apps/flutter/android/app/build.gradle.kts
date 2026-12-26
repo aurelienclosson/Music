@@ -7,9 +7,9 @@
  *   flavors aligned with `src/direct/AndroidManifest.xml` and `src/store/AndroidManifest.xml`.
  * - Sources signing credentials strictly from environment variables outside the repository
  *   (falling back to debug signing only for unsigned local verification builds).
- * - Cross-compiles Rust `seaowcore` (`../../../../core/Cargo.toml`) with 16 KB ELF page alignment
+ * - Cross-compiles Rust `engine` (`../../../../core/Cargo.toml`) with 16 KB ELF page alignment
  *   (`-C link-arg=-Wl,-z,max-page-size=16384`) containing BOTH C-ABI (`seaow_c_*`) AND UniFFI
- *   symbols in the same `libseaowcore.so`, plus generates `uniffi.seaowcore` Kotlin bindings.
+ *   symbols in the same `libengine.so`, plus generates `uniffi.engine` Kotlin bindings.
  */
 import java.io.File
 
@@ -205,7 +205,7 @@ flutter {
 
 val buildSeaowCoreJniLibs by tasks.registering {
     group = "seaow"
-    description = "Cross-compiles Rust seaowcore cdylib for configured ABIs with 16 KB ELF page alignment."
+    description = "Cross-compiles Rust engine cdylib for configured ABIs with 16 KB ELF page alignment."
     val coreManifest = File(projectDir, "../../../../core/Cargo.toml").canonicalFile
     val coreSrcDir = File(coreManifest.parentFile, "src")
     inputs.file(coreManifest)
@@ -269,18 +269,18 @@ val buildSeaowCoreJniLibs by tasks.registering {
             val exitCode = proc.waitFor()
             check(exitCode == 0) { "cargo build for $rustTarget failed with exit code $exitCode" }
 
-            val builtSo = File(cargoTarget, "$rustTarget/release/libseaowcore.so")
-            check(builtSo.isFile) { "Missing built libseaowcore.so at ${builtSo.absolutePath}" }
+            val builtSo = File(cargoTarget, "$rustTarget/release/libengine.so")
+            check(builtSo.isFile) { "Missing built libengine.so at ${builtSo.absolutePath}" }
             val destDir = generatedJniLibsDir.resolve(abi)
             destDir.mkdirs()
-            builtSo.copyTo(destDir.resolve("libseaowcore.so"), overwrite = true)
+            builtSo.copyTo(destDir.resolve("libengine.so"), overwrite = true)
         }
     }
 }
 
 val generateSeaowCoreUniffiKotlin by tasks.registering {
     group = "seaow"
-    description = "Generates uniffi.seaowcore Kotlin bindings from an up-to-date unstripped seaowcore cdylib via seaowcore_bindgen."
+    description = "Generates uniffi.engine Kotlin bindings from an up-to-date unstripped engine cdylib via engine_bindgen."
     val coreManifest = File(projectDir, "../../../../core/Cargo.toml").canonicalFile
     val coreSrcDir = File(coreManifest.parentFile, "src")
     inputs.file(coreManifest)
@@ -313,18 +313,18 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
             inheritIO()
         }.start()
         val buildExit = buildProc.waitFor()
-        check(buildExit == 0) { "cargo build -p seaowcore --lib failed with exit code $buildExit" }
+        check(buildExit == 0) { "cargo build -p engine --lib failed with exit code $buildExit" }
 
         val candidateLibs = listOf(
-            File(cargoTarget, "debug/libseaowcore.so"),
-            File(workspaceTarget, "debug/libseaowcore.so"),
-            File(cargoTarget, "debug/libseaowcore.dylib"),
-            File(workspaceTarget, "debug/libseaowcore.dylib"),
-            File(cargoTarget, "debug/seaowcore.dll"),
-            File(workspaceTarget, "debug/seaowcore.dll")
+            File(cargoTarget, "debug/libengine.so"),
+            File(workspaceTarget, "debug/libengine.so"),
+            File(cargoTarget, "debug/libengine.dylib"),
+            File(workspaceTarget, "debug/libengine.dylib"),
+            File(cargoTarget, "debug/engine.dll"),
+            File(workspaceTarget, "debug/engine.dll")
         )
         val builtLib = candidateLibs.firstOrNull { it.isFile }
-            ?: error("Unable to locate fresh unstripped seaowcore cdylib under ${cargoTarget.absolutePath}")
+            ?: error("Unable to locate fresh unstripped engine cdylib under ${cargoTarget.absolutePath}")
 
         val bindgenProc = ProcessBuilder(
             cargoExe,
@@ -334,7 +334,7 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
             "--features",
             "bindgen",
             "--bin",
-            "seaowcore_bindgen",
+            "engine_bindgen",
             "--",
             "generate",
             "--library",
@@ -353,10 +353,10 @@ val generateSeaowCoreUniffiKotlin by tasks.registering {
             inheritIO()
         }.start()
         val bindgenExit = bindgenProc.waitFor()
-        check(bindgenExit == 0) { "seaowcore_bindgen failed with exit code $bindgenExit" }
-        val generatedFile = File(outDir, "uniffi/seaowcore/seaowcore.kt")
+        check(bindgenExit == 0) { "engine_bindgen failed with exit code $bindgenExit" }
+        val generatedFile = File(outDir, "uniffi/engine/engine.kt")
         check(generatedFile.isFile) {
-            "seaowcore_bindgen produced no Kotlin bindings at ${generatedFile.absolutePath} (library=${builtLib.absolutePath})"
+            "engine_bindgen produced no Kotlin bindings at ${generatedFile.absolutePath} (library=${builtLib.absolutePath})"
         }
     }
 }
@@ -384,7 +384,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
 
-    // JNA runtime for UniFFI libseaowcore.so bindings + Kotlin coroutines
+    // JNA runtime for UniFFI libengine.so bindings + Kotlin coroutines
     implementation("net.java.dev.jna:jna:5.14.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

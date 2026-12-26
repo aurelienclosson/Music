@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use iced::widget::canvas::Canvas;
 use iced::widget::{button, column, container, horizontal_space, row, stack, text, Column, Row, Space};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow, Vector};
-use seaowcore::catalog::model::Kind;
+use engine::catalog::model::Kind;
 
 use super::artwork::full_bleed_sharp_cover;
 use super::editorial_cards::collection_card;

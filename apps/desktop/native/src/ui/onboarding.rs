@@ -17,7 +17,7 @@ use iced::{
     Vector,
 };
 use qrcode::{Color as QrColor, QrCode};
-use seaowcore::connect::format_pair_code;
+use engine::connect::format_pair_code;
 
 use super::glow::onboarding_ambient_glow;
 use super::icons::{icon_rgb, Icon};

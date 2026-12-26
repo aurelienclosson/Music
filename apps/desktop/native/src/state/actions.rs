@@ -4,10 +4,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use seaowcore::auth::AuthSnapshot;
-use seaowcore::connect::{ConnectWsEvent, TogetherMessagePayload, TogetherWsEvent};
-use seaowcore::runtime::ResolvedPlaybackSource;
-use seaowcore::taste::{classify_listen_event, TasteSignal, TasteSignalKind};
+use engine::auth::AuthSnapshot;
+use engine::connect::{ConnectWsEvent, TogetherMessagePayload, TogetherWsEvent};
+use engine::runtime::ResolvedPlaybackSource;
+use engine::taste::{classify_listen_event, TasteSignal, TasteSignalKind};
 
 use crate::catalog::{
     apply_offline_snapshot, current_listening_context, now_unix_secs, taste_candidate_to_track,
@@ -273,7 +273,7 @@ impl AppState {
                         self.onboarding.active_pair_qr_uri = Some(created.qr_uri.clone());
                         self.onboarding.pair_error = None;
                         if let Some(tok) = created.device_token {
-                            let creds = seaowcore::connect::ConnectCredentials {
+                            let creds = engine::connect::ConnectCredentials {
                                 group_id: created.group_id,
                                 device_id: created.device_id,
                                 device_token: tok,
@@ -309,7 +309,7 @@ impl AppState {
                 }
             }
             Message::ConnectDevicesSynced(Ok(resp)) => {
-                let frame = seaowcore::connect::ConnectServerFrame::DevicesUpdated {
+                let frame = engine::connect::ConnectServerFrame::DevicesUpdated {
                     active_device_id: resp.active_device_id,
                     devices: resp.devices,
                     server_time: resp.server_time,

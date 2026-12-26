@@ -3,12 +3,12 @@
 
 use std::time::Instant;
 
-use seaowcore::auth::{AuthSnapshot, CdpCapturedSession};
-use seaowcore::catalog::model::{Entry, Lyrics, Page, PlaylistChoice, SearchResults};
-use seaowcore::connect::{
+use engine::auth::{AuthSnapshot, CdpCapturedSession};
+use engine::catalog::model::{Entry, Lyrics, Page, PlaylistChoice, SearchResults};
+use engine::connect::{
     ConnectDevicesResponse, ConnectWsEvent, PairClaimResult, PairCreateResult, TogetherWsEvent,
 };
-use seaowcore::runtime::ResolvedPlaybackSource;
+use engine::runtime::ResolvedPlaybackSource;
 
 use super::navigation::{ExploreSection, HomeMood, LibraryFilterTab, SettingsSection, ViewRoute};
 use super::player::{DensityMode, DesktopPlayerTab, TrackItem};

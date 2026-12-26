@@ -1,7 +1,7 @@
 //! Live catalog ingestion, offline download completion, and contextual overlay reducers
 //! (`state/catalog_reducers.rs`).
 
-use seaowcore::taste::TasteSignalKind;
+use engine::taste::TasteSignalKind;
 
 use crate::catalog::{
     entry_to_collection, entry_to_track, map_search_results, page_to_artist, page_to_collection,
@@ -105,7 +105,7 @@ impl AppState {
                     Ok(page) => {
                         let card = page_to_collection(&kind, &id, &page);
                         self.library.index_collection(card.clone());
-                        if card.kind == seaowcore::catalog::model::Kind::Album
+                        if card.kind == engine::catalog::model::Kind::Album
                             && !self.library.albums.iter().any(|a| a.id == card.id)
                         {
                             self.library.albums.push(card.clone());

@@ -1,8 +1,8 @@
-//! Zero-Tauri UniFFI bridge boundary (`seaowcore`) for native Android (Kotlin) and future Swift
+//! Zero-Tauri UniFFI bridge boundary (`engine`) for native Android (Kotlin) and future Swift
 //! targets.
 //!
 //! Exposes strongly-typed, FFI-safe records, enums, errors, and exported functions delegating
-//! directly to `seaowcore`'s pure Rust domain modules:
+//! directly to `engine`'s pure Rust domain modules:
 //! - [`audio`]: 10-band EQ presets, band clamping, loudness normalization, and equal-power crossfade.
 //! - [`catalog`]: InnerTube JSON parsers for Home, Explore, Search, Album, Playlist, Artist, and Lyrics.
 //! - [`connect`]: Listen Together E2E (`AES-256-GCM` + `PBKDF2-SHA256` 210k + anti-replay `seq`),
@@ -73,7 +73,7 @@ pub enum FfiError {
     Io { reason: String },
 }
 
-/// Returns the semantic version of the compiled `seaowcore` library.
+/// Returns the semantic version of the compiled `engine` library.
 #[uniffi::export]
 pub fn ffi_core_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()

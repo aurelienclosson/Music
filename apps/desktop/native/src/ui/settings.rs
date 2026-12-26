@@ -11,7 +11,7 @@ use iced::widget::{
     vertical_slider, Column, Row, Space,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
-use seaowcore::audio::{BANDS, QUALITIES};
+use engine::audio::{BANDS, QUALITIES};
 
 use super::icons::{icon_rgb, Icon};
 use super::settings_panes::{about_pane, connections_pane};

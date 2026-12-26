@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io};
 
-pub use seaowcore::auth::cdp_login::CdpCapturedSession;
-use seaowcore::auth::cdp_login::{poll_cdp_for_ytm_session, CdpLoginError};
-use seaowcore::library::fs_secure;
+pub use engine::auth::cdp_login::CdpCapturedSession;
+use engine::auth::cdp_login::{poll_cdp_for_ytm_session, CdpLoginError};
+use engine::library::fs_secure;
 
 /// Prefix shared by all ephemeral Google Sign-In browser profile directories inside `cache_dir`.
 pub const EPHEMERAL_AUTH_DIR_PREFIX: &str = "auth_ephemeral_";

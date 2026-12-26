@@ -1,5 +1,5 @@
 //! Native in-process audio engine combining `libmpv` FFI, RAM-only `.seao` v2 `mpv_stream_cb`
-//! playback (`seao://<track_id>`), `seaowcore::audio` DSP filter chains, and a deterministic
+//! playback (`seao://<track_id>`), `engine::audio` DSP filter chains, and a deterministic
 //! simulated playback deck fallback for headless CI environments.
 
 pub mod mpv_ffi;
@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use mpv_ffi::{MpvClient, MpvPolledEvent, MpvVideoSurfaceConfig};
-use seaowcore::audio::Audio;
-use seaowcore::runtime::{ResolvedPlaybackSource, SeaowRuntime};
+use engine::audio::Audio;
+use engine::runtime::{ResolvedPlaybackSource, SeaowRuntime};
 use seao_stream::format_seao_uri;
 
 /// Active audio output runtime mode.
@@ -421,7 +421,7 @@ mod tests {
         candidate_library_paths, loadfile_uses_index_arg, scrub_diagnostic, zero_leak_mpv_options,
         MPV_API_LOADFILE_INDEX,
     };
-    use seaowcore::audio::BANDS;
+    use engine::audio::BANDS;
 
     #[test]
     fn mpv_options_enforce_zero_appdata_config_and_zero_ytdlp_spawning() {
@@ -468,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn equalizer_and_loudness_filter_chain_integrates_seaowcore_audio() {
+    fn equalizer_and_loudness_filter_chain_integrates_engine_audio() {
         let mut engine = NativeAudioEngine::new_simulated(Audio::default());
         assert_eq!(engine.backend_kind(), AudioBackendKind::Simulated);
         assert_eq!(engine.active_filter_chain(), "");

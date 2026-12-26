@@ -4,11 +4,11 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use seaowcore::catalog::model::{Entry, Kind, Lyrics, Page, SearchResults, Shelf};
-use seaowcore::offline::manager::OfflineSnapshot;
-use seaowcore::runtime::SeaowRuntime;
-use seaowcore::taste::{ListeningContext, TasteTrackCandidate};
-use seaowcore::ytm::LikeStatus;
+use engine::catalog::model::{Entry, Kind, Lyrics, Page, SearchResults, Shelf};
+use engine::offline::manager::OfflineSnapshot;
+use engine::runtime::SeaowRuntime;
+use engine::taste::{ListeningContext, TasteTrackCandidate};
+use engine::ytm::LikeStatus;
 
 use crate::state::library::{ArtistProfile, CatalogShelf, CatalogShelfEntry, CollectionCard, LibraryState};
 use crate::state::player::TrackItem;

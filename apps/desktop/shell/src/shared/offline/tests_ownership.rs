@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use seaowcore::offline::seao::{read_encrypted_blob, write_encrypted_blob};
+use engine::offline::seao::{read_encrypted_blob, write_encrypted_blob};
 
 use crate::auth::Auth;
 use crate::ytm::model::{Entry, Kind, Lyrics};

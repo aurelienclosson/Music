@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use tauri::AppHandle;
 
-use seaowcore::offline::seao::{is_safe_id, normalize_cover_url};
+use engine::offline::seao::{is_safe_id, normalize_cover_url};
 
 use crate::ytm::model::{Entry, Kind, Page};
 use crate::ytm::CancelHandle;

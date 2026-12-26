@@ -22,8 +22,8 @@ Platform guide dedicated exclusively to the **Mobile (Android)** build of **Seao
 
 ## 2. Unified Flutter M3 + Native Kotlin Media3 Architecture (`v2.4.0`)
 
-- **Shared Rust Runtime (`libseaowcore.so`, `arm64-v8a`, `16 KB` ELF)**:
-  - Co-locates BOTH C-ABI (`seaow_c_*` consumed by Flutter Dart background Isolate via `dart:ffi`) AND UniFFI (`uniffi_seaowcore_*` consumed by Kotlin `SeaowMediaService` / `SeaowSeaoDataSource`) in the same `.so`, backed by the process-wide `Weak`-cached `Arc<FfiSeaowRuntime>` registry so Dart and Kotlin share one exact runtime, auth session, resolver cache, and offline vault key.
+- **Shared Rust Runtime (`libengine.so`, `arm64-v8a`, `16 KB` ELF)**:
+  - Co-locates BOTH C-ABI (`seaow_c_*` consumed by Flutter Dart background Isolate via `dart:ffi`) AND UniFFI (`uniffi_engine_*` consumed by Kotlin `SeaowMediaService` / `SeaowSeaoDataSource`) in the same `.so`, backed by the process-wide `Weak`-cached `Arc<FfiSeaowRuntime>` registry so Dart and Kotlin share one exact runtime, auth session, resolver cache, and offline vault key.
 - **Flutter Mobile Material Design 3 UI (`apps/flutter/lib/mobile/`)**:
   - 3-tab floating capsule navigation + swipe-to-skip Mini-Player + non-blocking OTA banner, Onboarding, `Bonjour, <Prénom>` Home, Explore/Search, 5-tab 2-column cover Library with playlist CRUD, Collection & Artist Detail (`1:1` dissolve, raw `PL...` protection), 3-tab liquid-fusing Now Playing (`Paroles · Focus · File d'attente` + conditional `Titre | Clip` strictly when `has_video_clip == true`), `TrackOverflowSheet` (`Minuteur de veille` + `Partager`), `DevicesSheet` (audio output + Connect + Listen Together, zero software volume slider), and `SettingsSheet` (`Français / English`, Last.fm, 10-band EQ, discreet `"Réinitialiser mes recommandations"`, `"Seaow Music"` strictly in `About`, zero Car Mode, zero jargon).
 - **Native Android Kotlin Host (`apps/flutter/android/`)**:

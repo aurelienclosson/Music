@@ -8,16 +8,16 @@ This file is the entry point for **Full Stack / Mobile AI coding agents** workin
 
 Before editing code, read:
 1. [CONTRIBUTING.md](./CONTRIBUTING.md) — licensing (`PolyForm Noncommercial 1.0.0`), strict naming rules (no hyphens/spaces in code paths), `<= 700` lines/file budget, 100% English engineering surface, and zero-secret hygiene.
-2. [docs/architecture.md](./docs/architecture.md) — v2.4.0 Unified Flutter Material Design 3 monorepo layout (`core/` `seaowcore` with C-ABI + UniFFI + desktop engine, unified `apps/flutter/` targeting Android Mobile + Windows/Linux Desktop, plus legacy Cargo workspace continuity), storage hierarchy (`Seaow/Music`), playback/auth/security invariants, and verification commands.
+2. [docs/architecture.md](./docs/architecture.md) — v2.4.0 Unified Flutter Material Design 3 monorepo layout (`core/` `engine` with C-ABI + UniFFI + desktop engine, unified `apps/flutter/` targeting Android Mobile + Windows/Linux Desktop, plus legacy Cargo workspace continuity), storage hierarchy (`Seaow/Music`), playback/auth/security invariants, and verification commands.
 3. Platform guide for your task: [docs/desktop.md](./docs/desktop.md) (Windows/Linux) or [docs/mobile.md](./docs/mobile.md) (Android), plus [docs/agents/README.md](./docs/agents/README.md) for specialized subagent boundaries.
 
 ---
 
 ## 2. v2.4.0 Unified Flutter Material Design 3 Stack & Cloud Workflow (`Seaow`)
 
-- **Shared Rust Core (`core/`, `seaowcore`)**: Unified `SeaowRuntime` + process-wide `Weak`-cached `FfiSeaowRuntime` exposed via BOTH UniFFI (`seaowcore_bindgen`) AND the panic-guarded C-ABI JSON bridge (`seaow_c_open`, `seaow_c_invoke`, `seaow_c_close`, `seaow_c_free_string`, `seaow_c_version`), plus target-gated desktop engine (`core/src/desktop/` for `libmpv` FFI + RAM-only `seao://` AEAD stream + dual-deck equal-power crossfade, CDP Google auth, `souvlaki` SMTC/MPRIS2, Discord RPC IPC, `SingleInstanceGuard`, autostart, and Minisign+SHA-256 updater).
+- **Shared Rust Core (`core/`, `engine`)**: Unified `SeaowRuntime` + process-wide `Weak`-cached `FfiSeaowRuntime` exposed via BOTH UniFFI (`engine_bindgen`) AND the panic-guarded C-ABI JSON bridge (`seaow_c_open`, `seaow_c_invoke`, `seaow_c_close`, `seaow_c_free_string`, `seaow_c_version`), plus target-gated desktop engine (`core/src/desktop/` for `libmpv` FFI + RAM-only `seao://` AEAD stream + dual-deck equal-power crossfade, CDP Google auth, `souvlaki` SMTC/MPRIS2, Discord RPC IPC, `SingleInstanceGuard`, autostart, and Minisign+SHA-256 updater).
 - **Production Client (`apps/flutter/`, `2.4.0+2040000`)**:
-  - **Mobile Android (`apps/flutter/lib/mobile/` + `apps/flutter/android/`, `com.seaow.music`, `versionCode: 2040000`)**: Unified Flutter 3.50 Material Design 3 UI paired with hardened native Kotlin Media3 `SeaowMediaService` (`onTaskRemoved` instant stop), `SeaowExoPlayerEngine`, `SeaowSeaoDataSource` (in-RAM `.seao` v2 decryption), `AndroidAuthFlow`, `AndroidBluetoothRouter`, `AndroidUpdateController`, and `16 KB` aligned `arm64-v8a` `libseaowcore.so`.
+  - **Mobile Android (`apps/flutter/lib/mobile/` + `apps/flutter/android/`, `com.seaow.music`, `versionCode: 2040000`)**: Unified Flutter 3.50 Material Design 3 UI paired with hardened native Kotlin Media3 `SeaowMediaService` (`onTaskRemoved` instant stop), `SeaowExoPlayerEngine`, `SeaowSeaoDataSource` (in-RAM `.seao` v2 decryption), `AndroidAuthFlow`, `AndroidBluetoothRouter`, `AndroidUpdateController`, and `16 KB` aligned `arm64-v8a` `libengine.so`.
   - **Desktop Windows & Linux (`apps/flutter/lib/desktop/` + `apps/flutter/{windows,linux}/runner/`)**: Responsive Flutter M3 Desktop shell (`1440x900` + `372x128` Mini-Player) with lean C++ `MethodChannel("com.seaow.music/desktop_window")` (Win11 DWM rounded corners, raw `HWND` SMTC binding, unmaximize-before-mini-resize, close intercept, native tray). Packaged via `.github/workflows/build_flutter_windows.yml` (Flutter-only, zero Rust/signing on CI), `tools/desktop/build_flutter_windows_nsis.sh` + `flutter_installer.nsi` (`SEAOW_UPDATE_RESTART` silent OTA), and `tools/desktop/build_flutter_linux.sh` (`.deb` + self-extracting `seaow-music-linux-x86_64`).
   - **Legacy Compatibility (`apps/desktop/native/`, `apps/desktop/shell/`, `apps/desktop/web/`, `apps/android/`)**: Retained version-aligned (`2.4.0`) so workspace checks, native packaging, Android native tests, and web tests remain green.
 - **Private Specs & Roadmap (Outline)**: Use the personal `seaowoutline` skill to read and update the **`Seaow Music`** master document (collection `Projects`).
@@ -40,7 +40,7 @@ Before editing code, read:
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo clippy --workspace --all-targets -- -D warnings
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --workspace
 cargo xwin check -p seaowdesktop --target x86_64-pc-windows-msvc
-cargo xwin build --release -p seaowcore --target x86_64-pc-windows-msvc
+cargo xwin build --release -p engine --target x86_64-pc-windows-msvc
 (cd apps/flutter && flutter analyze && flutter test)
 bash apps/android/tests/run_native_tests.sh
 node --test services/api/*.test.mjs services/together/*.test.mjs services/updates/*.test.mjs

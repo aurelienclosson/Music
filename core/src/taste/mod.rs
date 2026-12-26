@@ -1,4 +1,4 @@
-//! On-device private music taste and recommendation scoring engine (`seaowcore::taste`).
+//! On-device private music taste and recommendation scoring engine (`engine::taste`).
 //!
 //! Learns solely from implicit local listening behavior (completions, replays, likes, manual
 //! search picks, fast skips, and late skips) with zero network requests, zero external models,

@@ -2,7 +2,7 @@
 # Builds strictly the Flutter Windows runner + Dart AOT bundle (`seaow-music.exe`,
 # `flutter_windows.dll`, `data/app.so`, `data/icudtl.dat`, `data/flutter_assets/`).
 # Zero Rust, zero Cargo, and zero signing keys ever run on GitHub Actions:
-# `seaowcore.dll` is cross-compiled locally via `cargo-xwin`, NSIS packaging runs
+# `engine.dll` is cross-compiled locally via `cargo-xwin`, NSIS packaging runs
 # locally via `makensis`, and signatures are produced locally via `seaowsign`.
 name: Build Flutter Windows Bundle
 

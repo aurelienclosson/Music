@@ -13,11 +13,11 @@ pub mod settings_reducers;
 use std::sync::Arc;
 use std::time::Instant;
 
-use seaowcore::audio::BANDS;
-use seaowcore::auth::AuthSnapshot;
-use seaowcore::runtime::SeaowRuntime;
-use seaowcore::sync::lastfm;
-use seaowcore::taste::TasteSignalKind;
+use engine::audio::BANDS;
+use engine::auth::AuthSnapshot;
+use engine::runtime::SeaowRuntime;
+use engine::sync::lastfm;
+use engine::taste::TasteSignalKind;
 
 use crate::audio::NativeAudioEngine;
 use crate::catalog::{now_unix_secs, open_seaow_runtime};
@@ -604,7 +604,7 @@ mod tests {
     use crate::catalog::entry_to_track;
     use crate::state::player::DesktopPlayerTab;
     use crate::storage::ReleaseChannel;
-    use seaowcore::catalog::model::{Entry, Kind};
+    use engine::catalog::model::{Entry, Kind};
 
     fn test_state(tag: &str) -> AppState {
         let root = std::env::temp_dir().join(format!("seaow_state_{tag}_{}", std::process::id()));

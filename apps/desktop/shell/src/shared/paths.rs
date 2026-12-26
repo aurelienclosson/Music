@@ -1,10 +1,10 @@
-//! Tauri `AppHandle` storage path wrappers layered on top of `seaowcore::library::paths`.
+//! Tauri `AppHandle` storage path wrappers layered on top of `engine::library::paths`.
 
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager};
 
-pub use seaowcore::library::paths::*;
+pub use engine::library::paths::*;
 
 /// Channel folder resolved from the active Tauri configuration (`productName` / `identifier`).
 pub fn channel_for_app(app: &AppHandle) -> &'static str {

@@ -21,7 +21,7 @@ use reqwest::{redirect, Client};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
-use seaowcore::offline::seao::{
+use engine::offline::seao::{
     extract_proxy_cover_hash, is_allowed_media_redirect, is_safe_id, read_container_header,
     OfflineSource,
 };

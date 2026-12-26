@@ -3,7 +3,7 @@
 # Seaow Music — Unified Flutter Material Design 3 Linux Packaging Script
 #
 # Packages the Flutter Linux x86_64 release bundle (`seaow-music`,
-# `lib/libflutter_linux_gtk.so`, `lib/libapp.so`, `lib/libseaowcore.so`,
+# `lib/libflutter_linux_gtk.so`, `lib/libapp.so`, `lib/libengine.so`,
 # `data/`) into:
 #   1. Deterministic root-owned Debian package `SeaowMusic_latest_x86_64.deb`
 #      installing into `/usr/lib/<pkg>/` with symlink `/usr/bin/<bin>`,
@@ -22,7 +22,7 @@ ICONS_DIR="${ROOT_DIR}/apps/desktop/shell/icons"
 CHANNEL="release"
 VERSION=""
 BUNDLE_DIR=""
-LIBSEAOWCORE_PATH=""
+LIBENGINE_PATH=""
 OUT_DIR=""
 
 usage() {
@@ -32,7 +32,7 @@ Usage: build_flutter_linux.sh \
   --out <dir> \
   [--channel release|beta|nightly|ptb|canary] \
   [--version <semver>] \
-  [--libseaowcore <path/to/libseaowcore.so>]
+  [--libengine <path/to/libengine.so>]
 EOF
 }
 
@@ -65,13 +65,13 @@ while [[ $# -gt 0 ]]; do
       BUNDLE_DIR="${1#*=}"
       shift
       ;;
-    --libseaowcore)
-      [[ $# -ge 2 ]] || { echo "--libseaowcore requires a file path" >&2; exit 2; }
-      LIBSEAOWCORE_PATH="$2"
+    --libengine)
+      [[ $# -ge 2 ]] || { echo "--libengine requires a file path" >&2; exit 2; }
+      LIBENGINE_PATH="$2"
       shift 2
       ;;
-    --libseaowcore=*)
-      LIBSEAOWCORE_PATH="${1#*=}"
+    --libengine=*)
+      LIBENGINE_PATH="${1#*=}"
       shift
       ;;
     --out)
@@ -167,7 +167,7 @@ if ! command -v dpkg-deb >/dev/null 2>&1; then
   exit 1
 fi
 
-RESOLVED_CORE="${LIBSEAOWCORE_PATH:-${BUNDLE_DIR}/lib/libseaowcore.so}"
+RESOLVED_CORE="${LIBENGINE_PATH:-${BUNDLE_DIR}/lib/libengine.so}"
 for required in \
   "${BUNDLE_DIR}/seaow-music" \
   "${BUNDLE_DIR}/lib/libflutter_linux_gtk.so" \
@@ -190,7 +190,7 @@ BUNDLE_STAGE="${STAGE_TEMP}/bundle"
 mkdir -p "${BUNDLE_STAGE}"
 cp -a "${BUNDLE_DIR}/." "${BUNDLE_STAGE}/"
 mkdir -p "${BUNDLE_STAGE}/lib"
-install -m 0755 "${RESOLVED_CORE}" "${BUNDLE_STAGE}/lib/libseaowcore.so"
+install -m 0755 "${RESOLVED_CORE}" "${BUNDLE_STAGE}/lib/libengine.so"
 chmod 0755 "${BUNDLE_STAGE}/seaow-music"
 
 FORBIDDEN_MATCH="$(find "${BUNDLE_STAGE}" -iregex '.*\(webkit\|webview\|deno\|yt-dlp\|\.dll\|\.exe\).*' -print -quit)"
@@ -258,7 +258,7 @@ Depends: libmpv2 | libmpv1, libgtk-3-0, libc6
 Maintainer: Seaow <support@seaow.com>
 Homepage: https://music.seaow.com
 Description: ${DISPLAY_NAME} unified desktop music player
- Material Design 3 desktop music player powered by Flutter, seaowcore,
+ Material Design 3 desktop music player powered by Flutter, engine,
  and dynamic in-process libmpv.
 EOF
 chmod 0644 "${CONTROL_FILE}"
