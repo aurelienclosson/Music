@@ -265,20 +265,28 @@ void main() {
     });
 
     test('AppController detects secondary Desktop instance, syncs Desktop volume/mute, and syncs Last.fm settings', () async {
-      // Secondary Desktop instance detection
+      // Secondary Desktop instance detection: quits immediately via desktopWindow
+      // without releasing the primary instance's lock or checking for updates.
       final secTransport = FakeCoreTransport();
       secTransport.registerHandler(
         'desktop_instance_acquire',
         (_) => <String, dynamic>{'acquired': false},
       );
+      final secWindow = FakeDesktopWindowGateway();
       final secBridge = SeaowCoreBridge(transport: secTransport);
-      final secApp = AppController(bridge: secBridge, isDesktop: true);
+      final secApp = AppController(
+        bridge: secBridge,
+        isDesktop: true,
+        desktopWindow: secWindow,
+      );
       await secApp.initialize(
         localDir: '/tmp/local',
         configDir: '/tmp/config',
         enableBackgroundTimers: true,
       );
       expect(secApp.isSecondaryInstance, isTrue);
+      expect(secWindow.forceQuitCalled, isTrue);
+      expect(secTransport.callsFor('desktop_instance_release'), isEmpty);
       expect(secTransport.callsFor('desktop_update_check_and_stage'), isEmpty);
       await secApp.shutdown();
       secApp.dispose();

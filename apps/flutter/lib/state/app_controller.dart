@@ -411,24 +411,22 @@ class AppController extends ChangeNotifier {
     }
     if (isDesktop) {
       await _initDesktopPlatform(enableBackgroundTimers: enableBackgroundTimers);
-      if (_disposed || _shutdownComplete || bridge.isDisposed) {
+      if (_isSecondaryInstance ||
+          _disposed ||
+          _shutdownComplete ||
+          bridge.isDisposed) {
         return;
       }
-    }
-
-    if (isDesktop) {
       await settings.load();
       if (_disposed || _shutdownComplete || bridge.isDisposed) {
         return;
       }
-      if (!_isSecondaryInstance) {
-        player.syncPersistedVolume(
-          volume: settings.settings.volume,
-          muted: settings.settings.muted,
-        );
-        await auth.bootstrap();
-      }
-    } else if (!_isSecondaryInstance) {
+      player.syncPersistedVolume(
+        volume: settings.settings.volume,
+        muted: settings.settings.muted,
+      );
+      await auth.bootstrap();
+    } else {
       await Future.wait<void>(<Future<void>>[
         settings.load(mobileStorageDir: mobileSettingsDir),
         player.applyAudioSettings(settings.settings.audio),
@@ -441,9 +439,7 @@ class AppController extends ChangeNotifier {
 
     _initialized = true;
     _safeNotify();
-    if (!_isSecondaryInstance) {
-      unawaited(updates.checkOnLaunchOnce());
-    }
+    unawaited(updates.checkOnLaunchOnce());
   }
 
   File _playlistOrderFile(String dir) =>
@@ -501,6 +497,9 @@ class AppController extends ChangeNotifier {
     if (!acquired) {
       _isSecondaryInstance = true;
       _safeNotify();
+      if (desktopWindow != null) {
+        await quitApplication();
+      }
       return;
     }
 
@@ -642,7 +641,7 @@ class AppController extends ChangeNotifier {
         } catch (_) {}
       }
 
-      if (isDesktop && !bridge.isDisposed) {
+      if (isDesktop && !bridge.isDisposed && !_isSecondaryInstance) {
         try {
           await bridge.desktopAudioStop();
         } catch (_) {}
@@ -652,11 +651,9 @@ class AppController extends ChangeNotifier {
         try {
           await bridge.desktopDiscordDisconnect();
         } catch (_) {}
-        if (!_isSecondaryInstance) {
-          try {
-            await bridge.desktopInstanceRelease();
-          } catch (_) {}
-        }
+        try {
+          await bridge.desktopInstanceRelease();
+        } catch (_) {}
       }
 
       if (!bridge.isDisposed) {
