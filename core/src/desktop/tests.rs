@@ -72,6 +72,8 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
     // Channel isolation check without writing into real $HOME.
     for (chan, folder, label) in [
         ("release", "Music", "Stable"),
+        ("beta", "Music Beta", "Beta"),
+        ("nightly", "Music Nightly", "Nightly"),
         ("ptb", "Music PTB", "PTB"),
         ("canary", "Music Canary", "Canary"),
     ] {

@@ -209,10 +209,12 @@ pub fn verify_sha256_digest(bytes: &[u8], expected_hex: &str) -> Result<String, 
     Ok(actual)
 }
 
-/// Builds the canonical HTTPS manifest URL for a release channel (`release`, `ptb`, `canary`).
+/// Builds the canonical HTTPS manifest URL for a release channel (`release`, `beta`, `nightly`, `ptb`, `canary`).
 pub fn manifest_endpoint_url(channel: crate::storage::ReleaseChannel) -> String {
     let slug = match channel {
         crate::storage::ReleaseChannel::Release => "release",
+        crate::storage::ReleaseChannel::Beta => "beta",
+        crate::storage::ReleaseChannel::Nightly => "nightly",
         crate::storage::ReleaseChannel::Ptb => "ptb",
         crate::storage::ReleaseChannel::Canary => "canary",
     };

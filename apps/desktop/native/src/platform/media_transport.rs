@@ -38,6 +38,20 @@ impl OsMediaIdentity {
                 app_user_model_id: "com.seaow.music",
                 display_name: "Seaow Music",
             },
+            ReleaseChannel::Beta => Self {
+                mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicBeta",
+                dbus_short_name: "SeaowMusicBeta",
+                desktop_entry: "seaow-music-beta",
+                app_user_model_id: "com.seaow.music.beta",
+                display_name: "Seaow Music Beta",
+            },
+            ReleaseChannel::Nightly => Self {
+                mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicNightly",
+                dbus_short_name: "SeaowMusicNightly",
+                desktop_entry: "seaow-music-nightly",
+                app_user_model_id: "com.seaow.music.nightly",
+                display_name: "Seaow Music Nightly",
+            },
             ReleaseChannel::Ptb => Self {
                 mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicPtb",
                 dbus_short_name: "SeaowMusicPtb",

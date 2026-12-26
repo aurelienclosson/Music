@@ -36,6 +36,18 @@ impl AutostartIdentity {
                 linux_icon_and_wm_class: "seaow-music",
                 display_name: "Seaow Music",
             },
+            ReleaseChannel::Beta => Self {
+                windows_value_name: "com.seaow.music.beta",
+                linux_desktop_filename: "seaow-music-beta.desktop",
+                linux_icon_and_wm_class: "seaow-music-beta",
+                display_name: "Seaow Music Beta",
+            },
+            ReleaseChannel::Nightly => Self {
+                windows_value_name: "com.seaow.music.nightly",
+                linux_desktop_filename: "seaow-music-nightly.desktop",
+                linux_icon_and_wm_class: "seaow-music-nightly",
+                display_name: "Seaow Music Nightly",
+            },
             ReleaseChannel::Ptb => Self {
                 windows_value_name: "com.seaow.music.ptb",
                 linux_desktop_filename: "seaow-music-ptb.desktop",

@@ -56,8 +56,12 @@ RequestExecutionLevel user
   !error "OUT_FILE must be defined via -DOUT_FILE=<path>"
 !endif
 
-!define APP_EXE "seaow-music.exe"
-!define APP_REG_KEY "Software\Seaow\Music"
+!ifndef APP_EXE
+  !define APP_EXE "seaow-music.exe"
+!endif
+!ifndef APP_REG_KEY
+  !define APP_REG_KEY "Software\Seaow\Music"
+!endif
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 
 Var IsOtaUpdate

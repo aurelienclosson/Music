@@ -124,7 +124,7 @@ internal class AndroidUpdateController private constructor(context: Context) {
             emitUiStateLocked(decision)
         }
         worker.execute {
-            val res = AndroidUpdateManifest.fetchLatestManifest()
+            val res = AndroidUpdateManifest.fetchLatestManifest(BuildConfig.SEAOW_CHANNEL)
             synchronized(lock) {
                 checkingManifest = false
                 val manifest = res.getOrNull()

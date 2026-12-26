@@ -21,13 +21,19 @@ use std::path::{Path, PathBuf};
 
 pub const VENDOR_DIR: &str = "Seaow";
 pub const APP_DIR_RELEASE: &str = "Music";
+pub const APP_DIR_BETA: &str = "Music Beta";
+pub const APP_DIR_NIGHTLY: &str = "Music Nightly";
 pub const APP_DIR_PTB: &str = "Music PTB";
 pub const APP_DIR_CANARY: &str = "Music Canary";
 
 /// Resolves the channel-specific folder name inside the parent `Seaow` directory.
 pub fn channel_folder_name(product_or_identifier: &str) -> &'static str {
     let lower = product_or_identifier.to_ascii_lowercase();
-    if lower.contains("canary") {
+    if lower.contains("nightly") {
+        APP_DIR_NIGHTLY
+    } else if lower.contains("beta") {
+        APP_DIR_BETA
+    } else if lower.contains("canary") {
         APP_DIR_CANARY
     } else if lower.contains("ptb") {
         APP_DIR_PTB
@@ -156,6 +162,12 @@ mod tests {
         assert_eq!(channel_folder_name("Seaow Music Canary"), "Music Canary");
         assert_eq!(channel_folder_name("com.seaow.music.canary"), "Music Canary");
         assert_eq!(channel_folder_name("seaow-music-canary"), "Music Canary");
+        assert_eq!(channel_folder_name("Seaow Music Beta"), "Music Beta");
+        assert_eq!(channel_folder_name("com.seaow.music.beta"), "Music Beta");
+        assert_eq!(channel_folder_name("seaow-music-beta"), "Music Beta");
+        assert_eq!(channel_folder_name("Seaow Music Nightly"), "Music Nightly");
+        assert_eq!(channel_folder_name("com.seaow.music.nightly"), "Music Nightly");
+        assert_eq!(channel_folder_name("seaow-music-nightly"), "Music Nightly");
     }
 
     #[test]

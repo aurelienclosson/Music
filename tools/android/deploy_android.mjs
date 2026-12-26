@@ -19,17 +19,35 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '../..');
 export const PUBLIC_ORIGIN = resolvePublicOrigin();
 export const ANDROID_PREFIX = 'updates/android/';
+export const VALID_ANDROID_CHANNELS = ['release', 'beta', 'nightly'];
 const DEFAULT_NOTES = 'Mise à jour mobile et améliorations de performance.';
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
+
+export function androidChannelPrefix(channel = 'release') {
+	const normalized = String(channel ?? 'release').trim().toLowerCase();
+	if (!VALID_ANDROID_CHANNELS.includes(normalized)) {
+		throw new Error(`Invalid Android channel: ${channel} (expected release, beta or nightly).`);
+	}
+	return normalized === 'release' ? ANDROID_PREFIX : `${ANDROID_PREFIX}${normalized}/`;
+}
+
+export function expectedAndroidPackageName(channel = 'release') {
+	const normalized = String(channel ?? 'release').trim().toLowerCase();
+	if (!VALID_ANDROID_CHANNELS.includes(normalized)) {
+		throw new Error(`Invalid Android channel: ${channel} (expected release, beta or nightly).`);
+	}
+	return normalized === 'release' ? 'com.seaow.music' : `com.seaow.music.${normalized}`;
+}
 
 export function sha256Bytes(buf) {
 	return createHash('sha256').update(buf).digest('hex');
 }
 
-export function assertSafeAndroidR2Key(key) {
-	if (typeof key !== 'string' || !key.startsWith(ANDROID_PREFIX)) {
-		throw new Error(`Mobile publication cannot write outside ${ANDROID_PREFIX}: ${key}`);
+export function assertSafeAndroidR2Key(key, channel = 'release') {
+	const prefix = androidChannelPrefix(channel);
+	if (typeof key !== 'string' || !key.startsWith(prefix)) {
+		throw new Error(`Mobile publication cannot write outside ${prefix}: ${key}`);
 	}
 	if (key.includes('\\') || key.includes('%') || key.includes('//')) {
 		throw new Error(`Unsafe Android R2 key: ${key}`);
@@ -38,7 +56,7 @@ export function assertSafeAndroidR2Key(key) {
 	if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg.endsWith('.'))) {
 		throw new Error(`Unsafe Android R2 key segment: ${key}`);
 	}
-	const rel = key.slice(ANDROID_PREFIX.length);
+	const rel = key.slice(prefix.length);
 	if (rel === 'latest.json' || rel === 'SeaowMusic_latest_arm64.apk') return;
 	if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.apk$/.test(rel)) {
 		throw new Error(`Unsafe Android R2 key path: ${key}`);
@@ -69,7 +87,7 @@ export function resolveAndroidApkPath({ repoRoot = REPO_ROOT, distribution = 'di
 	return resolved;
 }
 
-export function parseAapt2Badging(output) {
+export function parseAapt2Badging(output, channel = 'release') {
 	if (typeof output !== 'string' || !output.trim()) {
 		throw new Error('Empty aapt2 dump badging output.');
 	}
@@ -84,8 +102,9 @@ export function parseAapt2Badging(output) {
 	const nameMatch = line.match(/\bname='([^']+)'/);
 	const codeMatch = line.match(/\bversionCode='(\d+)'/);
 	const verMatch = line.match(/\bversionName='([^']+)'/);
-	if (!nameMatch || nameMatch[1] !== 'com.seaow.music' || !codeMatch || !verMatch) {
-		throw new Error('APK metadata does not identify Seaow Music (com.seaow.music) and its version.');
+	const expectedPkg = expectedAndroidPackageName(channel);
+	if (!nameMatch || nameMatch[1] !== expectedPkg || !codeMatch || !verMatch) {
+		throw new Error(`APK metadata does not identify Seaow Music (${expectedPkg}) and its version.`);
 	}
 	const versionName = verMatch[1];
 	const versionCode = Number(codeMatch[1]);
@@ -158,6 +177,7 @@ export function buildAndroidManifest({
 
 export function parseArgs(argv) {
 	const out = {
+		channel: 'release',
 		distribution: 'direct',
 		notes: DEFAULT_NOTES,
 		manifestOnly: false
@@ -166,13 +186,22 @@ export function parseArgs(argv) {
 		const arg = argv[i];
 		if (arg === '--manifest-only') {
 			out.manifestOnly = true;
-		} else if (arg === '--distribution' || arg === '--apk' || arg === '--notes' || arg === '--expected-version') {
+		} else if (
+			arg === '--channel' ||
+			arg === '--distribution' ||
+			arg === '--apk' ||
+			arg === '--notes' ||
+			arg === '--expected-version'
+		) {
 			if (i + 1 >= argv.length) throw new Error(`Missing value for ${arg}`);
 			const val = argv[++i];
-			if (arg === '--distribution') out.distribution = val;
+			if (arg === '--channel') out.channel = val.toLowerCase();
+			else if (arg === '--distribution') out.distribution = val;
 			else if (arg === '--apk') out.apk = val;
 			else if (arg === '--notes') out.notes = val;
 			else if (arg === '--expected-version') out.expectedVersion = val;
+		} else if (arg.startsWith('--channel=')) {
+			out.channel = arg.slice('--channel='.length).toLowerCase();
 		} else if (arg.startsWith('--distribution=')) {
 			out.distribution = arg.slice('--distribution='.length);
 		} else if (arg.startsWith('--apk=')) {
@@ -184,6 +213,9 @@ export function parseArgs(argv) {
 		} else {
 			throw new Error(`Unknown option: ${arg}`);
 		}
+	}
+	if (!VALID_ANDROID_CHANNELS.includes(out.channel)) {
+		throw new Error(`Invalid --channel: ${out.channel} (expected release, beta or nightly)`);
 	}
 	if (out.distribution !== 'direct' && out.distribution !== 'store') {
 		throw new Error(`Invalid --distribution: ${out.distribution} (expected direct or store)`);
@@ -229,8 +261,8 @@ function findSdkTool(toolName) {
 	return exeName;
 }
 
-function putUpdateObject(key, filePath) {
-	assertSafeAndroidR2Key(key);
+function putUpdateObject(key, filePath, channel = 'release') {
+	assertSafeAndroidR2Key(key, channel);
 	publishUpdateFileViaSsh(key, filePath);
 }
 
@@ -285,17 +317,18 @@ async function main() {
 
 		execFileSync(apksigner, ['verify', '--verbose', '--print-certs', signedSnapshot], { stdio: 'inherit' });
 		const badging = execFileSync(aapt2, ['dump', 'badging', signedSnapshot], { encoding: 'utf8' });
-		const { versionName: version, versionCode } = parseAapt2Badging(badging);
+		const { versionName: version, versionCode } = parseAapt2Badging(badging, args.channel);
 
 		if (args.expectedVersion && version !== args.expectedVersion) {
 			throw new Error(`Signed APK version ${version} differs from expected version ${args.expectedVersion}.`);
 		}
 
+		const channelPrefix = androidChannelPrefix(args.channel);
 		const apkBytes = fs.readFileSync(signedSnapshot);
 		const apkSize = apkBytes.length;
 		const apkSha256 = sha256Bytes(apkBytes);
 		const shortSha = apkSha256.slice(0, 12);
-		const apkKey = `${ANDROID_PREFIX}${version}/SeaowMusic_arm64-${shortSha}.apk`;
+		const apkKey = `${channelPrefix}${version}/SeaowMusic_arm64-${shortSha}.apk`;
 		const downloadUrl = `${PUBLIC_ORIGIN}${apkKey}`;
 
 		const manifest = buildAndroidManifest({
@@ -314,26 +347,26 @@ async function main() {
 		const localManifestPath = path.join(outManifestDir, 'latest.json');
 		fs.copyFileSync(manifestSnapshot, localManifestPath);
 
-		console.log(`Android OTA manifest generated: ${localManifestPath} (v${version}/${versionCode}, sha256=${shortSha}...)`);
+		console.log(`Android OTA manifest generated: ${localManifestPath} (channel=${args.channel}, v${version}/${versionCode}, sha256=${shortSha}...)`);
 		if (args.manifestOnly) return;
 
-		putUpdateObject(apkKey, signedSnapshot);
+		putUpdateObject(apkKey, signedSnapshot, args.channel);
 		await verifyPublicBytes(downloadUrl, apkSha256, apkSize);
 		console.log(`Verified public APK bytes & SHA-256 at ${downloadUrl}`);
 
-		const latestApkKey = `${ANDROID_PREFIX}SeaowMusic_latest_arm64.apk`;
+		const latestApkKey = `${channelPrefix}SeaowMusic_latest_arm64.apk`;
 		const latestApkUrl = `${PUBLIC_ORIGIN}${latestApkKey}`;
-		putUpdateObject(latestApkKey, signedSnapshot);
+		putUpdateObject(latestApkKey, signedSnapshot, args.channel);
 		await verifyPublicBytes(`${latestApkUrl}?verify=${Date.now()}`, apkSha256, apkSize);
 		console.log(`Verified public latest APK alias at ${latestApkUrl}`);
 
-		const latestKey = `${ANDROID_PREFIX}latest.json`;
+		const latestKey = `${channelPrefix}latest.json`;
 		const manifestBuf = Buffer.from(manifestText, 'utf8');
 		const manifestSha256 = sha256Bytes(manifestBuf);
-		putUpdateObject(latestKey, manifestSnapshot);
+		putUpdateObject(latestKey, manifestSnapshot, args.channel);
 		await verifyPublicBytes(`${PUBLIC_ORIGIN}${latestKey}?verify=${Date.now()}`, manifestSha256, manifestBuf.length);
 
-		console.log(`Published Seaow Music Android v${version} (${versionCode}) -> ${PUBLIC_ORIGIN}${latestKey}`);
+		console.log(`Published Seaow Music Android (${args.channel}) v${version} (${versionCode}) -> ${PUBLIC_ORIGIN}${latestKey}`);
 	} finally {
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	}

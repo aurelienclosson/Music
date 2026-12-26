@@ -249,6 +249,57 @@ test('build_flutter_windows_nsis.sh builds a full Flutter NSIS setup and refuses
     const setupPath = path.join(outDir, 'SeaowMusic_2.4.0_x64-setup.exe');
     const stat = await fs.stat(setupPath);
     assert.ok(stat.size > 0, 'Expected non-empty Flutter Windows NSIS installer');
+
+    // Compiles isolated Beta and Nightly Windows NSIS setups with distinct exe/product names.
+    for (const [channel, expectedFile] of [
+      ['beta', 'SeaowMusic-Beta_2.4.0_x64-setup.exe'],
+      ['nightly', 'SeaowMusic-Nightly_2.4.0_x64-setup.exe'],
+    ]) {
+      const chOut = path.join(work, `out_${channel}`);
+      const chRes = spawnSync(
+        bash,
+        [winScript, '--channel', channel, '--bundle', bundleDir, '--version', '2.4.0', '--out', chOut],
+        { encoding: 'utf8', timeout: 30_000 }
+      );
+      assert.equal(chRes.status, 0, `${chRes.stderr}\n${chRes.stdout}`);
+      const chStat = await fs.stat(path.join(chOut, expectedFile));
+      assert.ok(chStat.size > 0, `Expected non-empty ${channel} NSIS setup`);
+    }
+  } finally {
+    await fs.rm(work, { recursive: true, force: true });
+  }
+});
+
+test('build_flutter_linux.sh builds isolated beta and nightly .deb packages with distinct identities', async () => {
+  const tmpRoot = await fs.realpath(os.tmpdir());
+  const work = await fs.mkdtemp(path.join(tmpRoot, 'seaow_flutter_channels_'));
+  try {
+    const bundleDir = await createFakeLinuxBundle(work);
+    for (const [channel, pkg, bin, desktopId, displayName] of [
+      ['beta', 'seaow-music-beta', 'seaow-music-beta', 'com.seaow.music.beta', 'Seaow Music Beta'],
+      ['nightly', 'seaow-music-nightly', 'seaow-music-nightly', 'com.seaow.music.nightly', 'Seaow Music Nightly'],
+    ]) {
+      const outDir = path.join(work, `out_${channel}`);
+      const res = spawnSync(
+        bash,
+        [linuxScript, '--channel', channel, '--version', '2.5.0', '--bundle', bundleDir, '--out', outDir],
+        { encoding: 'utf8', timeout: 30_000 }
+      );
+      assert.equal(res.status, 0, `${res.stderr}\n${res.stdout}`);
+      const debPath = path.join(outDir, 'SeaowMusic_latest_x86_64.deb');
+      const inspectDir = path.join(work, `inspect_${channel}`);
+      const extract = spawnSync('dpkg-deb', ['-R', debPath, inspectDir], { encoding: 'utf8' });
+      assert.equal(extract.status, 0, extract.stderr);
+      const control = await fs.readFile(path.join(inspectDir, 'DEBIAN', 'control'), 'utf8');
+      assert.match(control, new RegExp(`^Package: ${pkg}$`, 'm'));
+      const desktop = await fs.readFile(
+        path.join(inspectDir, 'usr', 'share', 'applications', `${desktopId}.desktop`),
+        'utf8'
+      );
+      assert.match(desktop, new RegExp(`^Name=${displayName}$`, 'm'));
+      assert.match(desktop, new RegExp(`^Exec=${bin} %U$`, 'm'));
+      assert.match(desktop, new RegExp(`^Icon=${bin}$`, 'm'));
+    }
   } finally {
     await fs.rm(work, { recursive: true, force: true });
   }

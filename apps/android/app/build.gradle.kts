@@ -114,7 +114,7 @@ android {
         }
     }
 
-    flavorDimensions += "distribution"
+    flavorDimensions += listOf("distribution", "channel")
     productFlavors {
         create("direct") {
             dimension = "distribution"
@@ -124,6 +124,22 @@ android {
         create("store") {
             dimension = "distribution"
             buildConfigField("String", "SEAOW_DISTRIBUTION", "\"store\"")
+        }
+        create("prod") {
+            dimension = "channel"
+            isDefault = true
+            applicationIdSuffix = ""
+            buildConfigField("String", "SEAOW_CHANNEL", "\"release\"")
+        }
+        create("beta") {
+            dimension = "channel"
+            applicationIdSuffix = ".beta"
+            buildConfigField("String", "SEAOW_CHANNEL", "\"beta\"")
+        }
+        create("nightly") {
+            dimension = "channel"
+            applicationIdSuffix = ".nightly"
+            buildConfigField("String", "SEAOW_CHANNEL", "\"nightly\"")
         }
     }
 

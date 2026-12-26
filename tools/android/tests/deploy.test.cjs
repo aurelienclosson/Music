@@ -107,11 +107,25 @@ test('deploy_android.mjs validates APK paths, R2 keys, aapt2 metadata, manifest 
 
   // 5. CLI arg parsing
   assert.deepEqual(deployAndroid.parseArgs(['--distribution', 'direct', '--notes', 'Test', '--manifest-only']), {
+    channel: 'release',
     distribution: 'direct',
     notes: 'Test',
     manifestOnly: true
   });
+  assert.equal(deployAndroid.parseArgs(['--channel', 'beta']).channel, 'beta');
+  assert.equal(deployAndroid.parseArgs(['--channel=nightly']).channel, 'nightly');
+  assert.throws(() => deployAndroid.parseArgs(['--channel', 'alpha']), /Invalid --channel/);
   assert.throws(() => deployAndroid.parseArgs(['--unknown']), /Unknown option/);
+  deployAndroid.assertSafeAndroidR2Key('updates/android/beta/latest.json', 'beta');
+  deployAndroid.assertSafeAndroidR2Key('updates/android/nightly/2.5.0/SeaowMusic_arm64-abc.apk', 'nightly');
+  assert.equal(
+    deployAndroid.parseAapt2Badging("package: name='com.seaow.music.beta' versionCode='2050000' versionName='2.5.0'\n", 'beta').packageName,
+    'com.seaow.music.beta'
+  );
+  assert.equal(
+    deployAndroid.parseAapt2Badging("package: name='com.seaow.music.nightly' versionCode='2050000' versionName='2.5.0'\n", 'nightly').packageName,
+    'com.seaow.music.nightly'
+  );
 
   // 6. Public bytes & SHA-256 verification
   const payload = Buffer.from('signed-apk-payload');
@@ -142,6 +156,8 @@ test('deploy_updates.mjs validates R2 keys, preserves same-version platforms on 
   // 1. Safe R2 keys (updates/<channel>/latest.json, never latest-<channel>.json)
   deployUpdates.assertSafeDesktopR2Key('updates/release/latest.json', 'release');
   deployUpdates.assertSafeDesktopR2Key('updates/release/1.0.2/seaow-music-windows-x64.exe', 'release');
+  deployUpdates.assertSafeDesktopR2Key('updates/beta/latest.json', 'beta');
+  deployUpdates.assertSafeDesktopR2Key('updates/nightly/2.5.0/seaow-music-linux-x86_64', 'nightly');
   deployUpdates.assertSafeDesktopR2Key('updates/ptb/1.0.2/seaow-music-linux-x86_64', 'ptb');
   for (const [badKey, channel] of [
     ['updates/release/latest-release.json', 'release'],
@@ -163,7 +179,9 @@ test('deploy_updates.mjs validates R2 keys, preserves same-version platforms on 
     manifestOnly: false
   });
   assert.throws(() => deployUpdates.parseArgs(['--windows-only', '--linux-only']), /Cannot specify both/);
-  assert.throws(() => deployUpdates.parseArgs(['--channel', 'beta']), /Invalid channel/);
+  assert.equal(deployUpdates.parseArgs(['--channel', 'beta']).channel, 'beta');
+  assert.equal(deployUpdates.parseArgs(['--channel', 'nightly']).channel, 'nightly');
+  assert.throws(() => deployUpdates.parseArgs(['--channel', 'alpha']), /Invalid channel/);
 
   // 3. Same-version platforms merge (single-OS deploy must never clobber the other OS)
   const existingSameVersion = {

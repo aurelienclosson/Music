@@ -30,7 +30,7 @@ usage() {
 Usage: build_flutter_linux.sh \
   --bundle <flutter_linux_release_bundle_dir> \
   --out <dir> \
-  [--channel release|ptb|canary] \
+  [--channel release|beta|nightly|ptb|canary] \
   [--version <semver>] \
   [--libseaowcore <path/to/libseaowcore.so>]
 EOF
@@ -39,7 +39,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel)
-      [[ $# -ge 2 ]] || { echo "--channel requires release, ptb or canary" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "--channel requires release, beta, nightly, ptb or canary" >&2; exit 2; }
       CHANNEL="$2"
       shift 2
       ;;
@@ -103,6 +103,20 @@ case "${CHANNEL}" in
     DISPLAY_NAME="Seaow Music"
     BANNER_SUBDIR="Music"
     ;;
+  beta)
+    PKG_NAME="seaow-music-beta"
+    BINARY_NAME="seaow-music-beta"
+    DESKTOP_ID="com.seaow.music.beta"
+    DISPLAY_NAME="Seaow Music Beta"
+    BANNER_SUBDIR="Music Beta"
+    ;;
+  nightly)
+    PKG_NAME="seaow-music-nightly"
+    BINARY_NAME="seaow-music-nightly"
+    DESKTOP_ID="com.seaow.music.nightly"
+    DISPLAY_NAME="Seaow Music Nightly"
+    BANNER_SUBDIR="Music Nightly"
+    ;;
   ptb)
     PKG_NAME="seaow-music-ptb"
     BINARY_NAME="seaow-music-ptb"
@@ -118,10 +132,15 @@ case "${CHANNEL}" in
     BANNER_SUBDIR="Music Canary"
     ;;
   *)
-    echo "Invalid channel: ${CHANNEL} (expected release, ptb or canary)" >&2
+    echo "Invalid channel: ${CHANNEL} (expected release, beta, nightly, ptb or canary)" >&2
     exit 2
     ;;
 esac
+
+CHANNEL_ICONS_DIR="${ROOT_DIR}/apps/flutter/assets/icons/channels/${CHANNEL}"
+if [[ -d "${CHANNEL_ICONS_DIR}" ]]; then
+  ICONS_DIR="${CHANNEL_ICONS_DIR}"
+fi
 
 if [[ -z "${VERSION}" && -f "${PUBSPEC_PATH}" ]]; then
   VERSION="$(awk '/^version:[[:space:]]*/ { sub(/^version:[[:space:]]*/, ""); sub(/\+.*$/, ""); print; exit }' "${PUBSPEC_PATH}")"

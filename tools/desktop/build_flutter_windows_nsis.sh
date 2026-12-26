@@ -20,13 +20,14 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 NSI_SCRIPT="${SCRIPT_DIR}/flutter_installer.nsi"
 DEFAULT_ICON="${ROOT_DIR}/apps/desktop/shell/icons/icon.ico"
 
+CHANNEL="release"
 BUNDLE_DIR=""
 SEAOWCORE_PATH=""
 LIBMPV_PATH=""
 LIBMPV_SOURCE_PATH=""
 VERSION=""
 OUT_DIR=""
-ICON_PATH="${DEFAULT_ICON}"
+ICON_PATH=""
 
 usage() {
   cat >&2 <<'EOF'
@@ -34,6 +35,7 @@ Usage: build_flutter_windows_nsis.sh \
   --bundle <flutter_windows_release_dir> \
   --version <semver> \
   --out <dir> \
+  [--channel release|beta|nightly] \
   [--seaowcore <path/to/seaowcore.dll>] \
   [--libmpv <path/to/libmpv-2.dll>] \
   [--libmpv-source <path/to/libmpv-source.txt>] \
@@ -43,6 +45,15 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --channel)
+      [[ $# -ge 2 ]] || { echo "--channel requires release, beta or nightly" >&2; exit 2; }
+      CHANNEL="$2"
+      shift 2
+      ;;
+    --channel=*)
+      CHANNEL="${1#*=}"
+      shift
+      ;;
     --bundle)
       [[ $# -ge 2 ]] || { echo "--bundle requires a directory path" >&2; exit 2; }
       BUNDLE_DIR="$2"
@@ -129,6 +140,40 @@ if [[ ! "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; the
   exit 2
 fi
 VI_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
+
+case "${CHANNEL}" in
+  release)
+    PRODUCT_NAME="Seaow Music"
+    APP_EXE="seaow-music.exe"
+    APP_REG_KEY="Software\\Seaow\\Music"
+    SETUP_STEM="SeaowMusic"
+    ;;
+  beta)
+    PRODUCT_NAME="Seaow Music Beta"
+    APP_EXE="seaow-music-beta.exe"
+    APP_REG_KEY="Software\\Seaow\\Music Beta"
+    SETUP_STEM="SeaowMusic-Beta"
+    ;;
+  nightly)
+    PRODUCT_NAME="Seaow Music Nightly"
+    APP_EXE="seaow-music-nightly.exe"
+    APP_REG_KEY="Software\\Seaow\\Music Nightly"
+    SETUP_STEM="SeaowMusic-Nightly"
+    ;;
+  *)
+    echo "Invalid channel: ${CHANNEL} (expected release, beta or nightly)" >&2
+    exit 2
+    ;;
+esac
+
+if [[ -z "${ICON_PATH}" ]]; then
+  CHANNEL_ICON="${ROOT_DIR}/apps/flutter/assets/icons/channels/${CHANNEL}/icon.ico"
+  if [[ -s "${CHANNEL_ICON}" ]]; then
+    ICON_PATH="${CHANNEL_ICON}"
+  else
+    ICON_PATH="${DEFAULT_ICON}"
+  fi
+fi
 
 if [[ ! -d "${BUNDLE_DIR}" ]]; then
   echo "Flutter Windows bundle directory not found: ${BUNDLE_DIR}" >&2
@@ -228,7 +273,7 @@ STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${STAGE_DIR}"' EXIT
 
 install -d -m 0755 "${STAGE_DIR}/icons"
-install -m 0644 "${BUNDLE_DIR}/seaow-music.exe" "${STAGE_DIR}/seaow-music.exe"
+install -m 0644 "${BUNDLE_DIR}/seaow-music.exe" "${STAGE_DIR}/${APP_EXE}"
 install -m 0644 "${BUNDLE_DIR}/flutter_windows.dll" "${STAGE_DIR}/flutter_windows.dll"
 
 while IFS= read -r -d '' dll_file; do
@@ -245,10 +290,13 @@ cp -R "${BUNDLE_DIR}/data" "${STAGE_DIR}/data"
 assert_dir_free_of_forbidden "${STAGE_DIR}"
 
 OUT_DIR_ABS="$(cd "${OUT_DIR}" && pwd)"
-OUT_EXE="${OUT_DIR_ABS}/SeaowMusic_${VERSION}_x64-setup.exe"
+OUT_EXE="${OUT_DIR_ABS}/${SETUP_STEM}_${VERSION}_x64-setup.exe"
 
-echo "==> Building Seaow Music Flutter Windows NSIS installer (${VERSION}) -> ${OUT_EXE}"
+echo "==> Building ${PRODUCT_NAME} Flutter Windows NSIS installer (${VERSION}) -> ${OUT_EXE}"
 makensis -V2 \
+  -DPRODUCT_NAME="${PRODUCT_NAME}" \
+  -DAPP_EXE="${APP_EXE}" \
+  -DAPP_REG_KEY="${APP_REG_KEY}" \
   -DPRODUCT_VERSION="${VERSION}" \
   -DVI_VERSION="${VI_VERSION}" \
   -DSTAGE_DIR="${STAGE_DIR}" \

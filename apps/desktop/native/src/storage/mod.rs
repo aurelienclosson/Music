@@ -31,6 +31,8 @@ pub const FORBIDDEN_EXTERNAL_DIRS: [&str; 6] = [
 pub enum ReleaseChannel {
     #[default]
     Release,
+    Beta,
+    Nightly,
     Ptb,
     Canary,
 }
@@ -39,6 +41,8 @@ impl ReleaseChannel {
     /// Parses a channel from an executable stem, identifier, or channel name.
     pub fn from_identifier(identifier: &str) -> Self {
         match paths::channel_folder_name(identifier) {
+            paths::APP_DIR_NIGHTLY => Self::Nightly,
+            paths::APP_DIR_BETA => Self::Beta,
             paths::APP_DIR_CANARY => Self::Canary,
             paths::APP_DIR_PTB => Self::Ptb,
             _ => Self::Release,
@@ -53,6 +57,8 @@ impl ReleaseChannel {
             }
         }
         match paths::channel_from_current_exe() {
+            paths::APP_DIR_NIGHTLY => Self::Nightly,
+            paths::APP_DIR_BETA => Self::Beta,
             paths::APP_DIR_CANARY => Self::Canary,
             paths::APP_DIR_PTB => Self::Ptb,
             _ => Self::Release,
@@ -63,6 +69,8 @@ impl ReleaseChannel {
     pub const fn folder_name(self) -> &'static str {
         match self {
             Self::Release => paths::APP_DIR_RELEASE,
+            Self::Beta => paths::APP_DIR_BETA,
+            Self::Nightly => paths::APP_DIR_NIGHTLY,
             Self::Ptb => paths::APP_DIR_PTB,
             Self::Canary => paths::APP_DIR_CANARY,
         }
@@ -72,6 +80,8 @@ impl ReleaseChannel {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Release => "Stable",
+            Self::Beta => "Beta",
+            Self::Nightly => "Nightly",
             Self::Ptb => "PTB",
             Self::Canary => "Canary",
         }

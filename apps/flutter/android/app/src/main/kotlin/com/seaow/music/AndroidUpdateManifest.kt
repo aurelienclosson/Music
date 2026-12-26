@@ -40,14 +40,21 @@ data class UpdateUiState(
 }
 
 internal object AndroidUpdateManifest {
-    private val MANIFEST_URLS = listOf(
-        "https://cdn.seaow.com/updates/android/latest.json",
-        "https://music.seaow.com/updates/android/latest.json"
-    )
+    internal fun manifestUrlsForChannel(channel: String): List<String> {
+        val suffix = when (channel.trim().lowercase()) {
+            "beta" -> "beta/latest.json"
+            "nightly" -> "nightly/latest.json"
+            else -> "latest.json"
+        }
+        return listOf(
+            "https://cdn.seaow.com/updates/android/$suffix",
+            "https://music.seaow.com/updates/android/$suffix"
+        )
+    }
 
-    fun fetchLatestManifest(): Result<UpdateManifestInfo> {
+    fun fetchLatestManifest(channel: String = "release"): Result<UpdateManifestInfo> {
         var lastErr: Throwable = IllegalStateException("manifest_unavailable")
-        for (candidateUrl in MANIFEST_URLS) {
+        for (candidateUrl in manifestUrlsForChannel(channel)) {
             if (!AndroidSecurityPolicy.isPinnedAndroidUpdateUrl(candidateUrl, requireApk = false)) {
                 continue
             }

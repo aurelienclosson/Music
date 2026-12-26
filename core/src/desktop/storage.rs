@@ -61,6 +61,8 @@ const STRIPPED_EXTRA_SUBSTRINGS: &[&str] = &[
 pub enum ReleaseChannel {
     #[default]
     Release,
+    Beta,
+    Nightly,
     Ptb,
     Canary,
 }
@@ -69,6 +71,8 @@ impl ReleaseChannel {
     /// Parses a channel from an executable stem, identifier, or channel slug.
     pub fn from_identifier(identifier: &str) -> Self {
         match paths::channel_folder_name(identifier) {
+            paths::APP_DIR_NIGHTLY => Self::Nightly,
+            paths::APP_DIR_BETA => Self::Beta,
             paths::APP_DIR_CANARY => Self::Canary,
             paths::APP_DIR_PTB => Self::Ptb,
             _ => Self::Release,
@@ -83,6 +87,8 @@ impl ReleaseChannel {
             }
         }
         match paths::channel_from_current_exe() {
+            paths::APP_DIR_NIGHTLY => Self::Nightly,
+            paths::APP_DIR_BETA => Self::Beta,
             paths::APP_DIR_CANARY => Self::Canary,
             paths::APP_DIR_PTB => Self::Ptb,
             _ => Self::Release,
@@ -93,24 +99,30 @@ impl ReleaseChannel {
     pub const fn folder_name(self) -> &'static str {
         match self {
             Self::Release => paths::APP_DIR_RELEASE,
+            Self::Beta => paths::APP_DIR_BETA,
+            Self::Nightly => paths::APP_DIR_NIGHTLY,
             Self::Ptb => paths::APP_DIR_PTB,
             Self::Canary => paths::APP_DIR_CANARY,
         }
     }
 
-    /// Canonical lowercase channel slug (`"release"`, `"ptb"`, `"canary"`).
+    /// Canonical lowercase channel slug (`"release"`, `"beta"`, `"nightly"`, or legacy `"ptb"`/`"canary"`).
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Release => "release",
+            Self::Beta => "beta",
+            Self::Nightly => "nightly",
             Self::Ptb => "ptb",
             Self::Canary => "canary",
         }
     }
 
-    /// Human-readable channel label (`"Stable"`, `"PTB"`, `"Canary"`).
+    /// Human-readable channel label (`"Stable"`, `"Beta"`, `"Nightly"`, `"PTB"`, `"Canary"`).
     pub const fn label(self) -> &'static str {
         match self {
             Self::Release => "Stable",
+            Self::Beta => "Beta",
+            Self::Nightly => "Nightly",
             Self::Ptb => "PTB",
             Self::Canary => "Canary",
         }

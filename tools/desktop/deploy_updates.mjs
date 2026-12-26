@@ -20,10 +20,10 @@ import {
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '../..');
 export const PUBLIC_ORIGIN = resolvePublicOrigin();
-export const VALID_CHANNELS = ['release', 'ptb', 'canary'];
+export const VALID_CHANNELS = ['release', 'beta', 'nightly', 'ptb', 'canary'];
 const DEFAULT_NOTES = 'Mise à jour de maintenance et améliorations de performance.';
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const SAFE_UPDATE_PATH_RE = /^updates\/(?:release|ptb|canary)\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
+const SAFE_UPDATE_PATH_RE = /^updates\/(?:release|beta|nightly|ptb|canary)\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
 
 export function sha256Bytes(buf) {
 	return createHash('sha256').update(buf).digest('hex');
@@ -100,7 +100,7 @@ export function parseArgs(argv) {
 		}
 	}
 	if (!VALID_CHANNELS.includes(out.channel)) {
-		throw new Error(`Invalid channel: ${out.channel} (expected release, ptb or canary)`);
+		throw new Error(`Invalid channel: ${out.channel} (expected release, beta, nightly, ptb or canary)`);
 	}
 	if (out.windowsOnly && out.linuxOnly) {
 		throw new Error('Cannot specify both --windows-only and --linux-only.');
@@ -129,9 +129,22 @@ export function readValidatedSignature(binaryPath, signaturePath = `${binaryPath
 
 export function resolveWindowsArtifacts({ repoRoot = REPO_ROOT, channel, version, windowsDir, required = false } = {}) {
 	const binaryName = channel === 'release' ? 'seaow-music' : `seaow-music-${channel}`;
-	const setupStem = channel === 'release' ? 'SeaowMusic' : `SeaowMusic-${channel.toUpperCase()}`;
+	const setupStem =
+		channel === 'release'
+			? 'SeaowMusic'
+			: channel === 'beta'
+				? 'SeaowMusic-Beta'
+				: channel === 'nightly'
+					? 'SeaowMusic-Nightly'
+					: `SeaowMusic-${channel.toUpperCase()}`;
 	const productName =
-		channel === 'release' ? 'Seaow Music' : `Seaow Music ${channel === 'canary' ? 'Canary' : 'PTB'}`;
+		channel === 'release'
+			? 'Seaow Music'
+			: channel === 'beta'
+				? 'Seaow Music Beta'
+				: channel === 'nightly'
+					? 'Seaow Music Nightly'
+					: `Seaow Music ${channel === 'canary' ? 'Canary' : 'PTB'}`;
 
 	const candidateDirs = windowsDir
 		? [path.resolve(windowsDir)]
