@@ -326,7 +326,8 @@ impl DiscordIpcClient {
     pub fn new(headless_mode: bool) -> Self {
         let env_id = std::env::var("SEAOW_DISCORD_APP_ID")
             .ok()
-            .or_else(|| std::env::var("SEAOW_DISCORD_CLIENT_ID").ok());
+            .or_else(|| std::env::var("SEAOW_DISCORD_CLIENT_ID").ok())
+            .or_else(|| option_env!("SEAOW_DISCORD_APP_ID").map(str::to_owned));
         Self {
             app_id: resolve_discord_app_id(env_id.as_deref()),
             transport: None,

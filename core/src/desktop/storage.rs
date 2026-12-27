@@ -80,11 +80,16 @@ impl ReleaseChannel {
         }
     }
 
-    /// Infers the active release channel from `SEAOW_CHANNEL` (if set) or current executable stem.
+    /// Infers the active release channel from `SEAOW_CHANNEL` (runtime or compile-time) or current executable stem.
     pub fn detect() -> Self {
         if let Ok(raw) = std::env::var("SEAOW_CHANNEL") {
             if !raw.trim().is_empty() {
                 return Self::from_identifier(&raw);
+            }
+        }
+        if let Some(compiled) = option_env!("SEAOW_CHANNEL") {
+            if !compiled.trim().is_empty() {
+                return Self::from_identifier(compiled);
             }
         }
         match paths::channel_from_current_exe() {

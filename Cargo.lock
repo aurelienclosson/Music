@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "seaowdesktop"
-version = "2.4.10"
+version = "2.5.0-nightly.1"
 dependencies = [
  "base64 0.22.1",
  "engine",
