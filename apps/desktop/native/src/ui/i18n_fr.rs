@@ -204,6 +204,7 @@ pub static FR: UiStrings = UiStrings {
     about_update_error: "Impossible de vérifier pour le moment",
     about_check_updates: "Rechercher une mise à jour",
     about_install_restart: "Mettre à jour et redémarrer",
+    about_channel_label: "Canal de version",
     tray_open: "Ouvrir",
     tray_quit: "Quitter",
     update_pill: "Mettre à jour",

@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Seaow Music — Linux-Host Native Windows NSIS Installer Builder
+# Seaow Music — Linux-Host Pure-Rust Native Windows NSIS Installer Builder
 #
-# Packages ONLY the pure-native Windows executable (`seaow-music.exe`),
-# `libmpv-2.dll`, `libmpv-source.txt`, and `icons/icon.ico` into
+# Packages ONLY the single pure-Rust Windows executable (`seaow-music.exe`)
+# and channel-specific app icon (`icons/icon.ico`) into
 # `SeaowMusic_<version>_x64-setup.exe` using `makensis`.
 #
 # Enforces:
-#   - Strict refusal of forbidden legacy runtime files (`WebView2Loader.dll`,
-#     `MicrosoftEdgeWebview2Setup.exe`, `deno.exe`, `yt-dlp.exe`)
-#   - Isolated temporary staging tree containing strictly the 4 native files
+#   - Strict refusal of forbidden legacy runtime files (`libmpv-2.dll`,
+#     `mpv-2.dll`, `WebView2Loader.dll`, `MicrosoftEdgeWebview2Setup.exe`,
+#     `deno.exe`, `yt-dlp.exe`)
+#   - Isolated temporary staging tree containing strictly the 2 native files
 #   - Zero network access, zero mutation of tracked repository files
 # ==============================================================================
 set -euo pipefail
@@ -20,20 +21,18 @@ NSI_SCRIPT="${SCRIPT_DIR}/native_installer.nsi"
 DEFAULT_ICON="${ROOT_DIR}/apps/desktop/shell/icons/icon.ico"
 
 EXE_PATH=""
-LIBMPV_PATH=""
-LIBMPV_SOURCE_PATH=""
 VERSION=""
 OUT_DIR=""
-ICON_PATH="${DEFAULT_ICON}"
+CHANNEL="release"
+ICON_PATH=""
 
 usage() {
   cat >&2 <<'EOF'
 Usage: build_native_windows_nsis.sh \
   --exe <path> \
-  --libmpv <path> \
-  --libmpv-source <path> \
   --version <semver> \
   --out <dir> \
+  [--channel release|beta|nightly] \
   [--icon <path>]
 EOF
 }
@@ -47,24 +46,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --exe=*)
       EXE_PATH="${1#*=}"
-      shift
-      ;;
-    --libmpv)
-      [[ $# -ge 2 ]] || { echo "--libmpv requires a file path" >&2; exit 2; }
-      LIBMPV_PATH="$2"
-      shift 2
-      ;;
-    --libmpv=*)
-      LIBMPV_PATH="${1#*=}"
-      shift
-      ;;
-    --libmpv-source)
-      [[ $# -ge 2 ]] || { echo "--libmpv-source requires a file path" >&2; exit 2; }
-      LIBMPV_SOURCE_PATH="$2"
-      shift 2
-      ;;
-    --libmpv-source=*)
-      LIBMPV_SOURCE_PATH="${1#*=}"
       shift
       ;;
     --version)
@@ -83,6 +64,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --out=*)
       OUT_DIR="${1#*=}"
+      shift
+      ;;
+    --channel)
+      [[ $# -ge 2 ]] || { echo "--channel requires release, beta or nightly" >&2; exit 2; }
+      CHANNEL="$2"
+      shift 2
+      ;;
+    --channel=*)
+      CHANNEL="${1#*=}"
       shift
       ;;
     --icon)
@@ -106,7 +96,24 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "${EXE_PATH}" || -z "${LIBMPV_PATH}" || -z "${LIBMPV_SOURCE_PATH}" || -z "${VERSION}" || -z "${OUT_DIR}" ]]; then
+case "${CHANNEL}" in
+  release|beta|nightly) ;;
+  *)
+    echo "Invalid channel: ${CHANNEL} (expected release, beta or nightly)" >&2
+    exit 2
+    ;;
+esac
+
+if [[ -z "${ICON_PATH}" ]]; then
+  CHANNEL_ICON="${ROOT_DIR}/apps/flutter/assets/icons/channels/${CHANNEL}/icon.ico"
+  if [[ -s "${CHANNEL_ICON}" ]]; then
+    ICON_PATH="${CHANNEL_ICON}"
+  else
+    ICON_PATH="${DEFAULT_ICON}"
+  fi
+fi
+
+if [[ -z "${EXE_PATH}" || -z "${VERSION}" || -z "${OUT_DIR}" ]]; then
   echo "Missing required arguments." >&2
   usage
   exit 2
@@ -119,6 +126,8 @@ fi
 VI_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.0"
 
 FORBIDDEN_NAMES=(
+  "libmpv-2.dll"
+  "mpv-2.dll"
   "WebView2Loader.dll"
   "MicrosoftEdgeWebview2Setup.exe"
   "deno.exe"
@@ -136,7 +145,7 @@ assert_not_forbidden_path() {
       exit 1
     fi
   done
-  if [[ "${lower_name}" =~ (webview2|webkit2gtk|deno|yt-dlp) ]]; then
+  if [[ "${lower_name}" =~ (libmpv|mpv-2|webview2|webkit2gtk|deno|yt-dlp) ]]; then
     echo "Refusing forbidden non-native artifact: ${path_arg}" >&2
     exit 1
   fi
@@ -146,14 +155,14 @@ assert_dir_free_of_forbidden() {
   local dir_path="$1"
   [[ -d "${dir_path}" ]] || return 0
   local match
-  match="$(find "${dir_path}" -type f -iregex '.*\(WebView2Loader\.dll\|MicrosoftEdgeWebview2Setup\.exe\|deno\.exe\|yt-dlp\.exe\|webview2\|webkit2gtk\|yt-dlp\).*' -print -quit)"
+  match="$(find "${dir_path}" -type f -iregex '.*\(libmpv-2\.dll\|mpv-2\.dll\|WebView2Loader\.dll\|MicrosoftEdgeWebview2Setup\.exe\|deno\.exe\|yt-dlp\.exe\|webview2\|webkit2gtk\|yt-dlp\).*' -print -quit)"
   if [[ -n "${match}" ]]; then
     echo "Refusing directory containing forbidden legacy file: ${match}" >&2
     exit 1
   fi
 }
 
-for candidate in "${EXE_PATH}" "${LIBMPV_PATH}" "${LIBMPV_SOURCE_PATH}" "${ICON_PATH}"; do
+for candidate in "${EXE_PATH}" "${ICON_PATH}"; do
   assert_not_forbidden_path "${candidate}"
   if [[ ! -s "${candidate}" ]]; then
     echo "Required input file missing or empty: ${candidate}" >&2
@@ -161,19 +170,11 @@ for candidate in "${EXE_PATH}" "${LIBMPV_PATH}" "${LIBMPV_SOURCE_PATH}" "${ICON_
   fi
 done
 
-if [[ "$(basename "${LIBMPV_PATH}")" != "libmpv-2.dll" ]]; then
-  echo "Expected --libmpv filename to be libmpv-2.dll, got: ${LIBMPV_PATH}" >&2
-  exit 1
-fi
-if [[ "$(basename "${LIBMPV_SOURCE_PATH}")" != "libmpv-source.txt" ]]; then
-  echo "Expected --libmpv-source filename to be libmpv-source.txt, got: ${LIBMPV_SOURCE_PATH}" >&2
-  exit 1
-fi
 if [[ ! -f "${NSI_SCRIPT}" ]]; then
   echo "NSIS script missing: ${NSI_SCRIPT}" >&2
   exit 1
 fi
-if grep -Eqi 'WebView2Loader\.dll|MicrosoftEdgeWebview2Setup\.exe|deno\.exe|yt-dlp\.exe|WEBVIEW2' "${NSI_SCRIPT}"; then
+if grep -Eqi 'File[[:space:]]+.*libmpv|WebView2Loader\.dll|MicrosoftEdgeWebview2Setup\.exe|deno\.exe|yt-dlp\.exe|WEBVIEW2' "${NSI_SCRIPT}"; then
   echo "Refusing NSIS script referencing forbidden legacy runtime artifacts: ${NSI_SCRIPT}" >&2
   exit 1
 fi
@@ -190,14 +191,12 @@ trap 'rm -rf -- "${STAGE_DIR}"' EXIT
 
 install -d -m 0755 "${STAGE_DIR}/icons"
 install -m 0644 "${EXE_PATH}" "${STAGE_DIR}/seaow-music.exe"
-install -m 0644 "${LIBMPV_PATH}" "${STAGE_DIR}/libmpv-2.dll"
-install -m 0644 "${LIBMPV_SOURCE_PATH}" "${STAGE_DIR}/libmpv-source.txt"
 install -m 0644 "${ICON_PATH}" "${STAGE_DIR}/icons/icon.ico"
 
 assert_dir_free_of_forbidden "${STAGE_DIR}"
 
 STAGED_LIST="$(cd "${STAGE_DIR}" && find . -type f | LC_ALL=C sort)"
-EXPECTED_LIST=$'./icons/icon.ico\n./libmpv-2.dll\n./libmpv-source.txt\n./seaow-music.exe'
+EXPECTED_LIST=$'./icons/icon.ico\n./seaow-music.exe'
 if [[ "${STAGED_LIST}" != "${EXPECTED_LIST}" ]]; then
   echo "Unexpected staging payload in ${STAGE_DIR}:" >&2
   echo "${STAGED_LIST}" >&2
@@ -207,7 +206,7 @@ fi
 OUT_DIR_ABS="$(cd "${OUT_DIR}" && pwd)"
 OUT_EXE="${OUT_DIR_ABS}/SeaowMusic_${VERSION}_x64-setup.exe"
 
-echo "==> Building Seaow Music Native Windows NSIS installer (${VERSION}) -> ${OUT_EXE}"
+echo "==> Building Seaow Music Pure-Rust Native Windows NSIS installer (${CHANNEL}, ${VERSION}) -> ${OUT_EXE}"
 makensis -V2 \
   -DPRODUCT_VERSION="${VERSION}" \
   -DVI_VERSION="${VI_VERSION}" \

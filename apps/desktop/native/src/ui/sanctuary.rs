@@ -177,11 +177,13 @@ pub fn view<'a>(state: &'a AppState) -> Element<'a, Message> {
 
     // Large rounded cover (pre-rounded HD texture, contained so all four corners stay visible).
     let cover_el: Element<'a, Message> = match cover_url.and_then(|u| state.artwork.get(u)) {
-        Some(loaded) => iced_image::Image::new(loaded.sharp.clone())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(ContentFit::Contain)
-            .into(),
+        Some(loaded) => iced_image::Image::new(
+            loaded.sharp.clone().unwrap_or_else(|| loaded.card.clone()),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .content_fit(ContentFit::Contain)
+        .into(),
         None => cover_art(state, None, samples, 320.0, 320.0, M3_SHAPE_XL),
     };
     let upper_left: Element<'a, Message> = container(cover_el)

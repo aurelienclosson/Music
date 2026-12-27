@@ -32,16 +32,20 @@ use crate::theme::{CoverPaletteSamples, Rgb};
 use crate::updater::sha256_hex;
 
 const MAX_COVER_DOWNLOAD_BYTES: usize = 5 * 1024 * 1024;
-/// Maximum decoded cover edge in pixels (`1080p` Retina HD for Hero, Headers, and Sanctuary).
-pub const MAX_SHARP_EDGE: u32 = 1080;
+/// Maximum decoded cover edge in pixels (`544px` canonical YouTube Music FIFE size).
+pub const MAX_SHARP_EDGE: u32 = 544;
 const AURA_SIZE: u32 = 64;
 const AURA_BLUR_RADIUS: usize = 6;
-/// The blurred aura is smoothly upscaled on the CPU so the GPU never magnifies a tiny texture
-/// (which showed a visible grid / banding on large screens).
-const AURA_OUT: u32 = 256;
-const CARD_EDGE: u32 = 400;
-const THUMB_EDGE: u32 = 128;
-const MAX_RAM_COVERS: usize = 128;
+/// Smoothly upscaled CPU aura (`128x128`, 4x lighter than 256px while remaining band-free).
+const AURA_OUT: u32 = 128;
+const CARD_EDGE: u32 = 256;
+const THUMB_EDGE: u32 = 96;
+/// Hard ceiling on total cached cover entries in RAM.
+pub const MAX_RAM_COVERS: usize = 48;
+/// Maximum number of entries allowed to retain a full `544x544` sharp texture simultaneously.
+pub const MAX_SHARP_COVERS: usize = 4;
+/// Strict `12 MiB` RAM ceiling across all decoded cover textures in `ArtworkCache`.
+pub const MAX_RAM_COVER_BYTES: usize = 12 * 1024 * 1024;
 
 fn is_google_artwork_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
@@ -107,7 +111,7 @@ pub fn upgrade_cover_url_hires(url: &str, size: u32) -> String {
     };
 
     if is_google_artwork_host(host) {
-        let suffix = format!("=w{dim}-h{dim}-l92-rj");
+        let suffix = format!("=w{dim}-h{dim}-l90-rj");
         let cur_path = parsed.path().to_owned();
         if let Some(eq_idx) = find_google_size_suffix(&cur_path) {
             let mut updated = String::with_capacity(eq_idx + suffix.len());
@@ -189,8 +193,8 @@ pub struct DecodedCover {
 /// GPU-ready `iced` artwork handles and real 4-zone WCAG palette cached per URL.
 #[derive(Debug, Clone)]
 pub struct LoadedCover {
-    /// Square HD cover with large rounded corners (Expanded Player, banners).
-    pub sharp: iced_image::Handle,
+    /// Square HD cover (`544x544`) retained for at most `MAX_SHARP_COVERS` recent covers.
+    pub sharp: Option<iced_image::Handle>,
     /// Rounded square for cards (`CARD_EDGE` px).
     pub card: iced_image::Handle,
     /// Rounded square for list rows (`THUMB_EDGE` px).
@@ -199,18 +203,40 @@ pub struct LoadedCover {
     pub circle: iced_image::Handle,
     pub aura: iced_image::Handle,
     pub palette: CoverPaletteSamples,
+    sharp_bytes: usize,
+    base_bytes: usize,
 }
 
 impl LoadedCover {
     pub fn from_decoded(d: DecodedCover) -> Self {
+        let sharp_bytes = d.sharp_rgba.len();
+        let base_bytes = d.card_rgba.len() + d.thumb_rgba.len() + d.circle_rgba.len() + d.aura_rgba.len();
         let handle = |edge: u32, rgba: Vec<u8>| iced_image::Handle::from_rgba(edge, edge, rgba);
         Self {
-            sharp: iced_image::Handle::from_rgba(d.sharp_width, d.sharp_height, d.sharp_rgba),
+            sharp: Some(iced_image::Handle::from_rgba(
+                d.sharp_width,
+                d.sharp_height,
+                d.sharp_rgba,
+            )),
             card: handle(CARD_EDGE, d.card_rgba),
             thumb: handle(THUMB_EDGE, d.thumb_rgba),
             circle: handle(THUMB_EDGE, d.circle_rgba),
             aura: iced_image::Handle::from_rgba(AURA_OUT, AURA_OUT, d.aura_rgba),
             palette: d.palette,
+            sharp_bytes,
+            base_bytes,
+        }
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.base_bytes + if self.sharp.is_some() { self.sharp_bytes } else { 0 }
+    }
+
+    fn evict_sharp(&mut self) -> usize {
+        if self.sharp.take().is_some() {
+            self.sharp_bytes
+        } else {
+            0
         }
     }
 
@@ -223,16 +249,18 @@ impl LoadedCover {
         } else if width <= 240.0 {
             self.card.clone()
         } else {
-            self.sharp.clone()
+            self.sharp.clone().unwrap_or_else(|| self.card.clone())
         }
     }
 }
 
-/// Bounded in-memory GPU texture and palette cache for cover art and account avatars.
+/// Strictly bounded (`<= 12 MiB`, `<= 48` entries, `<= 4` sharp covers) RAM texture cache.
 #[derive(Debug, Default)]
 pub struct ArtworkCache {
     entries: HashMap<String, LoadedCover>,
     order: VecDeque<String>,
+    sharp_order: VecDeque<String>,
+    total_bytes: usize,
     in_flight: HashSet<String>,
     failed: HashSet<String>,
 }
@@ -241,6 +269,13 @@ impl ArtworkCache {
     pub fn get(&self, url: &str) -> Option<&LoadedCover> {
         self.entries.get(url)
     }
+
+    #[cfg(test)]
+    pub fn total_bytes(&self) -> usize { self.total_bytes }
+    #[cfg(test)]
+    pub fn len(&self) -> usize { self.entries.len() }
+    #[cfg(test)]
+    pub fn sharp_count(&self) -> usize { self.entries.values().filter(|c| c.sharp.is_some()).count() }
 
     pub fn palette_for(
         &self,
@@ -267,19 +302,46 @@ impl ArtworkCache {
         true
     }
 
-    /// Stores a decoded cover in RAM, evicting the oldest entry if the cache exceeds `MAX_RAM_COVERS`.
+    /// Stores a decoded cover in RAM, enforcing `<= MAX_SHARP_COVERS`, `<= MAX_RAM_COVERS`, and
+    /// `<= MAX_RAM_COVER_BYTES` (`12 MiB`) via strict LRU eviction.
     pub fn insert_decoded(&mut self, url: String, decoded: DecodedCover) {
         self.in_flight.remove(&url);
         self.failed.remove(&url);
-        if !self.entries.contains_key(&url) {
-            while self.order.len() >= MAX_RAM_COVERS {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.entries.remove(&oldest);
+
+        if let Some(prev) = self.entries.remove(&url) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.total_bytes());
+            self.order.retain(|k| k != &url);
+            self.sharp_order.retain(|k| k != &url);
+        }
+
+        let loaded = LoadedCover::from_decoded(decoded);
+        let added_bytes = loaded.total_bytes();
+        self.total_bytes = self.total_bytes.saturating_add(added_bytes);
+        self.entries.insert(url.clone(), loaded);
+        self.order.push_back(url.clone());
+        self.sharp_order.push_back(url);
+
+        while self.sharp_order.len() > MAX_SHARP_COVERS {
+            if let Some(old_sharp_key) = self.sharp_order.pop_front() {
+                if let Some(entry) = self.entries.get_mut(&old_sharp_key) {
+                    let freed = entry.evict_sharp();
+                    self.total_bytes = self.total_bytes.saturating_sub(freed);
                 }
             }
-            self.order.push_back(url.clone());
         }
-        self.entries.insert(url, LoadedCover::from_decoded(decoded));
+
+        while (self.entries.len() > MAX_RAM_COVERS || self.total_bytes > MAX_RAM_COVER_BYTES)
+            && self.entries.len() > 1
+        {
+            if let Some(oldest) = self.order.pop_front() {
+                self.sharp_order.retain(|k| k != &oldest);
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.total_bytes = self.total_bytes.saturating_sub(removed.total_bytes());
+                }
+            } else {
+                break;
+            }
+        }
     }
 
     pub fn mark_failed(&mut self, url: &str) {
@@ -290,6 +352,8 @@ impl ArtworkCache {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.sharp_order.clear();
+        self.total_bytes = 0;
         self.in_flight.clear();
         self.failed.clear();
     }
@@ -520,7 +584,8 @@ pub fn full_bleed_sharp_cover<'a>(
     fallback: CoverPaletteSamples,
 ) -> Element<'a, Message> {
     if let Some(loaded) = cover_url.and_then(|u| state.artwork.get(u)) {
-        return iced_image::Image::new(loaded.sharp.clone())
+        let handle = loaded.sharp.clone().unwrap_or_else(|| loaded.card.clone());
+        return iced_image::Image::new(handle)
             .width(Length::Fill)
             .height(Length::Fill)
             .content_fit(ContentFit::Cover)
@@ -553,34 +618,49 @@ mod tests {
     use crate::theme::{adaptive_stage_palette, ResolvedTheme};
 
     #[test]
-    fn upgrade_cover_url_hires_matches_22h_catalog_ts_hires_cover() {
-        assert_eq!(MAX_SHARP_EDGE, 1080);
+    fn upgrade_cover_url_hires_uses_canonical_fife_544_l90_rj() {
+        assert_eq!(MAX_SHARP_EDGE, 544);
         assert_eq!(
-            upgrade_cover_url_hires(
-                "https://lh3.googleusercontent.com/a-/ALV-UjX=w120-h120-l90-rj",
-                1080
-            ),
-            "https://lh3.googleusercontent.com/a-/ALV-UjX=w1080-h1080-l92-rj"
+            upgrade_cover_url_hires("https://lh3.googleusercontent.com/a-/ALV-UjX=w120-h120-l90-rj", 544),
+            "https://lh3.googleusercontent.com/a-/ALV-UjX=w544-h544-l90-rj"
         );
         assert_eq!(
-            upgrade_cover_url_hires(
-                "https://yt3.ggpht.com/ytc/AIdro_k=s88-c-k-c0x00ffffff-no-rj",
-                1080
-            ),
-            "https://yt3.ggpht.com/ytc/AIdro_k=w1080-h1080-l92-rj"
+            upgrade_cover_url_hires("https://yt3.ggpht.com/ytc/AIdro_k=s88-c-k-c0x00ffffff-no-rj", 544),
+            "https://yt3.ggpht.com/ytc/AIdro_k=w544-h544-l90-rj"
         );
         assert_eq!(
-            upgrade_cover_url_hires("https://lh3.googleusercontent.com/rawcoverid", 1080),
-            "https://lh3.googleusercontent.com/rawcoverid=w1080-h1080-l92-rj"
+            upgrade_cover_url_hires("https://lh3.googleusercontent.com/rawcoverid", 544),
+            "https://lh3.googleusercontent.com/rawcoverid=w544-h544-l90-rj"
         );
         assert_eq!(
-            upgrade_cover_url_hires("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg?sqp=1", 1080),
+            upgrade_cover_url_hires("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg?sqp=1", 544),
             "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
         );
         assert_eq!(
-            upgrade_cover_url_hires("https://cdn.seaow.com/custom/cover.jpg", 1080),
+            upgrade_cover_url_hires("https://cdn.seaow.com/custom/cover.jpg", 544),
             "https://cdn.seaow.com/custom/cover.jpg"
         );
+    }
+
+    #[test]
+    fn artwork_cache_strictly_enforces_12mib_48_entries_and_4_sharp_covers() {
+        let mut cache = ArtworkCache::default();
+        let make = || DecodedCover {
+            sharp_width: MAX_SHARP_EDGE, sharp_height: MAX_SHARP_EDGE,
+            sharp_rgba: vec![0u8; (MAX_SHARP_EDGE * MAX_SHARP_EDGE * 4) as usize],
+            card_rgba: vec![0u8; (CARD_EDGE * CARD_EDGE * 4) as usize],
+            thumb_rgba: vec![0u8; (THUMB_EDGE * THUMB_EDGE * 4) as usize],
+            circle_rgba: vec![0u8; (THUMB_EDGE * THUMB_EDGE * 4) as usize],
+            aura_rgba: vec![0u8; (AURA_OUT * AURA_OUT * 4) as usize],
+            palette: CoverPaletteSamples::from_hue(28),
+        };
+        for i in 0..60usize {
+            cache.insert_decoded(format!("https://lh3.googleusercontent.com/cover_{i}=w544-h544-l90-rj"), make());
+            assert!(cache.total_bytes() <= MAX_RAM_COVER_BYTES);
+            assert!(cache.len() <= MAX_RAM_COVERS);
+            assert!(cache.sharp_count() <= MAX_SHARP_COVERS);
+        }
+        assert_eq!(cache.sharp_count(), MAX_SHARP_COVERS);
     }
 
     #[test]

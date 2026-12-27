@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Seaow Music — Tier B Single-Process Native Linux Packaging Script
+# Seaow Music — Pure-Rust Single-Process Native Linux Packaging Script
 #
 # Owns Linux x86_64 compilation and packaging for `seaowdesktop` (`seaowmusic`).
 # Enforces:
 #   - Immutable tracked source files (`Cargo.toml` versions are never mutated)
-#   - Channel isolation (`ptb`, `canary`, `release`) under
-#     `apps/desktop/assets/linux/out_native/<channel>/`
+#   - Single-install OS identity (`seaow-music`, `com.seaow.music`, `Seaow Music`)
+#     with channel-isolated output dirs (`release`, `beta`, `nightly`) and
+#     channel-specific application icons (Espresso Dark / Crema Light / Cold Brew Midnight)
 #   - Deterministic root-owned `.deb` assembly (`dpkg-deb --root-owner-group`)
-#     depending strictly on `libmpv2 | libmpv1, libc6`
-#   - Zero WebKit2GTK, zero WebView, zero Deno, and zero yt-dlp dependencies
+#     depending strictly on `libasound2t64 | libasound2, libc6`
+#   - Zero libmpv, zero WebKit2GTK, zero WebView, zero Deno, and zero yt-dlp
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 NATIVE_MANIFEST="${ROOT_DIR}/apps/desktop/native/Cargo.toml"
-ICONS_DIR="${ROOT_DIR}/apps/desktop/shell/icons"
+DEFAULT_ICONS_DIR="${ROOT_DIR}/apps/desktop/shell/icons"
 
 CHANNEL=""
 NO_BUMP=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel)
-      [[ $# -ge 2 ]] || { echo "--channel requires ptb, canary or release" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "--channel requires release, beta or nightly" >&2; exit 2; }
       [[ -z "${CHANNEL}" ]] || { echo "Channel specified more than once." >&2; exit 2; }
       CHANNEL="$2"
       shift 2
@@ -49,15 +50,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-CHANNEL="${CHANNEL:-ptb}"
+CHANNEL="${CHANNEL:-nightly}"
 case "${CHANNEL}" in
-  ptb|canary|release) ;;
+  release|beta|nightly) ;;
   *)
-    echo "Invalid channel: ${CHANNEL} (expected ptb, canary or release)" >&2
+    echo "Invalid channel: ${CHANNEL} (expected release, beta or nightly)" >&2
     exit 2
     ;;
 esac
-# --no-bump is accepted explicitly; build_native_linux.sh never mutates tracked source versions.
 : "${NO_BUMP}"
 
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
@@ -101,32 +101,24 @@ if [[ -z "${SEAOW_DISCORD_APP_ID:-}" && -f "${DISCORD_ENV}" ]]; then
   done < "${DISCORD_ENV}"
 fi
 
-case "${CHANNEL}" in
-  release)
-    PKG_NAME="seaow-music"
-    BINARY_NAME="seaow-music"
-    DESKTOP_ID="com.seaow.music"
-    DISPLAY_NAME="Seaow Music"
-    ;;
-  ptb)
-    PKG_NAME="seaow-music-ptb"
-    BINARY_NAME="seaow-music-ptb"
-    DESKTOP_ID="com.seaow.music.ptb"
-    DISPLAY_NAME="Seaow Music PTB"
-    ;;
-  canary)
-    PKG_NAME="seaow-music-canary"
-    BINARY_NAME="seaow-music-canary"
-    DESKTOP_ID="com.seaow.music.canary"
-    DISPLAY_NAME="Seaow Music Canary"
-    ;;
-esac
+# Unified single-install identity across release / beta / nightly (users switch channel in-app).
+PKG_NAME="seaow-music"
+BINARY_NAME="seaow-music"
+DESKTOP_ID="com.seaow.music"
+DISPLAY_NAME="Seaow Music"
+
+CHANNEL_ICONS_DIR="${ROOT_DIR}/apps/flutter/assets/icons/channels/${CHANNEL}"
+if [[ -d "${CHANNEL_ICONS_DIR}" ]]; then
+  ICONS_DIR="${CHANNEL_ICONS_DIR}"
+else
+  ICONS_DIR="${DEFAULT_ICONS_DIR}"
+fi
 
 OUT_DIR="${ROOT_DIR}/apps/desktop/assets/linux/out_native/${CHANNEL}"
 STAGE_TEMP="$(mktemp -d)"
 trap 'rm -rf -- "${STAGE_TEMP}"' EXIT
 
-echo "==> Building Seaow Music Tier B Native for Linux x86_64 (channel: ${CHANNEL}, version: ${VERSION})"
+echo "==> Building Seaow Music Pure-Rust Native for Linux x86_64 (channel: ${CHANNEL}, version: ${VERSION})"
 (
   cd "${ROOT_DIR}"
   SEAOW_CHANNEL="${CHANNEL}" cargo build --release -p seaowdesktop --bin seaowmusic
@@ -178,12 +170,12 @@ cat > "${DESKTOP_FILE}" <<EOF
 Type=Application
 Name=${DISPLAY_NAME}
 GenericName=Music Player
-Comment=Single-process native desktop music player for YouTube Music
+Comment=Single-process pure-Rust desktop music player for YouTube Music
 Exec=${BINARY_NAME} %U
 Icon=${BINARY_NAME}
 Terminal=false
 Categories=AudioVideo;Audio;Music;Player;
-Keywords=music;youtube;player;audio;mpv;
+Keywords=music;youtube;player;audio;
 StartupWMClass=${BINARY_NAME}
 StartupNotify=true
 EOF
@@ -198,22 +190,22 @@ Section: sound
 Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libmpv2 | libmpv1, libc6
+Depends: libasound2t64 | libasound2, libc6
 Maintainer: Seaow <support@seaow.com>
 Homepage: https://music.seaow.com
-Description: ${DISPLAY_NAME} native single-process desktop music player
- Pure-Rust GPU-accelerated desktop music player powered by iced, wgpu,
- engine, and dynamic in-process libmpv.
+Description: ${DISPLAY_NAME} pure-Rust single-process desktop music player
+ Ultra-low-memory GPU-accelerated desktop music player powered by iced,
+ wgpu, engine, Symphonia, symphonia-opus, and CPAL ALSA output.
 EOF
 chmod 0644 "${CONTROL_FILE}"
 
-# Enforce strict zero-bloat packaging invariant before building the archive.
-FORBIDDEN_MATCH="$(find "${DEB_ROOT}" -iregex '.*\(webkit\|webview\|deno\|yt-dlp\|\.dll\|\.exe\).*' -print -quit)"
+# Enforce strict zero-bloat and zero-libmpv packaging invariant before building the archive.
+FORBIDDEN_MATCH="$(find "${DEB_ROOT}" -iregex '.*\(webkit\|webview\|deno\|yt-dlp\|libmpv\|mpv-2\|\.dll\|\.exe\).*' -print -quit)"
 if [[ -n "${FORBIDDEN_MATCH}" ]]; then
   echo "Refusing to package forbidden non-native artifact in .deb tree: ${FORBIDDEN_MATCH}" >&2
   exit 1
 fi
-if grep -Eqi 'webkit|webview|deno|yt-dlp' "${CONTROL_FILE}"; then
+if grep -Eqi 'webkit|webview|deno|yt-dlp|libmpv' "${CONTROL_FILE}"; then
   echo "Refusing .deb control metadata containing forbidden legacy dependencies." >&2
   exit 1
 fi

@@ -6378,7 +6378,6 @@ dependencies = [
  "engine",
  "iced",
  "image 0.25.10",
- "libloading 0.8.9",
  "log",
  "minisign-verify",
  "qrcode",

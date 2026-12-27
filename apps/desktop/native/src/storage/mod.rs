@@ -79,11 +79,29 @@ impl ReleaseChannel {
     /// Short human-readable channel label for `Settings -> About`.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Release => "Stable",
+            Self::Release => "Production",
             Self::Beta => "Beta",
             Self::Nightly => "Nightly",
-            Self::Ptb => "PTB",
-            Self::Canary => "Canary",
+            Self::Ptb => "Beta",
+            Self::Canary => "Nightly",
+        }
+    }
+
+    /// Canonical 3-channel update slug (`release`, `beta`, `nightly`).
+    pub const fn canonical_slug(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Beta | Self::Ptb => "beta",
+            Self::Nightly | Self::Canary => "nightly",
+        }
+    }
+
+    /// Parses a persisted user update channel (`release`, `beta`, `nightly`).
+    pub fn from_user_channel(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "beta" | "ptb" => Self::Beta,
+            "nightly" | "canary" => Self::Nightly,
+            _ => Self::Release,
         }
     }
 }
@@ -302,6 +320,7 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
     pub offline_storage_limit_mib: u32,
+    pub update_channel: String,
 }
 
 impl Default for DesktopSettings {
@@ -321,6 +340,7 @@ impl Default for DesktopSettings {
             close_to_tray: false,
             launch_at_startup: false,
             offline_storage_limit_mib: 4096,
+            update_channel: ReleaseChannel::detect().canonical_slug().into(),
         }
     }
 }
@@ -345,6 +365,9 @@ impl DesktopSettings {
         self.audio = self.audio.sanitized();
         self.lastfm_username = self.lastfm_username.trim().chars().take(64).collect();
         self.offline_storage_limit_mib = self.offline_storage_limit_mib.clamp(256, 65_536);
+        self.update_channel = ReleaseChannel::from_user_channel(&self.update_channel)
+            .canonical_slug()
+            .into();
         self
     }
 }

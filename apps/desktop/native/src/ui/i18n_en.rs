@@ -204,6 +204,7 @@ pub static EN: UiStrings = UiStrings {
     about_update_error: "Couldn't check right now",
     about_check_updates: "Check for updates",
     about_install_restart: "Update and restart",
+    about_channel_label: "Release channel",
     tray_open: "Open",
     tray_quit: "Quit",
     update_pill: "Update",

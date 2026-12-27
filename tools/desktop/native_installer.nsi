@@ -1,9 +1,9 @@
 ; ==============================================================================
-; Seaow Music — Pure Native Single-Process Windows NSIS Installer
+; Seaow Music — Pure-Rust Single-Process Windows NSIS Installer
 ;
-; Installs strictly the single-process Rust/GPU executable (`seaow-music.exe`),
-; dynamic audio backend (`libmpv-2.dll` + `libmpv-source.txt`), and app icon
-; (`icons\icon.ico`) into `$LOCALAPPDATA\Programs\Seaow Music`.
+; Installs strictly the single-process Rust/GPU executable (`seaow-music.exe`
+; with built-in Symphonia + Opus + WASAPI audio) and app icon (`icons\icon.ico`)
+; into `$LOCALAPPDATA\Programs\Seaow Music` with zero external DLLs.
 ;
 ; Enforced invariants:
 ;   - Per-user install (`RequestExecutionLevel user`, zero UAC elevation needed)
@@ -135,9 +135,10 @@ Section "Install" SecInstall
   Delete "$LOCALAPPDATA\Seaow\Music\wakeup.signal"
 
   SetOutPath "$INSTDIR"
+  ; Clean up any legacy external audio DLL left by older installs.
+  Delete "$INSTDIR\libmpv-2.dll"
+  Delete "$INSTDIR\libmpv-source.txt"
   File "${STAGE_DIR}/${APP_EXE}"
-  File "${STAGE_DIR}/libmpv-2.dll"
-  File "${STAGE_DIR}/libmpv-source.txt"
 
   CreateDirectory "$INSTDIR\icons"
   SetOutPath "$INSTDIR\icons"

@@ -494,8 +494,22 @@ pub fn update(state: &mut AppState, message: Message) -> Task<Message> {
             }
             state.apply(Message::CheckForUpdates);
             let banner = state.banner.clone();
+            let target_channel =
+                crate::storage::ReleaseChannel::from_user_channel(&state.settings.update_channel);
             Task::perform(
-                async move { check_remote_updates(banner, env!("CARGO_PKG_VERSION")).await },
+                async move {
+                    check_remote_updates(banner, env!("CARGO_PKG_VERSION"), target_channel).await
+                },
+                Message::UpdateOutcomeResolved,
+            )
+        }
+        Message::SelectUpdateChannel(target_channel) => {
+            state.apply(Message::SelectUpdateChannel(target_channel));
+            let banner = state.banner.clone();
+            Task::perform(
+                async move {
+                    check_remote_updates(banner, env!("CARGO_PKG_VERSION"), target_channel).await
+                },
                 Message::UpdateOutcomeResolved,
             )
         }

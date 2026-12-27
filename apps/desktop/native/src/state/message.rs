@@ -217,6 +217,7 @@ pub enum Message {
     ToggleLaunchAtStartup(bool),
     PurgeOfflineCache,
     CheckForUpdates,
+    SelectUpdateChannel(crate::storage::ReleaseChannel),
     UpdateOutcomeResolved(RemoteUpdateOutcome),
     InstallAndRestartUpdate,
     EscapePressed,

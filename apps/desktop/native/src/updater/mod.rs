@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::storage::StorageBanner;
 
 pub use staging::{
-    stage_verified_shadow_update, sync_mpv_companions_only, verify_installed_shadow_binary_with_key,
+    stage_verified_shadow_update_for_channel, verify_installed_shadow_binary_with_key,
 };
 pub use trampoline::{
     maybe_delegate_to_shadow_bin, spawn_verified_shadow_update, wait_for_previous_instance,
@@ -316,13 +316,17 @@ pub fn verify_native_binary_signature_with_key(
         .map_err(|_| UpdaterError::SignatureMismatch)
 }
 
-/// Validates a parsed `DesktopUpdateManifest` for the given `platform_key` and `current_version`.
-pub fn evaluate_manifest_for_platform(
+/// Validates a parsed `DesktopUpdateManifest` for `platform_key`, supporting cross-channel
+/// switches (`installed_channel != target_channel`) alongside same-channel SemVer monotonicity.
+pub fn evaluate_manifest_for_platform_with_channel(
     manifest: &DesktopUpdateManifest,
     current_version: &str,
+    installed_channel: crate::storage::ReleaseChannel,
+    target_channel: crate::storage::ReleaseChannel,
     platform_key: &str,
 ) -> Result<Option<PlatformArtifactEntry>, UpdaterError> {
-    if !is_newer_version(current_version, &manifest.version)? {
+    let cross_channel = installed_channel.canonical_slug() != target_channel.canonical_slug();
+    if !cross_channel && !is_newer_version(current_version, &manifest.version)? {
         return Ok(None);
     }
     let entry = manifest
@@ -348,15 +352,15 @@ pub enum RemoteUpdateOutcome {
     OfflineVerified(String),
 }
 
-/// Fetches `https://cdn.seaow.com/updates/<channel>/latest.json`, verifies pinned URLs, and stages
-/// newer signed native shadow updates into `Seaow/<channel>/bin`.
+/// Fetches `https://cdn.seaow.com/updates/<target_channel>/latest.json`, verifies pinned URLs,
+/// and stages verified signed native shadow updates into `Seaow/<channel>/bin`.
 pub async fn check_remote_updates(
     banner: StorageBanner,
     current_version: &str,
+    target_channel: crate::storage::ReleaseChannel,
 ) -> RemoteUpdateOutcome {
-    let endpoint = manifest_endpoint_url(banner.channel);
-    // The manifest is tiny, but the new version is tens of MB: a short global timeout made every
-    // download fail silently. Only the connection and the manifest are time-boxed tightly.
+    let endpoint = manifest_endpoint_url(target_channel);
+    let cross_channel = banner.channel.canonical_slug() != target_channel.canonical_slug();
     let Ok(client) = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .https_only(true)
@@ -381,7 +385,13 @@ pub async fn check_remote_updates(
         return RemoteUpdateOutcome::UpToDate(current_version.to_owned());
     };
 
-    match evaluate_manifest_for_platform(&manifest, current_version, current_platform_key()) {
+    match evaluate_manifest_for_platform_with_channel(
+        &manifest,
+        current_version,
+        banner.channel,
+        target_channel,
+        current_platform_key(),
+    ) {
         Ok(Some(entry)) => {
             let mut staged_ready = false;
             if let Ok(dl) = client
@@ -392,7 +402,7 @@ pub async fn check_remote_updates(
             {
                 if dl.status().is_success() {
                     if let Ok(bytes) = dl.bytes().await {
-                        if let Ok(staged) = stage_verified_shadow_update(
+                        if let Ok(staged) = stage_verified_shadow_update_for_channel(
                             &banner,
                             current_version,
                             &manifest.version,
@@ -400,6 +410,7 @@ pub async fn check_remote_updates(
                             &entry.signature,
                             entry.sha256.as_deref(),
                             None,
+                            cross_channel,
                         ) {
                             staged_ready = true;
                             log::info!(
@@ -425,7 +436,7 @@ pub async fn check_remote_updates(
 mod tests {
     use super::staging::{
         is_allowed_companion_library, stage_verified_shadow_update_with_key,
-        FORBIDDEN_LEGACY_BINARIES,
+        stage_verified_shadow_update_with_key_for_channel, FORBIDDEN_LEGACY_BINARIES,
     };
     use super::*;
     use crate::storage::ReleaseChannel;
@@ -567,5 +578,38 @@ mod tests {
         assert!(is_newer_version("1.0.9-rc.1", "1.0.9").unwrap());
         assert!(!is_newer_version("1.0.9", "1.0.9-rc.1").unwrap());
         assert!(!is_newer_version("1.0.9", "1.0.8").unwrap());
+    }
+
+    #[test]
+    fn cross_channel_shadow_switch_stages_and_verifies_even_at_equal_or_lower_semver() {
+        let root = std::env::temp_dir().join(format!("seaow_cross_channel_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let banner = StorageBanner::sandboxed(&root, ReleaseChannel::Nightly);
+        banner.ensure_directories().unwrap();
+
+        let payload = STANDARD.decode(TEST_SIGNED_PAYLOAD_B64).unwrap();
+        let digest = sha256_hex(&payload);
+        let receipt = stage_verified_shadow_update_with_key_for_channel(
+            &banner,
+            "2.4.11-nightly.1",
+            "2.4.10",
+            &payload,
+            TEST_VALID_SIG_B64,
+            Some(&digest),
+            None,
+            TEST_MINISIGN_PUBKEY_B64,
+            true,
+        )
+        .expect("verified cross-channel switch must stage cleanly");
+
+        assert_eq!(
+            verify_installed_shadow_binary_with_key(
+                &banner,
+                "2.4.11-nightly.1",
+                TEST_MINISIGN_PUBKEY_B64,
+            ),
+            Some(receipt.binary_path)
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

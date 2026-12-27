@@ -251,6 +251,7 @@ pub struct UiStrings {
     pub about_update_error: &'static str,
     pub about_check_updates: &'static str,
     pub about_install_restart: &'static str,
+    pub about_channel_label: &'static str,
     pub tray_open: &'static str,
     pub tray_quit: &'static str,
     pub update_pill: &'static str,

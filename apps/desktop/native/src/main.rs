@@ -73,9 +73,20 @@ fn install_confined_diagnostics(banner: &StorageBanner) {
     }));
 }
 
-fn load_window_icon() -> Option<window::Icon> {
-    const ICON_PNG: &[u8] = include_bytes!("../../shell/icons/64x64.png");
-    let (rgba, width, height) = png_decode_rgba(ICON_PNG)?;
+const ICON_RELEASE_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/release/64x64.png");
+const ICON_BETA_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/beta/64x64.png");
+const ICON_NIGHTLY_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/nightly/64x64.png");
+
+fn channel_window_icon_bytes(channel: ReleaseChannel) -> &'static [u8] {
+    match channel {
+        ReleaseChannel::Beta | ReleaseChannel::Ptb => ICON_BETA_PNG,
+        ReleaseChannel::Nightly | ReleaseChannel::Canary => ICON_NIGHTLY_PNG,
+        ReleaseChannel::Release => ICON_RELEASE_PNG,
+    }
+}
+
+fn load_window_icon(channel: ReleaseChannel) -> Option<window::Icon> {
+    let (rgba, width, height) = png_decode_rgba(channel_window_icon_bytes(channel))?;
     window::icon::from_rgba(rgba, width, height).ok()
 }
 
@@ -88,6 +99,10 @@ fn png_decode_rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn main() -> iced::Result {
+    // Prefer low-power integrated GPU adapter to minimize VRAM and host RAM footprint.
+    if std::env::var_os("WGPU_POWER_PREFERENCE").is_none() {
+        std::env::set_var("WGPU_POWER_PREFERENCE", "low");
+    }
     let restarting_after_update = updater::wait_for_previous_instance();
     let startup_args = StartupArgs::from_env();
     let channel = ReleaseChannel::detect();
@@ -115,12 +130,6 @@ fn main() -> iced::Result {
         return Ok(());
     }
     platform::instance_wakeup::record_primary_pid(&banner);
-
-    if let Ok(cur_exe) = std::env::current_exe() {
-        if let Some(exe_dir) = cur_exe.parent() {
-            let _ = updater::sync_mpv_companions_only(exe_dir, &banner);
-        }
-    }
 
     install_confined_diagnostics(&banner);
     log::info!(
@@ -151,7 +160,7 @@ fn main() -> iced::Result {
         } else {
             window::Level::Normal
         },
-        icon: load_window_icon(),
+        icon: load_window_icon(channel),
         exit_on_close_request: false,
         ..window::Settings::default()
     };
@@ -197,11 +206,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_window_icon_decodes_to_64x64_rgba() {
-        const ICON_PNG: &[u8] = include_bytes!("../../shell/icons/64x64.png");
-        let (rgba, w, h) = png_decode_rgba(ICON_PNG).expect("64x64 PNG icon must decode");
-        assert_eq!((w, h), (64, 64));
-        assert_eq!(rgba.len(), 64 * 64 * 4);
+    fn embedded_window_icons_for_all_channels_decode_to_64x64_rgba() {
+        for ch in [
+            ReleaseChannel::Release,
+            ReleaseChannel::Beta,
+            ReleaseChannel::Nightly,
+        ] {
+            let (rgba, w, h) = png_decode_rgba(channel_window_icon_bytes(ch))
+                .expect("channel 64x64 PNG icon must decode");
+            assert_eq!((w, h), (64, 64));
+            assert_eq!(rgba.len(), 64 * 64 * 4);
+        }
     }
 
     #[test]

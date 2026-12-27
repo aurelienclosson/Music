@@ -126,8 +126,37 @@ pub fn sync_mpv_companions_only(
     Ok(synced)
 }
 
+/// Verifies SemVer upgrade monotonicity (or allows cross-channel switch when `allow_cross_channel`),
+/// optional SHA-256 digest, and official Seaow Minisign signature before atomically staging the
+/// native binary into `Seaow/<channel>/bin`.
+#[allow(clippy::too_many_arguments)]
+pub fn stage_verified_shadow_update_for_channel(
+    banner: &StorageBanner,
+    current_version: &str,
+    candidate_version: &str,
+    binary_bytes: &[u8],
+    signature_text: &str,
+    expected_sha256: Option<&str>,
+    package_dir: Option<&Path>,
+    allow_cross_channel: bool,
+) -> Result<StagedShadowUpdate, UpdaterError> {
+    verify_native_binary_signature(binary_bytes, signature_text)?;
+    stage_verified_shadow_update_with_key_inner(
+        banner,
+        current_version,
+        candidate_version,
+        binary_bytes,
+        signature_text,
+        expected_sha256,
+        package_dir,
+        SEAOW_DESKTOP_MINISIGN_PUBKEY_B64,
+        allow_cross_channel,
+    )
+}
+
 /// Verifies SemVer upgrade monotonicity, optional SHA-256 digest, and official Seaow Minisign
 /// signature before atomically staging the native binary into `Seaow/<channel>/bin`.
+#[allow(dead_code)]
 pub fn stage_verified_shadow_update(
     banner: &StorageBanner,
     current_version: &str,
@@ -137,8 +166,7 @@ pub fn stage_verified_shadow_update(
     expected_sha256: Option<&str>,
     package_dir: Option<&Path>,
 ) -> Result<StagedShadowUpdate, UpdaterError> {
-    verify_native_binary_signature(binary_bytes, signature_text)?;
-    stage_verified_shadow_update_with_key(
+    stage_verified_shadow_update_for_channel(
         banner,
         current_version,
         candidate_version,
@@ -146,11 +174,12 @@ pub fn stage_verified_shadow_update(
         signature_text,
         expected_sha256,
         package_dir,
-        SEAOW_DESKTOP_MINISIGN_PUBKEY_B64,
+        false,
     )
 }
 
-/// Key-parameterized atomic shadow stager (shared by production updater and signed test vectors).
+/// Key-parameterized atomic shadow stager (shared by signed test vectors).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn stage_verified_shadow_update_with_key(
     banner: &StorageBanner,
@@ -162,7 +191,59 @@ pub fn stage_verified_shadow_update_with_key(
     package_dir: Option<&Path>,
     pubkey_text: &str,
 ) -> Result<StagedShadowUpdate, UpdaterError> {
-    if !is_newer_version(current_version, candidate_version)? {
+    stage_verified_shadow_update_with_key_inner(
+        banner,
+        current_version,
+        candidate_version,
+        binary_bytes,
+        signature_text,
+        expected_sha256,
+        package_dir,
+        pubkey_text,
+        false,
+    )
+}
+
+/// Key-parameterized cross-channel shadow stager for unit tests.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn stage_verified_shadow_update_with_key_for_channel(
+    banner: &StorageBanner,
+    current_version: &str,
+    candidate_version: &str,
+    binary_bytes: &[u8],
+    signature_text: &str,
+    expected_sha256: Option<&str>,
+    package_dir: Option<&Path>,
+    pubkey_text: &str,
+    allow_cross_channel: bool,
+) -> Result<StagedShadowUpdate, UpdaterError> {
+    stage_verified_shadow_update_with_key_inner(
+        banner,
+        current_version,
+        candidate_version,
+        binary_bytes,
+        signature_text,
+        expected_sha256,
+        package_dir,
+        pubkey_text,
+        allow_cross_channel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_verified_shadow_update_with_key_inner(
+    banner: &StorageBanner,
+    current_version: &str,
+    candidate_version: &str,
+    binary_bytes: &[u8],
+    signature_text: &str,
+    expected_sha256: Option<&str>,
+    package_dir: Option<&Path>,
+    pubkey_text: &str,
+    allow_cross_channel: bool,
+) -> Result<StagedShadowUpdate, UpdaterError> {
+    if !allow_cross_channel && !is_newer_version(current_version, candidate_version)? {
         return Err(UpdaterError::DowngradeOrSameVersion {
             current: current_version.to_owned(),
             candidate: candidate_version.to_owned(),
@@ -222,6 +303,13 @@ pub fn stage_verified_shadow_update_with_key(
         .map_err(|e| UpdaterError::Io(e.to_string()))?;
     fs_secure::write_private_atomic(&version_file, candidate_version.trim().as_bytes())
         .map_err(|e| UpdaterError::Io(e.to_string()))?;
+    let switch_flag = bin_dir.join("channel_switch.flag");
+    if allow_cross_channel {
+        fs_secure::write_private_atomic(&switch_flag, b"1")
+            .map_err(|e| UpdaterError::Io(e.to_string()))?;
+    } else {
+        let _ = fs::remove_file(&switch_flag);
+    }
 
     let synced_companions = match package_dir {
         Some(pkg) => sync_mpv_companions_only(pkg, banner)?,
@@ -250,9 +338,11 @@ pub fn verify_installed_shadow_binary_with_key(
     let shadow_exe = bin_dir.join(NATIVE_SHADOW_BIN_NAME);
     let shadow_sig = bin_dir.join(format!("{NATIVE_SHADOW_BIN_NAME}.sig"));
     let ver_file = bin_dir.join("version.txt");
+    let switch_flag = bin_dir.join("channel_switch.flag");
 
     let ver_raw = fs::read_to_string(&ver_file).ok()?;
-    if !is_newer_version(current_version, ver_raw.trim()).unwrap_or(false) {
+    let is_cross_channel = switch_flag.is_file();
+    if !is_cross_channel && !is_newer_version(current_version, ver_raw.trim()).unwrap_or(false) {
         return None;
     }
 
@@ -268,6 +358,7 @@ pub fn verify_installed_shadow_binary_with_key(
         let _ = fs::remove_file(&shadow_exe);
         let _ = fs::remove_file(&shadow_sig);
         let _ = fs::remove_file(&ver_file);
+        let _ = fs::remove_file(&switch_flag);
         None
     }
 }

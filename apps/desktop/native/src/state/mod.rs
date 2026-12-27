@@ -506,10 +506,7 @@ impl AppState {
                 self.persist_settings();
             }
             Message::ToggleShuffle => {
-                self.player.shuffle = !self.player.shuffle;
-                if self.player.shuffle {
-                    self.smart_rerank_upcoming_queue();
-                }
+                self.player.toggle_shuffle();
             }
             Message::CycleRepeat => self.player.repeat = self.player.repeat.cycle(),
             Message::RemoveQueueIndex(idx) => self.player.remove_queue_index(idx),

@@ -1,25 +1,25 @@
-# ==============================================================================
-# Seaow Music — Tier B Single-Process Native Windows Packaging Script
+﻿# ==============================================================================
+# Seaow Music — Pure-Rust Single-Process Native Windows Packaging Script
 #
 # Owns Windows x86_64 compilation, staging, optional out-of-tree Minisign
 # signing, and SHA-256 manifest emission for `seaowdesktop` (`seaowmusic.exe`).
 # Enforces:
 #   - Immutable tracked source versions (`Cargo.toml` is never modified)
-#   - Channel isolation (`ptb`, `canary`, `release`) under
+#   - Channel isolation (`release`, `beta`, `nightly`) under
 #     `apps/desktop/assets/windows/out_native/<channel>/`
-#   - Verified `libmpv-2.dll` co-staging alongside the single native executable
-#   - Strict exclusion and refusal of `WebView2Loader.dll`,
-#     `MicrosoftEdgeWebview2Setup.exe`, `deno.exe`, and `yt-dlp.exe`
+#   - Single self-contained executable (`SeaowMusic.exe`) with built-in
+#     Symphonia + Opus + WASAPI audio (zero external DLLs)
+#   - Strict exclusion and refusal of `libmpv-2.dll`, `mpv-2.dll`,
+#     `WebView2Loader.dll`, `MicrosoftEdgeWebview2Setup.exe`, `deno.exe`, and
+#     `yt-dlp.exe`
 # ==============================================================================
 param(
-    [ValidateSet('ptb', 'canary', 'release')][string]$Channel = 'ptb',
-    [switch]$NoBump,
-    [string]$LibMpvPath = ''
+    [ValidateSet('release', 'beta', 'nightly')][string]$Channel = 'nightly',
+    [switch]$NoBump
 )
 
 $ErrorActionPreference = 'Stop'
 $Channel = $Channel.ToLowerInvariant()
-# -NoBump is accepted explicitly; build_native_windows.ps1 never mutates tracked source versions.
 $null = $NoBump
 
 $root = [System.IO.Path]::GetFullPath((Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.FullName)
@@ -36,6 +36,8 @@ $version = $Matches[1]
 $manifestHashBefore = (Get-FileHash -LiteralPath $nativeManifest -Algorithm SHA256).Hash
 
 $forbiddenArtifacts = @(
+    'libmpv-2.dll',
+    'mpv-2.dll',
     'WebView2Loader.dll',
     'MicrosoftEdgeWebview2Setup.exe',
     'deno.exe',
@@ -53,7 +55,7 @@ function Assert-ZeroForbiddenArtifacts([string]$DirectoryPath) {
                 throw "Forbidden legacy runtime artifact detected in native staging directory: $($entry.FullName)"
             }
         }
-        if ($entry.Name -match '(?i)(webview2|webkit2gtk|deno|yt-dlp)') {
+        if ($entry.Name -match '(?i)(libmpv|mpv-2|webview2|webkit2gtk|deno|yt-dlp)') {
             throw "Forbidden non-native helper detected in native staging directory: $($entry.FullName)"
         }
     }
@@ -81,45 +83,13 @@ if (-not $env:SEAOW_DISCORD_APP_ID -and (Test-Path -LiteralPath $discordEnvFile 
     }
 }
 
-$candidateDllPaths = @()
-if ($LibMpvPath) {
-    $candidateDllPaths += $LibMpvPath
-} elseif ($env:SEAOW_LIBMPV_DLL) {
-    $candidateDllPaths += $env:SEAOW_LIBMPV_DLL
-} else {
-    $candidateDllPaths += (Join-Path $root 'apps\desktop\assets\windows\libmpv-2.dll')
-    $candidateDllPaths += (Join-Path $root 'apps\desktop\shell\playback\libmpv-2.dll')
-}
-
-$resolvedLibMpv = $null
-foreach ($candidate in $candidateDllPaths) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-        $item = Get-Item -LiteralPath $candidate
-        if (-not $item.Name.Equals('libmpv-2.dll', [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "Expected libmpv-2.dll leaf filename, got: $($item.FullName)"
-        }
-        if ($item.Length -le 0) {
-            throw "libmpv-2.dll is empty: $($item.FullName)"
-        }
-        $resolvedLibMpv = $item.FullName
-        break
-    }
-}
-if (-not $resolvedLibMpv) {
-    throw "Required libmpv-2.dll not found. Checked: $($candidateDllPaths -join ', ')"
-}
-
-$stagedExeName = switch ($Channel) {
-    'release' { 'SeaowMusic.exe' }
-    'ptb'     { 'SeaowMusic-PTB.exe' }
-    'canary'  { 'SeaowMusic-Canary.exe' }
-}
+$stagedExeName = 'SeaowMusic.exe'
 
 Get-Process -Name 'SeaowMusic*', 'seaowmusic*' -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)
 } | Stop-Process -Force
 
-Write-Host "==> Building Seaow Music Tier B Native for Windows x86_64 (channel: $Channel, version: $version)" -ForegroundColor Cyan
+Write-Host "==> Building Seaow Music Pure-Rust Native for Windows x86_64 (channel: $Channel, version: $version)" -ForegroundColor Cyan
 $previousChannelEnv = $env:SEAOW_CHANNEL
 Push-Location $root
 try {
@@ -156,19 +126,16 @@ foreach ($forbidden in $forbiddenArtifacts) {
 }
 
 Get-ChildItem -LiteralPath $outDir -File -ErrorAction SilentlyContinue | Where-Object {
-    $_.Name -in @($stagedExeName, "$stagedExeName.sig", 'libmpv-2.dll', 'libmpv-2.dll.sig', 'SHA256SUMS')
+    $_.Name -in @($stagedExeName, "$stagedExeName.sig", 'SHA256SUMS')
 } | Remove-Item -Force
 
 $stagedExePath = Join-Path $outDir $stagedExeName
-$stagedDllPath = Join-Path $outDir 'libmpv-2.dll'
 Copy-Item -LiteralPath $builtExe -Destination $stagedExePath -Force
-Copy-Item -LiteralPath $resolvedLibMpv -Destination $stagedDllPath -Force
 
 Assert-ZeroForbiddenArtifacts $outDir
 
 $digestArtifacts = [System.Collections.Generic.List[string]]::new()
 $digestArtifacts.Add($stagedExeName)
-$digestArtifacts.Add('libmpv-2.dll')
 
 if ($minisignKey) {
     $minisignCmd = Get-Command 'minisign' -ErrorAction SilentlyContinue

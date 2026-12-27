@@ -63,6 +63,11 @@ impl AppState {
             }
             Message::RequestPurgeDownloads => self.settings_ui.confirm_purge_downloads = true,
             Message::CancelPurgeDownloads => self.settings_ui.confirm_purge_downloads = false,
+            Message::SelectUpdateChannel(ch) => {
+                self.settings.update_channel = ch.canonical_slug().to_owned();
+                self.update_status = crate::state::UpdateStatus::Checking;
+                self.persist_settings();
+            }
             _ => return false,
         }
         true

@@ -193,6 +193,7 @@ pub fn format_duration(seconds: u32) -> String {
 #[derive(Debug, Clone)]
 pub struct PlayerState {
     pub queue: Vec<TrackItem>,
+    pub unshuffled_queue: Vec<TrackItem>,
     pub current_index: usize,
     pub playing: bool,
     pub loading_stream: bool,
@@ -226,6 +227,7 @@ impl PlayerState {
     pub fn new(initial_queue: Vec<TrackItem>, volume: u8, muted: bool) -> Self {
         Self {
             queue: initial_queue,
+            unshuffled_queue: Vec::new(),
             current_index: 0,
             playing: false,
             loading_stream: false,
@@ -369,10 +371,46 @@ impl PlayerState {
         if tracks.is_empty() {
             return;
         }
-        self.current_index = start_index.min(tracks.len() - 1);
-        self.queue = tracks;
+        let safe_start = start_index.min(tracks.len() - 1);
+        if self.shuffle && tracks.len() > 1 {
+            self.unshuffled_queue = tracks.clone();
+            self.queue = fisher_yates_keep_anchor(tracks, safe_start, shuffle_seed());
+            self.current_index = 0;
+        } else {
+            self.unshuffled_queue.clear();
+            self.queue = tracks;
+            self.current_index = safe_start;
+        }
         self.position_secs = 0.0;
         self.playing = true;
+    }
+
+    /// Toggles Fisher-Yates shuffle immediately while keeping the active track uninterrupted.
+    /// Turning shuffle OFF restores the exact original order around the current track.
+    pub fn toggle_shuffle(&mut self) {
+        self.toggle_shuffle_with_seed(shuffle_seed());
+    }
+
+    pub fn toggle_shuffle_with_seed(&mut self, seed: u64) {
+        self.shuffle = !self.shuffle;
+        if self.queue.len() <= 1 {
+            if !self.shuffle {
+                self.unshuffled_queue.clear();
+            }
+            return;
+        }
+        if self.shuffle {
+            self.unshuffled_queue = self.queue.clone();
+            let current = std::mem::take(&mut self.queue);
+            self.queue = fisher_yates_keep_anchor(current, self.current_index, seed);
+            self.current_index = 0;
+        } else {
+            let unshuffled = std::mem::take(&mut self.unshuffled_queue);
+            let current = std::mem::take(&mut self.queue);
+            let (restored, idx) = restore_unshuffled_order(unshuffled, current, self.current_index);
+            self.queue = restored;
+            self.current_index = idx;
+        }
     }
 
     /// Reorders upcoming tracks (`queue[current_index + 1 ..]`) to match a Smart Flow ranking.
@@ -417,6 +455,11 @@ impl PlayerState {
             self.playing = true;
             true
         } else if !auto_eof || self.repeat == RepeatMode::All {
+            if auto_eof && self.repeat == RepeatMode::All && self.shuffle && self.queue.len() > 1 {
+                let last_id = self.current_track().map(|t| t.id.clone());
+                let cur = std::mem::take(&mut self.queue);
+                self.queue = fisher_yates_all(cur, last_id.as_deref(), shuffle_seed());
+            }
             self.current_index = 0;
             self.position_secs = 0.0;
             self.playing = true;
@@ -464,6 +507,7 @@ impl PlayerState {
 
     pub fn reset_for_sign_out(&mut self) {
         self.queue.clear();
+        self.unshuffled_queue.clear();
         self.current_index = 0;
         self.playing = false;
         self.loading_stream = false;
@@ -474,5 +518,149 @@ impl PlayerState {
         self.accumulated_listen_secs = 0.0;
         self.consecutive_fast_skips = 0;
         self.recent_played_ids.clear();
+    }
+}
+
+fn shuffle_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    let ctr = COUNTER.fetch_add(0xBF58_476D_1CE4_E5B9, Ordering::Relaxed);
+    (nanos ^ ctr).max(1)
+}
+
+fn next_u64(state: &mut u64) -> u64 {
+    let mut x = (*state).max(1);
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+fn fisher_yates_all(mut items: Vec<TrackItem>, avoid_first_id: Option<&str>, mut seed: u64) -> Vec<TrackItem> {
+    if items.len() <= 1 {
+        return items;
+    }
+    for i in (1..items.len()).rev() {
+        let j = (next_u64(&mut seed) as usize) % (i + 1);
+        items.swap(i, j);
+    }
+    if let Some(avoid) = avoid_first_id {
+        if items.len() >= 2 && items[0].id == avoid {
+            let swap_idx = 1 + ((next_u64(&mut seed) as usize) % (items.len() - 1));
+            items.swap(0, swap_idx);
+        }
+    }
+    items
+}
+
+fn fisher_yates_keep_anchor(mut items: Vec<TrackItem>, anchor_idx: usize, seed: u64) -> Vec<TrackItem> {
+    if items.len() <= 1 {
+        return items;
+    }
+    let safe_anchor = anchor_idx.min(items.len() - 1);
+    let old_next_id = items.get(safe_anchor + 1).map(|t| t.id.clone());
+    let anchor = items.remove(safe_anchor);
+    let avoid = (items.len() >= 2).then_some(old_next_id).flatten();
+    let mut out = Vec::with_capacity(items.len() + 1);
+    out.push(anchor);
+    out.extend(fisher_yates_all(items, avoid.as_deref(), seed));
+    out
+}
+
+fn restore_unshuffled_order(
+    unshuffled: Vec<TrackItem>,
+    current_queue: Vec<TrackItem>,
+    current_idx: usize,
+) -> (Vec<TrackItem>, usize) {
+    if current_queue.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let safe_cur = current_idx.min(current_queue.len() - 1);
+    let active_id = current_queue[safe_cur].id.clone();
+    if unshuffled.is_empty() {
+        return (current_queue, safe_cur);
+    }
+    let mut remaining: HashMap<String, VecDeque<TrackItem>> = HashMap::new();
+    for t in current_queue {
+        remaining.entry(t.id.clone()).or_default().push_back(t);
+    }
+    let mut restored = Vec::new();
+    for orig in unshuffled {
+        if let Some(bucket) = remaining.get_mut(&orig.id) {
+            if let Some(item) = bucket.pop_front() {
+                restored.push(item);
+            }
+        }
+    }
+    for (_, mut rest) in remaining {
+        while let Some(item) = rest.pop_front() {
+            restored.push(item);
+        }
+    }
+    let idx = restored.iter().position(|t| t.id == active_id).unwrap_or(0);
+    (restored, idx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_tracks(count: usize) -> Vec<TrackItem> {
+        (0..count)
+            .map(|i| TrackItem {
+                id: format!("tr_{i}"),
+                title: format!("Track {i}"),
+                artist: format!("Artist {i}"),
+                artist_id: String::new(),
+                artists: Vec::new(),
+                album: String::new(),
+                album_id: String::new(),
+                duration_secs: 180,
+                hue: 28,
+                cover_url: None,
+                cover_override: None,
+                explicit: false,
+                has_video_clip: false,
+                set_video_id: None,
+                like_status: LikeStatus::RemoveLike,
+                stream_url: None,
+                lyrics: Lyrics::default(),
+                lyrics_loaded: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn toggle_shuffle_reorders_immediately_and_unshuffle_restores_exact_order() {
+        let orig = sample_tracks(8);
+        let orig_ids: Vec<String> = orig.iter().map(|t| t.id.clone()).collect();
+        let mut p = PlayerState::new(orig, 78, false);
+        p.current_index = 2;
+        assert_eq!(p.current_track().unwrap().id, "tr_2");
+
+        p.toggle_shuffle_with_seed(0x1234_5678_9ABC_DEF0);
+        assert!(p.shuffle);
+        assert_eq!(p.current_index, 0);
+        assert_eq!(p.current_track().unwrap().id, "tr_2");
+        assert_ne!(p.queue[1].id, "tr_3", "must avoid keeping old sequential next at index 1");
+        let mut shuf_sorted: Vec<String> = p.queue.iter().map(|t| t.id.clone()).collect();
+        shuf_sorted.sort();
+        let mut orig_sorted = orig_ids.clone();
+        orig_sorted.sort();
+        assert_eq!(shuf_sorted, orig_sorted);
+
+        // Unshuffle restores exact original order and tracks current index cleanly.
+        p.current_index = 4;
+        let active_id = p.current_track().unwrap().id.clone();
+        p.toggle_shuffle_with_seed(0x999);
+        assert!(!p.shuffle);
+        let restored_ids: Vec<String> = p.queue.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(restored_ids, orig_ids);
+        assert_eq!(p.current_track().unwrap().id, active_id);
     }
 }

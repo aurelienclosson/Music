@@ -392,16 +392,122 @@ pub(super) fn about_pane<'a>(state: &'a AppState) -> Element<'a, Message> {
         update_row = update_row.push(b);
     }
 
+    let selected_channel =
+        crate::storage::ReleaseChannel::from_user_channel(&state.settings.update_channel);
+    let (emblem_bg, emblem_center, emblem_outer) = match selected_channel {
+        crate::storage::ReleaseChannel::Beta | crate::storage::ReleaseChannel::Ptb => (
+            [0xF6, 0xEC, 0xE2],
+            [0xB5, 0x5D, 0x2B],
+            [0x2B, 0x21, 0x1C],
+        ),
+        crate::storage::ReleaseChannel::Nightly | crate::storage::ReleaseChannel::Canary => (
+            [0x11, 0x16, 0x22],
+            [0x8F, 0xB8, 0xFF],
+            [0xE6, 0xEE, 0xFF],
+        ),
+        crate::storage::ReleaseChannel::Release => (
+            [0x1E, 0x17, 0x14],
+            [0xE3, 0x9B, 0x6D],
+            [0xF5, 0xEA, 0xE0],
+        ),
+    };
+
+    let channel_emblem = container(
+        row![
+            container(iced::widget::Space::new(2.5, 8.0)).style(move |_| container::Style {
+                background: Some(iced::Background::Color(rgb_to_iced(emblem_outer, 1.0))),
+                border: iced::Border { radius: 2.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            }),
+            container(iced::widget::Space::new(2.5, 14.0)).style(move |_| container::Style {
+                background: Some(iced::Background::Color(rgb_to_iced(emblem_outer, 1.0))),
+                border: iced::Border { radius: 2.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            }),
+            container(iced::widget::Space::new(2.8, 20.0)).style(move |_| container::Style {
+                background: Some(iced::Background::Color(rgb_to_iced(emblem_center, 1.0))),
+                border: iced::Border { radius: 2.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            }),
+            container(iced::widget::Space::new(2.5, 14.0)).style(move |_| container::Style {
+                background: Some(iced::Background::Color(rgb_to_iced(emblem_outer, 1.0))),
+                border: iced::Border { radius: 2.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            }),
+            container(iced::widget::Space::new(2.5, 8.0)).style(move |_| container::Style {
+                background: Some(iced::Background::Color(rgb_to_iced(emblem_outer, 1.0))),
+                border: iced::Border { radius: 2.0.into(), ..iced::Border::default() },
+                ..container::Style::default()
+            }),
+        ]
+        .spacing(2.5)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(38.0))
+    .height(Length::Fixed(38.0))
+    .center_x(Length::Fixed(38.0))
+    .center_y(Length::Fixed(38.0))
+    .style(move |_| container::Style {
+        background: Some(iced::Background::Color(rgb_to_iced(emblem_bg, 1.0))),
+        border: iced::Border {
+            radius: 10.0.into(),
+            ..iced::Border::default()
+        },
+        ..container::Style::default()
+    });
+
+    let mut channel_row = Row::new().spacing(8).align_y(Alignment::Center);
+    for (ch, label) in [
+        (crate::storage::ReleaseChannel::Release, "Production"),
+        (crate::storage::ReleaseChannel::Beta, "Beta"),
+        (crate::storage::ReleaseChannel::Nightly, "Nightly"),
+    ] {
+        let active = selected_channel.canonical_slug() == ch.canonical_slug();
+        let chip_label: Element<'a, Message> = if active {
+            row![
+                icon_rgb(Icon::Check, 12.0, tokens.on_secondary_container),
+                text(label).size(12).font(GOOGLE_SANS_BOLD),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(label).size(12).font(GOOGLE_SANS_MEDIUM).into()
+        };
+        channel_row = channel_row.push(
+            button(chip_label)
+                .on_press(Message::SelectUpdateChannel(ch))
+                .padding([6, 14])
+                .style(move |_, status| m3_filter_chip_style(tokens, active, status)),
+        );
+    }
+
     let mut col = column![
         // Sole place in the application showing `"Seaow Music"` brand text.
-        text(ABOUT_BRAND_TITLE)
-            .size(24)
-            .font(GOOGLE_SANS_BOLD)
-            .color(rgb_to_iced(tokens.on_surface, 1.0)),
-        text(format!("Version {}", env!("CARGO_PKG_VERSION")))
-            .size(13)
-            .font(GOOGLE_SANS_MEDIUM)
-            .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+        row![
+            channel_emblem,
+            column![
+                text(ABOUT_BRAND_TITLE)
+                    .size(22)
+                    .font(GOOGLE_SANS_BOLD)
+                    .color(rgb_to_iced(tokens.on_surface, 1.0)),
+                text(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                    .size(13)
+                    .font(GOOGLE_SANS_MEDIUM)
+                    .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            ]
+            .spacing(2),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center),
+        column![
+            text(tr.about_channel_label)
+                .size(12)
+                .font(GOOGLE_SANS_SEMIBOLD)
+                .color(rgb_to_iced(tokens.on_surface_variant, 1.0)),
+            channel_row,
+        ]
+        .spacing(6),
     ]
     .spacing(12);
     if !status_text.is_empty() {

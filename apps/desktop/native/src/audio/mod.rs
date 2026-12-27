@@ -1,25 +1,29 @@
-//! Native in-process audio engine combining `libmpv` FFI, RAM-only `.seao` v2 `mpv_stream_cb`
-//! playback (`seao://<track_id>`), `engine::audio` DSP filter chains, and a deterministic
-//! simulated playback deck fallback for headless CI environments.
+//! Native in-process pure-Rust audio engine backed directly by
+//! `engine::desktop::audio_symphonia::SymphoniaClient` (`symphonia 0.6` + `symphonia-opus` +
+//! `cpal`) with zero `libmpv` dependency, RAM-only `.seao` v2 offline decryption (`seao://`),
+//! 10-band RBJ biquad EQ + adaptive loudness normalization, and a deterministic `Simulated` deck
+//! fallback for headless CI environments.
 
 pub mod mpv_ffi;
-pub mod seao_stream;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use mpv_ffi::{MpvClient, MpvPolledEvent, MpvVideoSurfaceConfig};
 use engine::audio::Audio;
+use engine::desktop::audio_symphonia::SymphoniaClient;
+use engine::desktop::crossfade::perceptual_mpv_volume;
+use engine::desktop::mpv_ffi::MpvPolledEvent;
+use engine::desktop::seao_stream::format_seao_uri;
 use engine::runtime::{ResolvedPlaybackSource, SeaowRuntime};
-use seao_stream::format_seao_uri;
+use mpv_ffi::{scrub_diagnostic, MpvVideoSurfaceConfig};
 
 /// Active audio output runtime mode.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioBackendKind {
-    /// Hardware audio output via in-process dynamically loaded `libmpv`.
-    LibMpv,
-    /// Deterministic headless timer playback when `libmpv` is absent (e.g., CI containers).
+    /// Pure-Rust Symphonia + Opus + CPAL hardware audio output.
+    Symphonia,
+    /// Deterministic headless timer playback when no audio hardware exists (e.g., CI containers).
     Simulated,
 }
 
@@ -55,15 +59,15 @@ impl Default for SimulatedDeck {
 }
 
 enum BackendImpl {
-    LibMpv {
-        client: MpvClient,
+    Symphonia {
+        client: SymphoniaClient,
         fallback_clock: SimulatedDeck,
         has_live_stream: bool,
     },
     Simulated(SimulatedDeck),
 }
 
-/// Single-process native audio controller driving `libmpv` or the headless fallback deck.
+/// Single-process native audio controller driving pure-Rust `SymphoniaClient` or `SimulatedDeck`.
 pub struct NativeAudioEngine {
     backend: BackendImpl,
     audio_settings: Audio,
@@ -72,47 +76,48 @@ pub struct NativeAudioEngine {
 }
 
 impl NativeAudioEngine {
-    /// Initializes the audio engine, probing `libmpv` dynamically, registering the in-RAM
-    /// `seao://` `.seao` v2 stream protocol when `runtime` is provided, and falling back cleanly
-    /// to `Simulated` playback when `libmpv` is unavailable.
+    /// Initializes the pure-Rust Symphonia + CPAL audio engine when `runtime` and hardware audio
+    /// output are available, degrading cleanly to `Simulated` on headless CI hosts.
     pub fn new(
-        confined_bin_dir: Option<&Path>,
+        _confined_bin_dir: Option<&Path>,
         initial_settings: Audio,
         runtime: Option<Arc<SeaowRuntime>>,
     ) -> Self {
         let clean = initial_settings.sanitized();
         let filter_chain = clean.filter_chain();
 
-        match MpvClient::try_load(confined_bin_dir) {
-            Ok(mut client) => {
-                if let Some(rt) = runtime {
-                    if let Err(err) = client.register_seao_protocol(rt) {
-                        log::warn!("seao:// stream callback unavailable: {err}");
-                    }
+        if let Some(rt) = runtime {
+            match SymphoniaClient::try_open(rt) {
+                Ok(client) => {
+                    client.set_audio_settings(clean.clone());
+                    let fallback = SimulatedDeck::default();
+                    client.set_volume_float(
+                        perceptual_mpv_volume(fallback.volume, fallback.muted),
+                        fallback.muted,
+                    );
+                    log::info!(
+                        "Initialized pure-Rust Symphonia + Opus + CPAL audio engine (zero libmpv)"
+                    );
+                    return Self {
+                        backend: BackendImpl::Symphonia {
+                            client,
+                            fallback_clock: fallback,
+                            has_live_stream: false,
+                        },
+                        audio_settings: clean,
+                        active_filter_chain: filter_chain,
+                        video_surface: MpvVideoSurfaceConfig::headless_audio(),
+                    };
                 }
-                if !filter_chain.is_empty() {
-                    let _ = client.set_audio_filter(&filter_chain);
+                Err(reason) => {
+                    log::info!(
+                        "CPAL audio output unavailable ({}); running headless simulated playback deck",
+                        scrub_diagnostic(&reason)
+                    );
                 }
-                log::info!("Initialized in-process libmpv audio engine (config=no, ytdl=no)");
-                Self {
-                    backend: BackendImpl::LibMpv {
-                        client,
-                        fallback_clock: SimulatedDeck::default(),
-                        has_live_stream: false,
-                    },
-                    audio_settings: clean,
-                    active_filter_chain: filter_chain,
-                    video_surface: MpvVideoSurfaceConfig::headless_audio(),
-                }
-            }
-            Err(reason) => {
-                log::info!(
-                    "libmpv unavailable ({}); running headless simulated playback deck",
-                    mpv_ffi::scrub_diagnostic(&reason)
-                );
-                Self::new_simulated(clean)
             }
         }
+        Self::new_simulated(clean)
     }
 
     /// Constructs a deterministic headless audio engine (used in CI and unit tests).
@@ -130,7 +135,7 @@ impl NativeAudioEngine {
     #[cfg(test)]
     pub const fn backend_kind(&self) -> AudioBackendKind {
         match self.backend {
-            BackendImpl::LibMpv { .. } => AudioBackendKind::LibMpv,
+            BackendImpl::Symphonia { .. } => AudioBackendKind::Symphonia,
             BackendImpl::Simulated(_) => AudioBackendKind::Simulated,
         }
     }
@@ -145,23 +150,17 @@ impl NativeAudioEngine {
         self.video_surface
     }
 
-    /// Switches `libmpv` between `vo=null` (audio-only) and embedded `--wid` (`vo=gpu`) video rendering.
+    /// Records the active window video-surface descriptor for window-mode state coordination.
     pub fn apply_video_surface(&mut self, next: MpvVideoSurfaceConfig) {
-        if self.video_surface == next {
-            return;
-        }
-        if let BackendImpl::LibMpv { client, .. } = &self.backend {
-            let _ = client.apply_video_surface(&next);
-        }
         self.video_surface = next;
     }
 
-    /// Applies updated 10-band EQ, EBU R128 loudness normalization, crossfade, and quality settings.
+    /// Applies updated 10-band EQ, loudness normalization, crossfade, and quality settings live.
     pub fn apply_audio_settings(&mut self, next: Audio) {
         let clean = next.sanitized();
         let chain = clean.filter_chain();
-        if let BackendImpl::LibMpv { client, .. } = &self.backend {
-            let _ = client.set_audio_filter(&chain);
+        if let BackendImpl::Symphonia { client, .. } = &self.backend {
+            client.set_audio_settings(clean.clone());
         }
         self.audio_settings = clean;
         self.active_filter_chain = chain;
@@ -190,7 +189,7 @@ impl NativeAudioEngine {
         let _ = self.load_track_with_ua(stream_url, None, duration_secs);
     }
 
-    /// Loads a URL with optional per-stream HTTP `user-agent` into `libmpv`.
+    /// Loads a URL (`seao://` or HTTPS) with optional per-stream HTTP `user-agent` into Symphonia.
     pub fn load_track_with_ua(
         &mut self,
         stream_url: Option<&str>,
@@ -203,7 +202,7 @@ impl NativeAudioEngine {
             180.0
         };
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 has_live_stream,
@@ -211,15 +210,17 @@ impl NativeAudioEngine {
                 fallback_clock.position_secs = 0.0;
                 fallback_clock.duration_secs = safe_duration;
                 if let Some(url) = stream_url.filter(|u| !u.is_empty()) {
-                    let res = client.load_url_with_user_agent(url, user_agent);
+                    let res = client.load_url_with_options(
+                        url,
+                        user_agent,
+                        None,
+                        fallback_clock.playing,
+                    );
                     *has_live_stream = res.is_ok();
-                    if *has_live_stream && fallback_clock.playing {
-                        let _ = client.set_paused(false);
-                    }
                     res
                 } else {
                     *has_live_stream = false;
-                    let _ = client.stop();
+                    client.stop();
                     Ok(())
                 }
             }
@@ -234,14 +235,14 @@ impl NativeAudioEngine {
     /// Starts or pauses audio playback.
     pub fn set_playing(&mut self, playing: bool) {
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 has_live_stream,
             } => {
                 fallback_clock.playing = playing;
                 if *has_live_stream {
-                    let _ = client.set_paused(!playing);
+                    client.set_paused(!playing);
                 }
             }
             BackendImpl::Simulated(deck) => {
@@ -253,7 +254,7 @@ impl NativeAudioEngine {
     /// Stops playback and unloads any active stream cleanly.
     pub fn stop(&mut self) {
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 has_live_stream,
@@ -261,7 +262,7 @@ impl NativeAudioEngine {
                 fallback_clock.playing = false;
                 fallback_clock.position_secs = 0.0;
                 *has_live_stream = false;
-                let _ = client.stop();
+                client.stop();
             }
             BackendImpl::Simulated(deck) => {
                 deck.playing = false;
@@ -270,10 +271,10 @@ impl NativeAudioEngine {
         }
     }
 
-    /// Seeks to an exact position in seconds (`0.001s` resolution).
+    /// Seeks to an exact position in seconds.
     pub fn seek(&mut self, position_secs: f64) {
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 has_live_stream,
@@ -281,7 +282,7 @@ impl NativeAudioEngine {
                 let clamped = position_secs.clamp(0.0, fallback_clock.duration_secs);
                 fallback_clock.position_secs = clamped;
                 if *has_live_stream {
-                    let _ = client.seek_seconds(clamped);
+                    client.seek_seconds(clamped);
                 }
             }
             BackendImpl::Simulated(deck) => {
@@ -290,18 +291,18 @@ impl NativeAudioEngine {
         }
     }
 
-    /// Updates output volume (`0..=100`) and mute state.
+    /// Updates output volume (`0..=100`) and mute state using the canonical perceptual curve.
     pub fn set_volume(&mut self, volume: u8, muted: bool) {
         let clamped = volume.min(100);
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 ..
             } => {
                 fallback_clock.volume = clamped;
                 fallback_clock.muted = muted;
-                let _ = client.set_volume(clamped, muted);
+                client.set_volume_float(perceptual_mpv_volume(clamped, muted), muted);
             }
             BackendImpl::Simulated(deck) => {
                 deck.volume = clamped;
@@ -310,7 +311,7 @@ impl NativeAudioEngine {
         }
     }
 
-    /// Advances playback time by `dt_secs` (or drains live `libmpv` events and `time-pos`).
+    /// Advances playback time by `dt_secs` (or drains live Symphonia events and played position).
     pub fn tick(&mut self, dt_secs: f64) -> PlaybackTick {
         let step = if dt_secs.is_finite() && dt_secs > 0.0 {
             dt_secs.min(0.5)
@@ -319,7 +320,7 @@ impl NativeAudioEngine {
         };
 
         match &mut self.backend {
-            BackendImpl::LibMpv {
+            BackendImpl::Symphonia {
                 client,
                 fallback_clock,
                 has_live_stream,
@@ -340,8 +341,13 @@ impl NativeAudioEngine {
                         MpvPolledEvent::PlaybackRestart | MpvPolledEvent::FileLoaded => {
                             playback_restarted = true;
                         }
-                        MpvPolledEvent::EndFileStop => {}
+                        MpvPolledEvent::StartFile | MpvPolledEvent::EndFileStop => {}
                     }
+                }
+
+                if *has_live_stream && client.is_eof_reached() {
+                    ended = true;
+                    *has_live_stream = false;
                 }
 
                 let live_duration = if *has_live_stream {
@@ -367,22 +373,11 @@ impl NativeAudioEngine {
                     };
                 }
 
-                if ended || playback_error.is_some() {
-                    return PlaybackTick {
-                        position_secs: fallback_clock.position_secs,
-                        duration_secs: live_duration,
-                        ended,
-                        playback_error,
-                        playback_restarted,
-                    };
-                }
-
-                // When libmpv is loaded without an active stream yet (resolving), stay stationary.
                 PlaybackTick {
                     position_secs: fallback_clock.position_secs,
                     duration_secs: live_duration,
-                    ended: false,
-                    playback_error: None,
+                    ended,
+                    playback_error,
                     playback_restarted,
                 }
             }
@@ -417,45 +412,7 @@ fn advance_deck(deck: &mut SimulatedDeck, step: f64) -> PlaybackTick {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mpv_ffi::{
-        candidate_library_paths, loadfile_uses_index_arg, scrub_diagnostic, zero_leak_mpv_options,
-        MPV_API_LOADFILE_INDEX,
-    };
     use engine::audio::BANDS;
-
-    #[test]
-    fn mpv_options_enforce_zero_appdata_config_and_zero_ytdlp_spawning() {
-        let opts = zero_leak_mpv_options();
-        let find = |key: &str| opts.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
-
-        assert_eq!(find("config"), Some("no"), "libmpv must never touch %APPDATA%\\mpv");
-        assert_eq!(find("load-scripts"), Some("no"));
-        assert_eq!(find("ytdl"), Some("no"), "libmpv must never spawn external yt-dlp");
-        assert_eq!(find("vo"), Some("null"), "libmpv must never open a video window");
-        assert_eq!(find("force-window"), Some("no"));
-        assert_eq!(find("terminal"), Some("no"));
-        assert_eq!(find("audio-client-name"), Some("Seaow Music"));
-    }
-
-    #[test]
-    fn loadfile_arity_adapts_at_client_api_2_3_boundary() {
-        assert!(!loadfile_uses_index_arg((2 << 16) | 2));
-        assert!(!loadfile_uses_index_arg((1 << 16) | 109));
-        assert!(loadfile_uses_index_arg(MPV_API_LOADFILE_INDEX));
-        assert!(loadfile_uses_index_arg((2 << 16) | 5));
-    }
-
-    #[test]
-    fn candidate_discovery_never_references_deno_or_ytdlp() {
-        let candidates = candidate_library_paths(Some(Path::new("/tmp/Seaow/Music/bin")));
-        assert!(!candidates.is_empty());
-        for path in &candidates {
-            let s = path.to_string_lossy().to_ascii_lowercase();
-            assert!(!s.contains("deno"), "must never probe deno: {s}");
-            assert!(!s.contains("yt-dlp"), "must never probe yt-dlp: {s}");
-            assert!(s.contains("mpv"));
-        }
-    }
 
     #[test]
     fn diagnostic_scrubber_redacts_googlevideo_urls_and_video_ids() {

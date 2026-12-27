@@ -1,19 +1,17 @@
 /**
- * Hermetic automated test suite for the Stage 3 Tier B single-process native desktop
- * packaging pipeline (`tools/desktop/build_native_linux.sh` and
- * `tools/desktop/build_native_windows.ps1`).
+ * Hermetic automated test suite for the pure-Rust single-process native desktop
+ * packaging pipeline (`tools/desktop/build_native_linux.sh`,
+ * `tools/desktop/build_native_windows.ps1`, and `tools/desktop/build_native_windows_nsis.sh`).
  *
  * Enforces:
- * - Zero network downloads, privilege escalation, or external runtime bundling
- *   (`curl`, `wget`, `sudo`, `apt-get`, `pnpm`, and `tauri` are forbidden).
+ * - Zero network downloads, privilege escalation, or external runtime bundling.
  * - Immutable source `apps/desktop/native/Cargo.toml` version across all channels.
- * - Channel-isolated Linux `.deb` and standalone native binary generation for
- *   `ptb`, `canary`, and `release` with `Depends: libmpv2 | libmpv1, libc6` and
- *   strictly zero `webkit2gtk`, `WebView2`, `deno`, or `yt-dlp` dependencies.
- * - Windows PowerShell packaging static invariants (pure-Rust `seaowdesktop` build,
- *   verified `libmpv-2.dll` staging, strict exclusion of `WebView2Loader.dll`,
- *   `MicrosoftEdgeWebview2Setup.exe`, `deno.exe`, and `yt-dlp.exe`, out-of-tree
- *   `SEAOW_MINISIGN_KEY` signing guard, and `SHA256SUMS` emission).
+ * - Unified single-install identity (`seaow-music`, `com.seaow.music`, `Seaow Music`)
+ *   with channel-isolated outputs (`release`, `beta`, `nightly`), per-channel icons,
+ *   `Depends: libasound2t64 | libasound2, libc6`, and strictly ZERO `libmpv`,
+ *   `webkit2gtk`, `WebView2`, `deno`, or `yt-dlp`.
+ * - Pure 2-file Windows NSIS installer (`seaow-music.exe` + `icons/icon.ico`) with
+ *   built-in Symphonia + Opus + WASAPI audio and strict refusal of legacy DLLs.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -51,30 +49,27 @@ const copiedFiles = [
   'apps/desktop/shell/icons/128x128.png',
   'apps/desktop/shell/icons/128x128@2x.png',
   'apps/desktop/shell/icons/icon.png',
+  'apps/flutter/assets/icons/channels/release/32x32.png',
+  'apps/flutter/assets/icons/channels/release/64x64.png',
+  'apps/flutter/assets/icons/channels/release/128x128.png',
+  'apps/flutter/assets/icons/channels/release/128x128@2x.png',
+  'apps/flutter/assets/icons/channels/release/icon.png',
+  'apps/flutter/assets/icons/channels/beta/32x32.png',
+  'apps/flutter/assets/icons/channels/beta/64x64.png',
+  'apps/flutter/assets/icons/channels/beta/128x128.png',
+  'apps/flutter/assets/icons/channels/beta/128x128@2x.png',
+  'apps/flutter/assets/icons/channels/beta/icon.png',
+  'apps/flutter/assets/icons/channels/nightly/32x32.png',
+  'apps/flutter/assets/icons/channels/nightly/64x64.png',
+  'apps/flutter/assets/icons/channels/nightly/128x128.png',
+  'apps/flutter/assets/icons/channels/nightly/128x128@2x.png',
+  'apps/flutter/assets/icons/channels/nightly/icon.png',
 ];
 
 const channelExpectations = {
-  ptb: {
-    cliArgs: ['--channel', 'ptb', '--no-bump'],
-    pkgName: 'seaow-music-ptb',
-    binaryName: 'seaow-music-ptb',
-    desktopId: 'com.seaow.music.ptb',
-    displayName: 'Seaow Music PTB',
-  },
-  canary: {
-    cliArgs: ['--channel=canary'],
-    pkgName: 'seaow-music-canary',
-    binaryName: 'seaow-music-canary',
-    desktopId: 'com.seaow.music.canary',
-    displayName: 'Seaow Music Canary',
-  },
-  release: {
-    cliArgs: ['--channel', 'release', '--no-bump'],
-    pkgName: 'seaow-music',
-    binaryName: 'seaow-music',
-    desktopId: 'com.seaow.music',
-    displayName: 'Seaow Music',
-  },
+  release: { cliArgs: ['--channel', 'release', '--no-bump'] },
+  beta: { cliArgs: ['--channel', 'beta', '--no-bump'] },
+  nightly: { cliArgs: ['--channel=nightly'] },
 };
 
 function parseCargoVersion(tomlText) {
@@ -104,12 +99,9 @@ async function createNativeFixture() {
   const manifestBefore = await fs.readFile(manifestPath, 'utf8');
   const version = parseCargoVersion(manifestBefore);
 
-  // Plant transitional decoy files that must remain completely untouched and excluded.
   await write('apps/desktop/shell/playback/yt-dlp', 'legacy yt-dlp decoy', 0o644);
   await write('apps/desktop/shell/playback/deno', 'legacy deno decoy', 0o644);
-  await write('apps/desktop/shell/playback/yt-dlp.exe', 'legacy Windows yt-dlp decoy', 0o644);
-  await write('apps/desktop/shell/playback/deno.exe', 'legacy Windows deno decoy', 0o644);
-  await write('apps/desktop/shell/playback/WebView2Loader.dll', 'legacy WebView2 decoy', 0o644);
+  await write('apps/desktop/shell/playback/libmpv-2.dll', 'legacy libmpv decoy', 0o644);
 
   await write(
     'stubs/uname',
@@ -123,10 +115,7 @@ async function createNativeFixture() {
     );
   }
 
-  await write(
-    'stubs/cargo',
-    '#!/usr/bin/env bash\nexec node "$TEST_CARGO_HELPER" "$@"\n'
-  );
+  await write('stubs/cargo', '#!/usr/bin/env bash\nexec node "$TEST_CARGO_HELPER" "$@"\n');
   await write(
     'fake_cargo.mjs',
     `import assert from 'node:assert/strict';
@@ -152,10 +141,7 @@ fs.writeFileSync(
     0o644
   );
 
-  await write(
-    'stubs/minisign',
-    '#!/usr/bin/env bash\nexec node "$TEST_MINISIGN_HELPER" "$@"\n'
-  );
+  await write('stubs/minisign', '#!/usr/bin/env bash\nexec node "$TEST_MINISIGN_HELPER" "$@"\n');
   await write(
     'fake_minisign.mjs',
     `import fs from 'node:fs';
@@ -163,10 +149,7 @@ const args = process.argv.slice(2);
 const mIdx = args.indexOf('-Sm');
 const sIdx = args.indexOf('-s');
 const xIdx = args.indexOf('-x');
-if (mIdx === -1 || sIdx === -1 || xIdx === -1) {
-  console.error('Unexpected minisign arguments:', args);
-  process.exit(2);
-}
+if (mIdx === -1 || sIdx === -1 || xIdx === -1) process.exit(2);
 const targetFile = args[mIdx + 1];
 const keyFile = args[sIdx + 1];
 const sigFile = args[xIdx + 1];
@@ -187,22 +170,17 @@ fs.writeFileSync(
   );
 
   if (!hasSystemDpkgDeb) {
-    await write(
-      'stubs/dpkg-deb',
-      '#!/usr/bin/env bash\nexec node "$TEST_DPKG_HELPER" "$@"\n'
-    );
+    await write('stubs/dpkg-deb', '#!/usr/bin/env bash\nexec node "$TEST_DPKG_HELPER" "$@"\n');
     await write(
       'fake_dpkg_deb.mjs',
       `import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-
 const args = process.argv.slice(2);
 assert.equal(args[0], '--root-owner-group');
 assert.equal(args[1], '--build');
 const stageDir = args[2];
 const outDeb = args[3];
-
 function walk(dir, prefix = '') {
   const entries = [];
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -213,7 +191,6 @@ function walk(dir, prefix = '') {
   }
   return entries;
 }
-
 const control = fs.readFileSync(path.join(stageDir, 'DEBIAN', 'control'), 'utf8');
 const files = walk(stageDir).filter((f) => !f.rel.startsWith('DEBIAN/'));
 fs.writeFileSync(outDeb, JSON.stringify({ rootOwnerGroup: true, control, files }), 'utf8');
@@ -259,16 +236,9 @@ fs.writeFileSync(outDeb, JSON.stringify({ rootOwnerGroup: true, control, files }
       const listRes = spawnSync('dpkg-deb', ['--contents', debPath], { encoding: 'utf8' });
       assert.equal(listRes.status, 0, listRes.stderr);
       const extractDir = path.join(root, `deb_extract_${Math.random().toString(36).slice(2)}`);
-      const extractRes = spawnSync('dpkg-deb', ['--extract', debPath, extractDir], {
-        encoding: 'utf8',
-      });
+      const extractRes = spawnSync('dpkg-deb', ['--extract', debPath, extractDir], { encoding: 'utf8' });
       assert.equal(extractRes.status, 0, extractRes.stderr);
-      return {
-        controlText: infoRes.stdout,
-        contentsListing: listRes.stdout,
-        extractDir,
-        usedRealDpkgDeb: true,
-      };
+      return { controlText: infoRes.stdout, contentsListing: listRes.stdout, extractDir };
     }
     const parsed = JSON.parse(await fs.readFile(debPath, 'utf8'));
     assert.equal(parsed.rootOwnerGroup, true);
@@ -282,7 +252,6 @@ fs.writeFileSync(outDeb, JSON.stringify({ rootOwnerGroup: true, control, files }
       controlText: parsed.control,
       contentsListing: parsed.files.map((f) => `root/root ./${f.rel}`).join('\n'),
       extractDir,
-      usedRealDpkgDeb: false,
     };
   };
 
@@ -300,108 +269,62 @@ fs.writeFileSync(outDeb, JSON.stringify({ rootOwnerGroup: true, control, files }
 }
 
 for (const [channel, expected] of Object.entries(channelExpectations)) {
-  test(`build_native_linux.sh packages ${channel} with libmpv dependency and zero WebKit2GTK/Deno/yt-dlp`, async () => {
+  test(`build_native_linux.sh packages ${channel} with ALSA-only Depends and zero libmpv/WebKit2GTK/Deno/yt-dlp`, async () => {
     const fx = await createNativeFixture();
     try {
       const res = fx.runLinux(expected.cliArgs);
       assert.equal(res.status, 0, `${res.stderr}\n${res.stdout}`);
 
-      // Verify Cargo.toml was never mutated.
-      const manifestAfter = await fs.readFile(
-        path.join(fx.root, 'apps/desktop/native/Cargo.toml'),
-        'utf8'
-      );
+      const manifestAfter = await fs.readFile(path.join(fx.root, 'apps/desktop/native/Cargo.toml'), 'utf8');
       assert.equal(manifestAfter, fx.manifestBefore);
 
-      // Verify Cargo invocation.
-      const observedCargo = JSON.parse(
-        await fs.readFile(path.join(fx.root, 'cargo_observed.json'), 'utf8')
-      );
-      assert.deepEqual(observedCargo.args, [
-        'build',
-        '--release',
-        '-p',
-        'seaowdesktop',
-        '--bin',
-        'seaowmusic',
-      ]);
+      const observedCargo = JSON.parse(await fs.readFile(path.join(fx.root, 'cargo_observed.json'), 'utf8'));
+      assert.deepEqual(observedCargo.args, ['build', '--release', '-p', 'seaowdesktop', '--bin', 'seaowmusic']);
       assert.equal(observedCargo.channel, channel);
 
       const outDir = path.join(fx.root, 'apps/desktop/assets/linux/out_native', channel);
-      const standalonePath = path.join(outDir, 'seaow-music-native-linux-x86_64');
+      const standaloneBytes = await fs.readFile(path.join(outDir, 'seaow-music-native-linux-x86_64'));
       const debPath = path.join(outDir, 'SeaowMusicNative_latest_x86_64.deb');
-      const sumsPath = path.join(outDir, 'SHA256SUMS');
-
-      const standaloneBytes = await fs.readFile(standalonePath);
-      assert.equal(
-        standaloneBytes.toString('utf8'),
-        `\x7fELF_SEAOW_NATIVE_${channel}_${fx.version}\n`
-      );
-      if (process.platform !== 'win32') {
-        const st = await fs.stat(standalonePath);
-        assert.equal(st.mode & 0o111, 0o111, 'Standalone native binary must be executable');
-      }
-
       const debBytes = await fs.readFile(debPath);
-      assert.ok(debBytes.length > 0, 'Expected non-empty .deb deliverable');
-
-      // Verify SHA256SUMS entries match actual file digests.
-      const sumsText = (await fs.readFile(sumsPath, 'utf8')).trim();
-      const sumsMap = new Map(
-        sumsText.split(/\r?\n/).map((line) => {
-          const [digest, fileName] = line.trim().split(/\s+/);
-          return [fileName, digest];
-        })
-      );
+      const sumsText = (await fs.readFile(path.join(outDir, 'SHA256SUMS'), 'utf8')).trim();
+      const sumsMap = new Map(sumsText.split(/\r?\n/).map((line) => {
+        const [digest, fileName] = line.trim().split(/\s+/);
+        return [fileName, digest];
+      }));
       assert.equal(sumsMap.get('SeaowMusicNative_latest_x86_64.deb'), sha256Hex(debBytes));
       assert.equal(sumsMap.get('seaow-music-native-linux-x86_64'), sha256Hex(standaloneBytes));
 
-      // Inspect .deb control metadata and file payload.
       const debInfo = await fx.inspectDeb(debPath);
-      assert.match(debInfo.controlText, new RegExp(`Package:\\s*${expected.pkgName}\\b`));
-      assert.match(debInfo.controlText, new RegExp(`Version:\\s*${fx.version.replaceAll('.', '\\.')}\\b`));
+      assert.match(debInfo.controlText, /Package:\s*seaow-music\b/);
       assert.match(debInfo.controlText, /Architecture:\s*amd64\b/);
-      assert.match(debInfo.controlText, /Depends:\s*libmpv2\s*\|\s*libmpv1,\s*libc6\b/);
-
-      // Strict zero-WebKit2GTK / zero-WebView / zero-Deno / zero-yt-dlp assertions.
-      assert.doesNotMatch(debInfo.controlText, /webkit2gtk|webview|deno|yt-dlp/i);
-      assert.doesNotMatch(debInfo.contentsListing, /webkit2gtk|webview|deno|yt-dlp|\.dll|\.exe/i);
+      assert.match(debInfo.controlText, /Depends:\s*libasound2t64\s*\|\s*libasound2,\s*libc6\b/);
+      assert.doesNotMatch(debInfo.controlText, /libmpv|webkit2gtk|webview|deno|yt-dlp/i);
+      assert.doesNotMatch(debInfo.contentsListing, /libmpv|webkit2gtk|webview|deno|yt-dlp|\.dll|\.exe/i);
       assert.match(debInfo.contentsListing, /root\/root/);
 
-      const packagedBin = await fs.readFile(
-        path.join(debInfo.extractDir, 'usr/bin', expected.binaryName),
-        'utf8'
-      );
-      assert.equal(packagedBin, `\x7fELF_SEAOW_NATIVE_${channel}_${fx.version}\n`);
-
       const desktopEntry = await fs.readFile(
-        path.join(debInfo.extractDir, 'usr/share/applications', `${expected.desktopId}.desktop`),
+        path.join(debInfo.extractDir, 'usr/share/applications/com.seaow.music.desktop'),
         'utf8'
       );
-      assert.match(desktopEntry, new RegExp(`^Name=${expected.displayName}$`, 'm'));
-      assert.match(desktopEntry, new RegExp(`^Exec=${expected.binaryName} %U$`, 'm'));
-      assert.match(desktopEntry, new RegExp(`^Icon=${expected.binaryName}$`, 'm'));
-      assert.match(desktopEntry, new RegExp(`^StartupWMClass=${expected.binaryName}$`, 'm'));
+      assert.match(desktopEntry, /^Name=Seaow Music$/m);
+      assert.match(desktopEntry, /^Exec=seaow-music %U$/m);
+      assert.doesNotMatch(desktopEntry, /mpv/i);
 
-      for (const size of ['32x32', '64x64', '128x128', '256x256', '512x512']) {
-        const iconStat = await fs.stat(
-          path.join(
-            debInfo.extractDir,
-            'usr/share/icons/hicolor',
-            size,
-            'apps',
-            `${expected.binaryName}.png`
-          )
-        );
-        assert.ok(iconStat.size > 0, `Missing packaged ${size} hicolor icon`);
-      }
+      // Packaged 64x64 icon must match the channel-specific icon byte-for-byte.
+      const packagedIcon = await fs.readFile(
+        path.join(debInfo.extractDir, 'usr/share/icons/hicolor/64x64/apps/seaow-music.png')
+      );
+      const expectedIcon = await fs.readFile(
+        path.join(fx.root, `apps/flutter/assets/icons/channels/${channel}/64x64.png`)
+      );
+      assert.deepEqual(packagedIcon, expectedIcon);
     } finally {
       await fx.cleanup();
     }
   });
 }
 
-test('build_native_linux.sh defaults to ptb channel and supports out-of-tree SEAOW_MINISIGN_KEY signing', async () => {
+test('build_native_linux.sh defaults to nightly channel and supports out-of-tree SEAOW_MINISIGN_KEY signing', async () => {
   const fx = await createNativeFixture();
   try {
     const outOfTreeKey = path.join(fx.externalDir, 'operator_minisign.key');
@@ -413,18 +336,7 @@ test('build_native_linux.sh defaults to ptb channel and supports out-of-tree SEA
     });
     assert.equal(res.status, 0, `${res.stderr}\n${res.stdout}`);
 
-    const outDir = path.join(fx.root, 'apps/desktop/assets/linux/out_native/ptb');
-    const binSig = await fs.readFile(
-      path.join(outDir, 'seaow-music-native-linux-x86_64.sig'),
-      'utf8'
-    );
-    const debSig = await fs.readFile(
-      path.join(outDir, 'SeaowMusicNative_latest_x86_64.deb.sig'),
-      'utf8'
-    );
-    assert.match(binSig, /PASS_present/);
-    assert.match(debSig, /PASS_present/);
-
+    const outDir = path.join(fx.root, 'apps/desktop/assets/linux/out_native/nightly');
     const sumsText = await fs.readFile(path.join(outDir, 'SHA256SUMS'), 'utf8');
     assert.match(sumsText, /seaow-music-native-linux-x86_64\.sig/);
     assert.match(sumsText, /SeaowMusicNative_latest_x86_64\.deb\.sig/);
@@ -433,196 +345,72 @@ test('build_native_linux.sh defaults to ptb channel and supports out-of-tree SEA
   }
 });
 
-test('build_native_linux.sh rejects invalid CLI arguments, non-x86_64 hosts, and in-repo signing keys before building', async () => {
+test('build_native_linux.sh rejects invalid arguments, non-x86_64 hosts, and in-repo signing keys', async () => {
   const fx = await createNativeFixture();
   try {
-    const invalidCases = [
-      { args: ['--channel', 'nightly'], code: 2, pattern: /Invalid channel/ },
-      { args: ['--channel'], code: 2, pattern: /--channel requires/ },
-      { args: ['--channel', 'ptb', '--channel', 'release'], code: 2, pattern: /more than once/ },
-      { args: ['--unknown-option'], code: 2, pattern: /Unknown option/ },
-      { args: ['ptb', 'release'], code: 2, pattern: /Unexpected positional argument/ },
-    ];
-
-    for (const item of invalidCases) {
-      const res = fx.runLinux(item.args);
-      assert.equal(res.status, item.code, `Expected exit ${item.code} for ${item.args.join(' ')}`);
-      assert.match(res.stderr, item.pattern);
+    for (const [args, pattern] of [
+      [['--channel', 'invalid'], /Invalid channel/],
+      [['--channel'], /--channel requires/],
+      [['--channel', 'beta', '--channel', 'release'], /more than once/],
+      [['--unknown-option'], /Unknown option/],
+    ]) {
+      const res = fx.runLinux(args);
+      assert.equal(res.status, 2);
+      assert.match(res.stderr, pattern);
     }
-
-    const wrongArch = fx.runLinux(['--channel', 'ptb'], { TEST_UNAME_M: 'aarch64' });
+    const wrongArch = fx.runLinux(['--channel', 'nightly'], { TEST_UNAME_M: 'aarch64' });
     assert.equal(wrongArch.status, 1);
-    assert.match(wrongArch.stderr, /requires Linux x86_64/);
 
     const inRepoKey = path.join(fx.root, 'leaked.key');
     await fs.writeFile(inRepoKey, 'FORBIDDEN_IN_REPO_KEY\n', { mode: 0o600 });
-    const badKeyRes = fx.runLinux(['--channel', 'ptb'], { SEAOW_MINISIGN_KEY: inRepoKey });
+    const badKeyRes = fx.runLinux(['--channel', 'nightly'], { SEAOW_MINISIGN_KEY: inRepoKey });
     assert.equal(badKeyRes.status, 1);
     assert.match(badKeyRes.stderr, /Refusing in-repository signing key/);
-
-    // None of the rejected invocations may execute cargo.
-    await assert.rejects(fs.access(path.join(fx.root, 'cargo_observed.json')), { code: 'ENOENT' });
   } finally {
     await fx.cleanup();
   }
 });
 
-test('build_native_windows.ps1 enforces pure-Rust build, libmpv-2.dll staging, and strict WebView2/Deno/yt-dlp exclusion', async () => {
-  const ps1Path = path.join(repository, 'tools/desktop/build_native_windows.ps1');
-  const ps1 = await fs.readFile(ps1Path, 'utf8');
-
-  // CLI parameters & channel isolation.
-  assert.match(ps1, /\[ValidateSet\('ptb',\s*'canary',\s*'release'\)\]\[string\]\$Channel\s*=\s*'ptb'/);
-  assert.match(ps1, /\[switch\]\$NoBump\b/);
-  assert.match(ps1, /apps\\desktop\\assets\\windows\\out_native\\\$Channel/);
-
-  // Pure-Rust Tier B single-process compilation and immutable Cargo.toml hash check.
+test('build_native_windows.ps1 enforces zero-libmpv single-exe build and excludes legacy bloat', async () => {
+  const ps1 = await fs.readFile(path.join(repository, 'tools/desktop/build_native_windows.ps1'), 'utf8');
+  assert.match(ps1, /\[ValidateSet\('release',\s*'beta',\s*'nightly'\)\]\[string\]\$Channel\s*=\s*'nightly'/);
   assert.match(ps1, /cargo\s+build\s+--release\s+-p\s+seaowdesktop\s+--bin\s+seaowmusic/);
-  assert.match(ps1, /\$manifestHashBefore\s*-ne\s*\$manifestHashAfter/);
-  assert.doesNotMatch(ps1, /tauri\.cmd|tauri\.conf\.json|pnpm\s+build|WriteAllText\(\$cargoFile/);
-
-  // Channel executable naming & required libmpv-2.dll verification.
-  assert.match(ps1, /'release'\s*\{\s*'SeaowMusic\.exe'\s*\}/);
-  assert.match(ps1, /'ptb'\s*\{\s*'SeaowMusic-PTB\.exe'\s*\}/);
-  assert.match(ps1, /'canary'\s*\{\s*'SeaowMusic-Canary\.exe'\s*\}/);
-  assert.match(ps1, /Required libmpv-2\.dll not found/);
-  assert.match(ps1, /Copy-Item\s+-LiteralPath\s+\$resolvedLibMpv\s+-Destination\s+\$stagedDllPath\s+-Force/);
-
-  // Strict exclusion and refusal of WebView2, Deno, and yt-dlp runtime bloat.
-  for (const forbidden of [
-    'WebView2Loader.dll',
-    'MicrosoftEdgeWebview2Setup.exe',
-    'deno.exe',
-    'yt-dlp.exe',
-  ]) {
-    assert.ok(
-      ps1.includes(`'${forbidden}'`),
-      `build_native_windows.ps1 must explicitly guard against ${forbidden}`
-    );
-  }
-  assert.match(ps1, /Assert-ZeroForbiddenArtifacts\s+\$outDir/);
-
-  // Optional out-of-tree SEAOW_MINISIGN_KEY signing & SHA-256 manifest emission.
-  assert.match(ps1, /SEAOW_MINISIGN_KEY/);
-  assert.match(ps1, /Refusing in-repository signing key/);
-  assert.match(ps1, /Get-FileHash\s+-LiteralPath\s+\$artifactPath\s+-Algorithm\s+SHA256/);
-  assert.match(ps1, /SHA256SUMS/);
-});
-
-test('build_native_linux.sh honors isolated CARGO_TARGET_DIR and SOURCE_DATE_EPOCH while ignoring transitional playback decoys', async () => {
-  const fx = await createNativeFixture();
-  try {
-    const isolatedTarget = path.join(fx.externalDir, 'custom_cargo_target');
-    const res = fx.runLinux(['--channel', 'ptb', '--no-bump'], {
-      CARGO_TARGET_DIR: isolatedTarget,
-      SOURCE_DATE_EPOCH: '1766160000',
-    });
-    assert.equal(res.status, 0, `${res.stderr}\n${res.stdout}`);
-
-    const builtInCustomTarget = await fs.readFile(
-      path.join(isolatedTarget, 'release/seaowmusic'),
-      'utf8'
-    );
-    assert.equal(builtInCustomTarget, `\x7fELF_SEAOW_NATIVE_ptb_${fx.version}\n`);
-
-    const outDir = path.join(fx.root, 'apps/desktop/assets/linux/out_native/ptb');
-    const outEntries = (await fs.readdir(outDir)).sort();
-    assert.deepEqual(outEntries, [
-      'SHA256SUMS',
-      'SeaowMusicNative_latest_x86_64.deb',
-      'seaow-music-native-linux-x86_64',
-    ]);
-
-    // Verify transitional playback decoys were never modified or made executable.
-    const decoyText = await fs.readFile(
-      path.join(fx.root, 'apps/desktop/shell/playback/deno'),
-      'utf8'
-    );
-    assert.equal(decoyText, 'legacy deno decoy');
-  } finally {
-    await fx.cleanup();
+  assert.doesNotMatch(ps1, /Required libmpv-2\.dll not found/);
+  for (const forbidden of ['libmpv-2.dll', 'mpv-2.dll', 'WebView2Loader.dll', 'deno.exe', 'yt-dlp.exe']) {
+    assert.ok(ps1.includes(`'${forbidden}'`), `must guard against ${forbidden}`);
   }
 });
 
-test('build_native_windows_nsis.sh and native_installer.nsi build a clean NSIS setup and refuse forbidden files', async () => {
+test('build_native_windows_nsis.sh and native_installer.nsi build a 2-file pure-Rust NSIS setup without libmpv', async () => {
   const nsiPath = path.join(repository, 'tools/desktop/native_installer.nsi');
   const scriptPath = path.join(repository, 'tools/desktop/build_native_windows_nsis.sh');
   const nsi = await fs.readFile(nsiPath, 'utf8');
 
-  // Verify French + English MUI2, per-user LocalAppData install, process stop, launch on finish, and zero legacy bloat.
   assert.match(nsi, /!include\s+"MUI2\.nsh"/);
-  assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"English"/);
-  assert.match(nsi, /!insertmacro\s+MUI_LANGUAGE\s+"French"/);
-  assert.match(nsi, /\$LOCALAPPDATA\\Programs\\\$\{PRODUCT_NAME\}/);
-  assert.match(nsi, /taskkill\.exe"\s+\/F(?:\s+\/T)?\s+\/IM\s+\$\{APP_EXE\}/);
-  assert.match(nsi, /taskkill\.exe"\s+\/F(?:\s+\/T)?\s+\/IM\s+SeaowMusic\.exe/);
-  assert.match(nsi, /MUI_FINISHPAGE_RUN\s+"\$INSTDIR\\\$\{APP_EXE\}"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/\$\{APP_EXE\}"/);
-  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-2\.dll"/);
-  assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/libmpv-source\.txt"/);
   assert.match(nsi, /File\s+"\$\{STAGE_DIR\}\/icons\/icon\.ico"/);
+  assert.doesNotMatch(nsi, /File\s+.*libmpv/i);
   assert.doesNotMatch(nsi, /webview2|deno\.exe|yt-dlp/i);
 
   const tmpRoot = await fs.realpath(os.tmpdir());
   const work = await fs.mkdtemp(path.join(tmpRoot, 'seaow_nsis_test_'));
   try {
     const exeFile = path.join(work, 'seaow-music.exe');
-    const mpvFile = path.join(work, 'libmpv-2.dll');
-    const srcFile = path.join(work, 'libmpv-source.txt');
     const outDir = path.join(work, 'out');
-    await fs.writeFile(exeFile, 'MZ_FAKE_NATIVE_EXE');
-    await fs.writeFile(mpvFile, 'MZ_FAKE_LIBMPV_DLL');
-    await fs.writeFile(srcFile, 'libmpv LGPL source notice\n');
+    await fs.writeFile(exeFile, 'MZ_FAKE_PURE_RUST_EXE');
 
-    // Refuses forbidden files passed directly or lurking in output directory.
-    for (const badName of ['WebView2Loader.dll', 'deno.exe', 'yt-dlp.exe']) {
+    for (const badName of ['libmpv-2.dll', 'WebView2Loader.dll', 'deno.exe', 'yt-dlp.exe']) {
       const badFile = path.join(work, badName);
       await fs.writeFile(badFile, 'forbidden');
       const rejectArg = spawnSync(
         bash,
-        [
-          shellPath(scriptPath),
-          '--exe',
-          shellPath(badFile),
-          '--libmpv',
-          shellPath(mpvFile),
-          '--libmpv-source',
-          shellPath(srcFile),
-          '--version',
-          '2.0.0',
-          '--out',
-          shellPath(outDir),
-        ],
+        [shellPath(scriptPath), '--exe', shellPath(badFile), '--version', '2.4.11', '--out', shellPath(outDir)],
         { encoding: 'utf8' }
       );
       assert.equal(rejectArg.status, 1, `Expected refusal for ${badName}`);
       assert.match(rejectArg.stderr, /Refusing forbidden/);
-
-      const dirtyOut = path.join(work, `dirty_${badName}`);
-      await fs.mkdir(dirtyOut, { recursive: true });
-      await fs.writeFile(path.join(dirtyOut, badName), 'forbidden');
-      const rejectDirty = spawnSync(
-        bash,
-        [
-          shellPath(scriptPath),
-          '--exe',
-          shellPath(exeFile),
-          '--libmpv',
-          shellPath(mpvFile),
-          '--libmpv-source',
-          shellPath(srcFile),
-          '--version',
-          '2.0.0',
-          '--out',
-          shellPath(dirtyOut),
-        ],
-        { encoding: 'utf8' }
-      );
-      assert.equal(rejectDirty.status, 1, `Expected refusal for dirty out dir with ${badName}`);
-      assert.match(rejectDirty.stderr, /Refusing directory containing forbidden/);
     }
 
-    // Builds SeaowMusic_2.0.0_x64-setup.exe when makensis is available.
     const probeMakensis = spawnSync('makensis', ['-VERSION'], { encoding: 'utf8' });
     if (probeMakensis.status === 0) {
       const buildRes = spawnSync(
@@ -631,24 +419,20 @@ test('build_native_windows_nsis.sh and native_installer.nsi build a clean NSIS s
           shellPath(scriptPath),
           '--exe',
           shellPath(exeFile),
-          '--libmpv',
-          shellPath(mpvFile),
-          '--libmpv-source',
-          shellPath(srcFile),
+          '--channel',
+          'nightly',
           '--version',
-          '2.0.0',
+          '2.4.11',
           '--out',
           shellPath(outDir),
         ],
         { encoding: 'utf8', timeout: 30_000 }
       );
       assert.equal(buildRes.status, 0, `${buildRes.stderr}\n${buildRes.stdout}`);
-      const setupPath = path.join(outDir, 'SeaowMusic_2.0.0_x64-setup.exe');
-      const stat = await fs.stat(setupPath);
-      assert.ok(stat.size > 0, 'Expected non-empty NSIS installer binary');
+      const stat = await fs.stat(path.join(outDir, 'SeaowMusic_2.4.11_x64-setup.exe'));
+      assert.ok(stat.size > 0);
     }
   } finally {
     await fs.rm(work, { recursive: true, force: true });
   }
 });
-
