@@ -9,7 +9,9 @@ import androidx.media3.common.util.UnstableApi
 import com.seaow.music.AndroidMediaDispatch
 import com.seaow.music.AndroidStoragePaths
 import com.seaow.music.AndroidUpdateController
+import com.seaow.music.AndroidUpdateManifest
 import com.seaow.music.AuthFlowResult
+import com.seaow.music.BuildConfig
 import com.seaow.music.SeaowMediaService
 import com.seaow.music.UpdateUiState
 import com.seaow.music.bridge.FfiHomeShelf
@@ -137,6 +139,13 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
             ?: if (Locale.getDefault().language.lowercase(Locale.ROOT) == "en") "en" else "fr"
     )
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
+    private val _updateChannel = MutableStateFlow(
+        AndroidUpdateManifest.normalizeChannel(
+            appPrefs.getString("update_channel", null) ?: BuildConfig.SEAOW_CHANNEL
+        )
+    )
+    val updateChannel: StateFlow<String> = _updateChannel.asStateFlow()
 
     private val _activeTrackHasVideoClip = MutableStateFlow(false)
     val activeTrackHasVideoClip: StateFlow<Boolean> = _activeTrackHasVideoClip.asStateFlow()
@@ -321,7 +330,23 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectHomeMood(mood: String) { _homeState.update { it.copy(selectedMood = mood) } }
+    fun selectHomeMood(mood: String) {
+        _homeState.update { it.copy(selectedMood = mood) }
+        if (mood == "Nouveautés") {
+            viewModelScope.launch {
+                val res = withContext(Dispatchers.IO) { runCatching { SeaowRuntimeJson.parsePageJson(runtime.browseJson("new", appLang)) } }
+                res.onSuccess { page ->
+                    val shelves = buildList {
+                        if (page.tracks.isNotEmpty()) add(FfiHomeShelf(page.header?.title?.ifBlank { "Nouveautés" } ?: "Nouveautés", page.tracks))
+                        addAll(page.shelves)
+                    }
+                    if (shelves.isNotEmpty() && _homeState.value.selectedMood == "Nouveautés") _homeState.update { it.copy(shelves = shelves) }
+                }
+            }
+        } else if (mood == "Pour vous") {
+            refreshHome()
+        }
+    }
 
     fun refreshExplore(section: String) {
         viewModelScope.launch {
@@ -549,7 +574,14 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         if (autoUpdateChecked) return
         autoUpdateChecked = true
         if (!updateController.distributionDecision().allowsDirectApkSideload) return
-        updateController.checkForUpdates(versionName, versionCode)
+        updateController.checkForUpdates(versionName, versionCode, _updateChannel.value)
+    }
+
+    fun selectUpdateChannel(channel: String, versionName: String, versionCode: Long) {
+        val normalized = AndroidUpdateManifest.normalizeChannel(channel)
+        _updateChannel.value = normalized
+        appPrefs.edit().putString("update_channel", normalized).apply()
+        updateController.checkForUpdates(versionName, versionCode, normalized)
     }
 
     fun refreshLastFmStatus() {
@@ -603,7 +635,8 @@ class SeaowAppViewModel(application: Application) : AndroidViewModel(application
         appPrefs.edit().putString("theme_mode", mode.id).apply()
     }
 
-    fun checkForAppUpdates(versionName: String, versionCode: Long) = updateController.checkForUpdates(versionName, versionCode)
+    fun checkForAppUpdates(versionName: String, versionCode: Long) =
+        updateController.checkForUpdates(versionName, versionCode, _updateChannel.value)
     fun downloadAvailableUpdate() = updateController.downloadAvailableUpdate()
     fun installPreparedUpdate() = updateController.installPrepared()
     fun cancelUpdate() = updateController.cancel()

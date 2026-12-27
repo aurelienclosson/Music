@@ -125,6 +125,7 @@ fun SeaowMobileShell(
     val activeTrackHasVideoClip by viewModel.activeTrackHasVideoClip.collectAsState()
     val sleepTimer by viewModel.sleepTimer.collectAsState()
     val appLanguage by viewModel.appLanguage.collectAsState()
+    val updateChannel by viewModel.updateChannel.collectAsState()
     val lastFmState by viewModel.lastFmState.collectAsState()
     val tasteResetDone by viewModel.tasteResetDone.collectAsState()
     val connectState by viewModel.connectCoordinator.state.collectAsState()
@@ -252,6 +253,7 @@ fun SeaowMobileShell(
                 downloadedCollectionIds = offlineSnap.downloadedCollectionIds,
                 currentTrackId = snapshot.currentTrack?.id,
                 isPlaying = snapshot.playing,
+                activeChannel = updateChannel,
                 onSelectMood = { viewModel.selectHomeMood(it) },
                 onRefresh = { viewModel.refreshHome() },
                 onOpenSearch = { activeTab = SeaowMobileTab.EXPLORE },
@@ -398,11 +400,15 @@ fun SeaowMobileShell(
                 offlineTrackCount = offlineSnap.tracks.size,
                 offlineTotalBytes = offlineSnap.totalBytes,
                 appVersionName = appVersionName,
+                updateChannel = updateChannel,
                 updateState = updateState,
                 lastFmState = lastFmState,
                 tasteResetDone = tasteResetDone,
                 onSelectLanguage = { viewModel.selectLanguage(it) },
                 onSelectThemeMode = { viewModel.selectThemeMode(it) },
+                onSelectUpdateChannel = { ch ->
+                    viewModel.selectUpdateChannel(ch, appVersionName, appVersionCode)
+                },
                 onSelectEqPreset = { preset: FfiEqPresetId -> controller.applyEqPreset(preset) },
                 onChangeEqBandGain = { idx, db -> controller.setEqBandGain(idx, db) },
                 onToggleNormalization = { controller.setLoudnessNormalization(it) },

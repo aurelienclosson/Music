@@ -88,36 +88,45 @@ class AndroidArtworkPolicyTest {
         assertEquals(1, AndroidArtworkPolicy.computeInSampleSize(0, -1))
     }
 
-    @Test fun upgradeCoverUrlHiResUpgradesGoogleUserContentAndGgphtThumbnailsTo1080p() {
+    @Test fun coilMemoryAndDiskCachesAndCanonicalFifeDimensionsAreTightlyBounded() {
+        assertEquals(256, AndroidArtworkPolicy.LIST_ARTWORK_DIMENSION)
+        assertEquals(544, AndroidArtworkPolicy.HERO_ARTWORK_DIMENSION)
+        assertEquals(544, AndroidArtworkPolicy.HIRES_ARTWORK_DIMENSION)
+        assertEquals(12L * 1024 * 1024, AndroidArtworkPolicy.COIL_MEMORY_CACHE_MAX_BYTES)
+        assertEquals(48L * 1024 * 1024, AndroidArtworkPolicy.COIL_DISK_CACHE_MAX_BYTES)
+    }
+
+    @Test fun upgradeCoverUrlHiResUpgradesGoogleUserContentAndGgphtThumbnailsToCanonicalFife544() {
         assertEquals(
-            "https://lh3.googleusercontent.com/a-/ALV-UjX123=w1080-h1080-l92-rj",
+            "https://lh3.googleusercontent.com/a-/ALV-UjX123=w544-h544-l90-rj",
             AndroidArtworkPolicy.upgradeCoverUrlHiRes(
                 "https://lh3.googleusercontent.com/a-/ALV-UjX123=w120-h120-l90-rj"
             )
         )
         assertEquals(
-            "https://lh3.googleusercontent.com/cover=w1080-h1080-l92-rj",
+            "https://lh3.googleusercontent.com/cover=w256-h256-l90-rj",
             AndroidArtworkPolicy.upgradeCoverUrlHiRes(
-                "https://lh3.googleusercontent.com/cover=w544-h544-p-l90-rj"
+                "https://lh3.googleusercontent.com/cover=w544-h544-p-l90-rj",
+                targetPx = AndroidArtworkPolicy.LIST_ARTWORK_DIMENSION
             )
         )
         assertEquals(
-            "https://yt3.ggpht.com/ytc/AIdro_k=w1080-h1080-l92-rj",
+            "https://yt3.ggpht.com/ytc/AIdro_k=w544-h544-l90-rj",
             AndroidArtworkPolicy.upgradeCoverUrlHiRes(
                 "https://yt3.ggpht.com/ytc/AIdro_k=s176-c-k-c0x00ffffff-no-rj-mo"
             )
         )
         assertEquals(
-            "https://lh3.googleusercontent.com/rawAssetIdWithoutParams=w1080-h1080-l92-rj",
+            "https://lh3.googleusercontent.com/rawAssetIdWithoutParams=w544-h544-l90-rj",
             AndroidArtworkPolicy.upgradeCoverUrlHiRes(
                 "https://lh3.googleusercontent.com/rawAssetIdWithoutParams"
             )
         )
         assertEquals(
-            "https://lh3.googleusercontent.com/cover%20art=w1200-h1200-l92-rj?x=%2f",
+            "https://lh3.googleusercontent.com/cover%20art=w544-h544-l90-rj?x=%2f",
             AndroidArtworkPolicy.upgradeCoverUrlHiRes(
                 "https://lh3.googleusercontent.com/cover%20art=w60-h60?x=%2f",
-                targetPx = 1200
+                targetPx = 544
             )
         )
         assertTrue(

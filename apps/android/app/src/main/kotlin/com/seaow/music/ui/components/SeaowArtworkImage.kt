@@ -60,10 +60,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Upgrades `googleusercontent.com`, `ggpht.com`, and `ytimg.com` artwork URLs to crisp Retina HD
- * (`=w1080-h1080-l92-rj` by default), matching 22h `hiResCover` in `catalog.ts`.
+ * Upgrades `googleusercontent.com`, `ggpht.com`, and `ytimg.com` artwork URLs to canonical FIFE
+ * sizing (`=w544-h544-l90-rj` by default for heroes/now-playing, `256` for list/card thumbnails).
  */
-fun upgradeCoverUrlHiRes(url: String?, targetPx: Int = 1080): String? =
+fun upgradeCoverUrlHiRes(url: String?, targetPx: Int = AndroidArtworkPolicy.HERO_ARTWORK_DIMENSION): String? =
     AndroidArtworkPolicy.upgradeCoverUrlHiRes(url, targetPx)
 
 /**
@@ -133,7 +133,7 @@ fun rememberAdaptiveNowPlayingPalette(
             runCatching {
                 val loader = SeaowImageLoader.get(context)
                 val req = ImageRequest.Builder(context)
-                    .data(SeaoCoverRequest(coverUrl, targetPx = 512))
+                    .data(SeaoCoverRequest(coverUrl, targetPx = AndroidArtworkPolicy.LIST_ARTWORK_DIMENSION))
                     .size(96, 96)
                     .allowHardware(false)
                     .build()
@@ -326,6 +326,7 @@ fun SeaowArtworkImage(
             val request = remember(coverUrl, effectivePx, context) {
                 ImageRequest.Builder(context)
                     .data(SeaoCoverRequest(url = coverUrl, targetPx = effectivePx))
+                    .apply { if (effectivePx > 0) size(effectivePx, effectivePx) }
                     .crossfade(true)
                     .build()
             }
@@ -388,7 +389,7 @@ fun SeaowCatalogCoverTile(
                 hue = hue,
                 contentDescription = title,
                 cornerRadiusDp = coverCornerDp,
-                targetPx = AndroidArtworkPolicy.HIRES_ARTWORK_DIMENSION,
+                targetPx = AndroidArtworkPolicy.LIST_ARTWORK_DIMENSION,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -446,23 +447,61 @@ fun SeaowCatalogCoverTile(
     }
 }
 
+/** Channel-specific color triad for [SeaowEmblem] (`release`, `beta`, `nightly`). */
+data class SeaowEmblemColors(
+    val container: Color,
+    val primaryBar: Color,
+    val outerBar: Color
+)
+
+/**
+ * Resolves channel-specific emblem colors:
+ * - `release`: **Espresso Dark** (warm coffee ground + terracotta/caramel waveform)
+ * - `beta`: **Crema Light** (warm ivory container + deep roasted espresso bars)
+ * - `nightly`: **Cold Brew Midnight** (deep indigo-slate `#111622` + cool ice `#8FB8FF` center bar)
+ */
+fun seaowEmblemColorsForChannel(channel: String): SeaowEmblemColors = when (channel.trim().lowercase()) {
+    "beta" -> SeaowEmblemColors(
+        container = Color(0xFFF6ECE2),
+        primaryBar = Color(0xFFB55D2B),
+        outerBar = Color(0xFF2B211C)
+    )
+    "nightly" -> SeaowEmblemColors(
+        container = Color(0xFF111622),
+        primaryBar = Color(0xFF8FB8FF),
+        outerBar = Color(0xFFE6EEFF)
+    )
+    else -> SeaowEmblemColors(
+        container = Color(0xFF1E1714),
+        primaryBar = Color(0xFFE39B6D),
+        outerBar = Color(0xFFF5EAE0)
+    )
+}
+
 /**
  * Warm **Espresso Waveform Emblem** (`primary` center bar + `onSurface` outer bars).
  * Icon-only branding (zero `"Seaow"` / `"Seaow Music"` text in main chrome).
+ * When [channel] is provided, renders the channel's signature palette (`release`/`beta`/`nightly`).
  */
 @Composable
 fun SeaowEmblem(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
+    channel: String? = null,
     primaryBarColor: Color = MaterialTheme.colorScheme.primary,
     outerBarColor: Color = MaterialTheme.colorScheme.onSurface,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
 ) {
+    val resolved = channel?.let(::seaowEmblemColorsForChannel)
+    val effectiveContainer = resolved?.container ?: containerColor
+    val effectivePrimary = resolved?.primaryBar ?: primaryBarColor
+    val effectiveOuter = resolved?.outerBar ?: outerBarColor
+
     Canvas(modifier = modifier.size(size)) {
         val s = this.size.minDimension / 24f
-        if (containerColor.alpha > 0.001f) {
+        if (effectiveContainer.alpha > 0.001f) {
             drawRoundRect(
-                color = containerColor,
+                color = effectiveContainer,
                 topLeft = Offset(1f * s, 1f * s),
                 size = Size(22f * s, 22f * s),
                 cornerRadius = CornerRadius(7f * s, 7f * s)
@@ -482,7 +521,7 @@ fun SeaowEmblem(
             val h = heightUnits * s
             val isCenter = index == 2
             drawRoundRect(
-                color = if (isCenter) primaryBarColor else outerBarColor,
+                color = if (isCenter) effectivePrimary else effectiveOuter,
                 topLeft = Offset(cx * s - barWidth / 2f, centerY - h / 2f),
                 size = Size(barWidth, h),
                 cornerRadius = barRadius

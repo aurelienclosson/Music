@@ -7,7 +7,11 @@ import java.util.Locale
 internal object AndroidArtworkPolicy {
     const val MAX_ARTWORK_BYTES = 4 * 1024 * 1024
     const val MAX_ARTWORK_DIMENSION = 512
-    const val HIRES_ARTWORK_DIMENSION = 1080
+    const val LIST_ARTWORK_DIMENSION = 256
+    const val HERO_ARTWORK_DIMENSION = 544
+    const val HIRES_ARTWORK_DIMENSION = HERO_ARTWORK_DIMENSION
+    const val COIL_MEMORY_CACHE_MAX_BYTES = 12L * 1024 * 1024
+    const val COIL_DISK_CACHE_MAX_BYTES = 48L * 1024 * 1024
 
     private val cdnDomains = listOf("googleusercontent.com", "ytimg.com", "ggpht.com")
     // stream_proxy.rs creates a 64-character lowercase hex CSPRNG token; offline.rs uses 12 SHA-256 bytes (24 hex chars).
@@ -51,7 +55,7 @@ internal object AndroidArtworkPolicy {
                 host == "ggpht.com" ||
                 host.endsWith(".ggpht.com")
             if (isGoogleCdn) {
-                val suffix = "=w$dim-h$dim-l92-rj"
+                val suffix = "=w$dim-h$dim-l90-rj"
                 val updatedPath = when {
                     googleSizeSuffixRegex.containsMatchIn(rawPath) ->
                         googleSizeSuffixRegex.replace(rawPath, suffix)

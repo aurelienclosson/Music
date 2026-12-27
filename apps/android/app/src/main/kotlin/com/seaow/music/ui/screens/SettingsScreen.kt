@@ -89,11 +89,13 @@ fun SettingsScreen(
     offlineTrackCount: Int,
     offlineTotalBytes: Long,
     appVersionName: String,
+    updateChannel: String,
     updateState: UpdateUiState,
     lastFmState: LastFmUiState,
     tasteResetDone: Boolean,
     onSelectLanguage: (String) -> Unit,
     onSelectThemeMode: (SeaowThemeMode) -> Unit,
+    onSelectUpdateChannel: (String) -> Unit,
     onSelectEqPreset: (FfiEqPresetId) -> Unit,
     onChangeEqBandGain: (Int, Double) -> Unit,
     onToggleNormalization: (Boolean) -> Unit,
@@ -536,97 +538,17 @@ fun SettingsScreen(
             }
 
             // 5. About & Updates (sole surface displaying "Seaow Music")
-            SettingsCardSection(eyebrow = if (isEn) "ABOUT" else "À PROPOS") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Seaow Music",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Version $appVersionName",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant
-                    )
-
-                    if (!updateState.isStoreManaged) {
-                        if (updateState.stage in setOf("preparing", "downloading", "installing")) {
-                            LinearProgressIndicator(
-                                progress = { updateState.percent / 100f },
-                                color = colorScheme.primary,
-                                trackColor = colorScheme.surfaceContainerHighest,
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
-                            )
-                            Text(
-                                text = when (updateState.stage) {
-                                    "installing" -> if (isEn) "Installing… ${updateState.percent}%" else "Installation… ${updateState.percent}%"
-                                    else -> if (isEn) "Downloading… ${updateState.percent}%" else "Téléchargement… ${updateState.percent}%"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            when {
-                                updateState.stage in setOf("ready", "permission") -> {
-                                    UpdatePillButton(
-                                        label = if (isEn) "Install update" else "Installer la mise à jour",
-                                        primary = true,
-                                        onClick = onInstallUpdate
-                                    )
-                                }
-                                updateState.availableUpdate != null && !updateState.isBusy -> {
-                                    UpdatePillButton(
-                                        label = if (isEn) "Update to ${updateState.availableUpdate.versionName}" else "Mettre à jour (${updateState.availableUpdate.versionName})",
-                                        primary = true,
-                                        onClick = onDownloadUpdate
-                                    )
-                                }
-                                updateState.canCancel -> {
-                                    UpdatePillButton(
-                                        label = if (isEn) "Cancel" else "Annuler",
-                                        primary = false,
-                                        onClick = onCancelUpdate
-                                    )
-                                }
-                                else -> {
-                                    UpdatePillButton(
-                                        label = if (updateState.checking) {
-                                            if (isEn) "Checking…" else "Vérification…"
-                                        } else {
-                                            if (isEn) "Check for updates" else "Rechercher une mise à jour"
-                                        },
-                                        primary = false,
-                                        enabled = !updateState.checking,
-                                        onClick = onCheckUpdates
-                                    )
-                                }
-                            }
-                        }
-
-                        if (updateState.upToDate) {
-                            Text(
-                                text = if (isEn) "You're up to date." else "Vous avez la dernière version.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.accentSuccess.toComposeColor()
-                            )
-                        } else if (updateState.stage == "error") {
-                            Text(
-                                text = if (isEn) "Couldn't check right now." else "Impossible de vérifier pour le moment.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "© 2026 Seaow",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.outline
-                    )
-                }
-            }
+            SettingsAboutSection(
+                isEn = isEn,
+                appVersionName = appVersionName,
+                updateChannel = updateChannel,
+                updateState = updateState,
+                onSelectUpdateChannel = onSelectUpdateChannel,
+                onCheckUpdates = onCheckUpdates,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate,
+                onCancelUpdate = onCancelUpdate
+            )
         }
     }
 }

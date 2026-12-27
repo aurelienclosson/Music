@@ -168,6 +168,7 @@ class SeaowNativePlayerController(
     private val coreBridge: SeaowCoreBindings = SeaowCoreBridge
 ) {
     private val listeners = ArrayList<(SeaowPlayerSnapshot) -> Unit>()
+    private var unshuffledQueue: List<NativePlayerTrack> = emptyList()
 
     /** Invoked synchronously whenever the user or transport explicitly seeks (including restart/repeat-one). */
     var onSeekRequested: ((Double) -> Unit)? = null
@@ -209,6 +210,7 @@ class SeaowNativePlayerController(
 
     fun setQueue(tracks: List<NativePlayerTrack>, startIndex: Int = 0, autoPlay: Boolean = true) {
         if (tracks.isEmpty()) {
+            unshuffledQueue = emptyList()
             publish(
                 snapshot.copy(
                     queue = emptyList(),
@@ -222,11 +224,18 @@ class SeaowNativePlayerController(
             return
         }
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
-        val active = tracks[safeIdx]
+        val (effectiveQueue, effectiveIdx) = if (snapshot.shuffleMode == NativeShuffleMode.STANDARD && tracks.size > 1) {
+            unshuffledQueue = tracks.toList()
+            SeaowQueueShuffle.shuffleKeepingAnchorAtZero(tracks, safeIdx) to 0
+        } else {
+            unshuffledQueue = if (snapshot.shuffleMode != NativeShuffleMode.OFF) tracks.toList() else emptyList()
+            tracks to safeIdx
+        }
+        val active = effectiveQueue[effectiveIdx]
         publish(
             snapshot.copy(
-                queue = tracks,
-                currentIndex = safeIdx,
+                queue = effectiveQueue,
+                currentIndex = effectiveIdx,
                 playing = autoPlay && !snapshot.isRemoteConnectActive,
                 buffering = autoPlay && !snapshot.isRemoteConnectActive,
                 positionSeconds = 0.0,
@@ -323,6 +332,10 @@ class SeaowNativePlayerController(
         if (nextIdx < q.size) {
             playTrackAt(nextIdx, completedNaturally = autoTriggered)
         } else if (snapshot.repeatMode == NativeRepeatMode.ALL || !autoTriggered) {
+            if (autoTriggered && snapshot.shuffleMode == NativeShuffleMode.STANDARD && q.size > 1) {
+                val reshuffled = SeaowQueueShuffle.shuffleAll(q, avoidFirstId = snapshot.currentTrack?.id)
+                publish(snapshot.copy(queue = reshuffled))
+            }
             playTrackAt(0, completedNaturally = autoTriggered)
         } else {
             snapshot.currentTrack?.let { onTrackTransition?.invoke(it, snapshot.durationSeconds, true, false) }
@@ -379,11 +392,38 @@ class SeaowNativePlayerController(
     }
 
     fun cycleShuffleMode() {
-        publish(snapshot.copy(shuffleMode = snapshot.shuffleMode.next()))
+        setShuffleMode(snapshot.shuffleMode.next())
     }
 
     fun setShuffleMode(mode: NativeShuffleMode) {
-        if (snapshot.shuffleMode != mode) publish(snapshot.copy(shuffleMode = mode))
+        val prev = snapshot.shuffleMode
+        if (prev == mode) return
+        val q = snapshot.queue
+        if (q.size <= 1) {
+            if (mode == NativeShuffleMode.OFF) unshuffledQueue = emptyList()
+            publish(snapshot.copy(shuffleMode = mode))
+            return
+        }
+        when (mode) {
+            NativeShuffleMode.STANDARD -> {
+                if (prev == NativeShuffleMode.OFF || unshuffledQueue.isEmpty()) {
+                    unshuffledQueue = q.toList()
+                }
+                val shuffled = SeaowQueueShuffle.shuffleKeepingAnchorAtZero(q, snapshot.currentIndex)
+                publish(snapshot.copy(shuffleMode = mode, queue = shuffled, currentIndex = 0))
+            }
+            NativeShuffleMode.SMART -> {
+                if (prev == NativeShuffleMode.OFF || unshuffledQueue.isEmpty()) {
+                    unshuffledQueue = q.toList()
+                }
+                publish(snapshot.copy(shuffleMode = mode))
+            }
+            NativeShuffleMode.OFF -> {
+                val (restored, restoredIdx) = SeaowQueueShuffle.restoreUnshuffled(unshuffledQueue, q, snapshot.currentIndex)
+                unshuffledQueue = emptyList()
+                publish(snapshot.copy(shuffleMode = mode, queue = restored, currentIndex = restoredIdx))
+            }
+        }
     }
 
     fun toggleFocusMode() {

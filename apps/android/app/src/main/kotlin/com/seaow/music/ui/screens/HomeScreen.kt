@@ -53,6 +53,7 @@ fun HomeScreen(
     downloadedCollectionIds: Set<String>,
     currentTrackId: String?,
     isPlaying: Boolean,
+    activeChannel: String = "release",
     onSelectMood: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -69,15 +70,14 @@ fun HomeScreen(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val visibleShelves = remember(homeState.shelves, homeState.selectedMood) {
-        if (homeState.selectedMood == "Pour vous") {
+        if (homeState.selectedMood == "Pour vous" || homeState.selectedMood == "Nouveautés") {
             homeState.shelves
         } else {
             val needle = homeState.selectedMood.lowercase()
             val matched = homeState.shelves.filter { shelf ->
                 shelf.title.lowercase().contains(needle) ||
                     shelf.items.any { item ->
-                        (needle == "podcasts" && (item.kind == FfiItemKind.PODCAST || item.kind == FfiItemKind.EPISODE)) ||
-                            item.title.lowercase().contains(needle) ||
+                        item.title.lowercase().contains(needle) ||
                             item.subtitle.lowercase().contains(needle)
                     }
             }
@@ -216,6 +216,7 @@ fun HomeScreen(
             HomeSymmetricalTopBar(
                 accountInitial = accountInitial,
                 accountAvatarUrl = accountAvatarUrl,
+                activeChannel = activeChannel,
                 onOpenSearch = onOpenSearch,
                 onOpenSettings = onOpenSettings
             )

@@ -115,6 +115,41 @@ class SeaowNativePlayerStateTest {
     }
 
     @Test
+    fun shuffleReordersImmediatelyKeepingActiveTrackAndRestoresExactUnshuffledOrder() {
+        val controller = SeaowNativePlayerController()
+        val tracks = (1..8).map { i ->
+            NativePlayerTrack(id = "tr_$i", title = "Track $i", artist = "Artist $i", durationSeconds = 180)
+        }
+        controller.setQueue(tracks, startIndex = 2, autoPlay = true)
+        assertEquals("tr_3", controller.snapshot.currentTrack?.id)
+
+        // Toggle STANDARD shuffle: active track moves to index 0 uninterrupted, multiset preserved,
+        // and original sequential next track (`tr_4`) is avoided at index 1.
+        controller.setShuffleMode(NativeShuffleMode.STANDARD)
+        assertEquals(NativeShuffleMode.STANDARD, controller.snapshot.shuffleMode)
+        assertEquals(0, controller.snapshot.currentIndex)
+        assertEquals("tr_3", controller.snapshot.currentTrack?.id)
+        assertTrue(SeaowQueueShuffle.hasSameTrackMultiset(tracks, controller.snapshot.queue))
+        assertTrue("Old sequential next track should not sit at index 1", controller.snapshot.queue[1].id != "tr_4")
+
+        // Advance to end with Repeat ALL -> auto wrap reshuffles cleanly avoiding repeating last track first.
+        controller.cycleRepeatMode() // OFF -> ALL
+        assertEquals(NativeRepeatMode.ALL, controller.snapshot.repeatMode)
+        controller.playTrackAt(tracks.lastIndex)
+        val lastBeforeWrap = controller.snapshot.currentTrack?.id
+        controller.next(autoTriggered = true)
+        assertEquals(0, controller.snapshot.currentIndex)
+        assertTrue(controller.snapshot.currentTrack?.id != lastBeforeWrap)
+
+        // Turning shuffle OFF restores the exact original order while preserving current track.
+        val activeBeforeUnshuffle = controller.snapshot.currentTrack!!.id
+        controller.setShuffleMode(NativeShuffleMode.OFF)
+        assertEquals(NativeShuffleMode.OFF, controller.snapshot.shuffleMode)
+        assertEquals(tracks.map { it.id }, controller.snapshot.queue.map { it.id })
+        assertEquals(activeBeforeUnshuffle, controller.snapshot.currentTrack?.id)
+    }
+
+    @Test
     fun seaoChunkedStreamWindowStreamsAndSeeksAcross64KiBAeadChunkBoundaries() {
         val tempDir = Files.createTempDirectory("seaow-window-test").toFile()
         try {

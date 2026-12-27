@@ -4,6 +4,7 @@ import android.content.Context
 import coil3.ImageLoader
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
+import coil3.disk.DiskCache
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
@@ -17,6 +18,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
 import okio.FileSystem
+import okio.Path.Companion.toOkioPath
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -160,10 +163,16 @@ object SeaowImageLoader {
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(appContext, 0.20)
+                    .maxSizeBytes(AndroidArtworkPolicy.COIL_MEMORY_CACHE_MAX_BYTES)
                     .build()
             }
-            .crossfade(220)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(appContext.cacheDir, "seaow_coil_covers").toOkioPath())
+                    .maxSizeBytes(AndroidArtworkPolicy.COIL_DISK_CACHE_MAX_BYTES)
+                    .build()
+            }
+            .crossfade(180)
             .build()
     }
 }

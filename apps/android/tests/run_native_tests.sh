@@ -41,6 +41,7 @@ kotlinc -classpath "$JUNIT_JAR" -d "$OUT_DIR/classes" \
   "$SOURCE_ROOT/bridge/SeaowRuntimeModels.kt" \
   "$SOURCE_ROOT/bridge/SeaowRuntimeJson.kt" \
   "$SOURCE_ROOT/bridge/SeaowRuntimeGateway.kt" \
+  "$SOURCE_ROOT/media/SeaowQueueShuffle.kt" \
   "$SOURCE_ROOT/media/SeaowNativePlayerState.kt" \
   "$SCRIPT_DIR/AndroidUpdatePolicyTest.kt" \
   "$SCRIPT_DIR/AndroidSecurityPolicyTest.kt" \

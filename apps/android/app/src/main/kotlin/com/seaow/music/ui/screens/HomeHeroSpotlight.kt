@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
  * vignette + `CircleShape` `[ ▶ Écouter ]` + round `42.dp` frosted `[ 🔀 ]` + pager dots) for
  * [HomeScreen].
  */
-internal val HomeMoods = listOf("Pour vous", "Détente", "Focus", "Nuit", "Podcasts")
+internal val HomeMoods = listOf("Pour vous", "Détente", "Focus", "Nuit", "Nouveautés")
 
 internal data class HomeHeroSlide(
     val key: String,
@@ -81,6 +81,7 @@ internal data class HomeHeroSlide(
 internal fun HomeSymmetricalTopBar(
     accountInitial: String,
     accountAvatarUrl: String?,
+    activeChannel: String = "release",
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -95,7 +96,7 @@ internal fun HomeSymmetricalTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        SeaowEmblem(size = 38.dp)
+        SeaowEmblem(size = 38.dp, channel = activeChannel)
 
         Surface(
             modifier = Modifier
