@@ -1,6 +1,6 @@
-# Seaow Music Tier B Native Desktop Specification (v2.3.0 Full Native)
+# Seaow Music Pure-Rust Native Desktop Specification (Nightly Overhaul)
 
-Production engineering specification for the **v2.3.0 Single-Process / Single-Banner Native Desktop Architecture** of **Seaow Music** on Windows and Linux (`apps/desktop/native/` + `core/`). Read [CONTRIBUTING.md](../CONTRIBUTING.md), [docs/architecture.md](./architecture.md), and [docs/desktop.md](./desktop.md) alongside this specification.
+Production engineering specification for the **Single-Process / Single-Banner Pure-Rust Native Desktop Architecture** of **Seaow Music** on Windows and Linux (`apps/desktop/native/` + `core/`). Read [CONTRIBUTING.md](../CONTRIBUTING.md), [docs/architecture.md](./architecture.md), and [docs/desktop.md](./desktop.md) alongside this specification.
 
 ---
 
@@ -15,13 +15,13 @@ Seaow Music Desktop (`v2.3.0`) enforces a strict **Single-Banner Invariant**:
 | Dimension | Legacy Multi-Process Stack (`apps/desktop/shell/` + WebView2) | v2.3.0 Production Native Desktop (`apps/desktop/native/`) |
 | :--- | :--- | :--- |
 | **OS Processes** | Host binary + `msedgewebview2.exe` (×5 Chromium processes) + `Crashpad` + `deno.exe` + fallback `yt-dlp.exe` | **1 single native process**: `Seaow Music` (`seaow-music.exe` / `seaow-music-linux-x86_64`) |
-| **Steady-State RAM** | ~510+ MB combined (`msedgewebview2.exe` + `Crashpad` ~474 MB, `deno.exe` ~36 MB, plus host) | **~60–85 MB RAM** total (GPU buffers + in-process `libmpv` + `engine`) |
-| **UI Rendering** | DOM/CSS inside Chromium WebView2 (Windows) or WebKit2GTK (Linux) | Pure-Rust **`iced 0.13` + `wgpu`** GPU rendering (`tiny-skia` software fallback) |
-| **YouTube JS Challenges** | WebWorker solver or external `deno.exe` subprocess | In-process **`oxc_parser` AST + persistent QuickJS-NG (`rquickjs`)** (**~185 ms cold**, **< 5 ms warm**) |
-| **Audio / Demux Engine** | Dynamic `libmpv` + external `yt-dlp` CLI fallback | In-process dynamic **`libmpv` FFI** (`vo=null`, `config=no`, `ytdl=no`, volume-ramp crossfade, in-RAM `seao://` callback, stereo FLAC/ALAC Lossless ready) |
-| **Personalization** | Static shuffle / remote feed order only | On-device **`TasteEngine`** (< 1 ms, daypart `ListeningContext::new(local_hour)`, Anti-15-Skips pivot, Markov transitions, search re-ranking, `reset_taste_profile`) |
-| **Filesystem Footprint** | Risk of external folders (`com.seaow.music`, `deno`, `yt-dlp`, `mpv`) | **100% confined** under `Seaow/Music` (`Music PTB` / `Music Canary` for preview channels) |
-| **Installer Dependency** | Requires Microsoft Edge WebView2 Runtime (`webkit2gtk-4.1` on Linux) | **Zero WebView2 / WebKit2GTK / Deno / yt-dlp** — single binary + `libmpv` only |
+| **Steady-State RAM** | ~510+ MB combined (`msedgewebview2.exe` + `Crashpad` ~474 MB, `deno.exe` ~36 MB, plus host) | **Ultra-low memory**: strict **12 MiB** `ArtworkCache` byte-budget LRU (`<= 48` entries, `<= 4` sharp `544px` covers), `WGPU_POWER_PREFERENCE=low`, and zero `libmpv` heap |
+| **UI Rendering** | DOM/CSS inside Chromium WebView2 (Windows) or WebKit2GTK (Linux) | Pure-Rust **`iced 0.13` + `wgpu`** (`WGPU_POWER_PREFERENCE=low` + `tiny-skia` software fallback) |
+| **YouTube JS Challenges** | WebWorker solver or external `deno.exe` subprocess | In-process **`oxc_parser` AST + persistent QuickJS-NG (`rquickjs`)** (**~185 ms cold**, **< 5 ms warm**, `60 s` idle TTL reclaim) |
+| **Audio / Demux Engine** | Dynamic `libmpv` + external `yt-dlp` CLI fallback | **100% Pure-Rust `Symphonia 0.6.1` + `symphonia-opus 0.1.3` + `CPAL 0.18.2`** (ALSA / WASAPI, 10-band RBJ biquad EQ, adaptive loudness normalizer, soft true-peak limiter, Catmull-Rom resampler, 2 MiB HTTP range LRU, RAM-only `.seao` v2 `SeaoMediaSource`, dual-deck equal-power crossfade, headless `SimulatedDeck`) |
+| **Personalization** | Static shuffle / remote feed order only | On-device **`TasteEngine`** (< 1 ms, daypart `ListeningContext::new(local_hour)`, Anti-15-Skips pivot, Markov transitions, search re-ranking, immediate Fisher-Yates shuffle & exact unshuffle) |
+| **Filesystem Footprint** | Risk of external folders (`com.seaow.music`, `deno`, `yt-dlp`, `mpv`) | **100% confined** under `Seaow/Music` (single-install identity with in-settings `Production | Beta | Nightly` channel switcher & channel-specific icons) |
+| **Installer Dependency** | Requires Microsoft Edge WebView2 Runtime (`webkit2gtk-4.1` on Linux) + `libmpv` | **Zero libmpv / WebView2 / WebKit2GTK / Deno / yt-dlp** — single self-contained binary (`Depends: libasound2t64 \| libasound2, libc6` on Linux; 2-file NSIS setup on Windows) |
 
 ### Process & Task Manager Identity
 
@@ -36,17 +36,17 @@ Seaow Music Desktop (`v2.3.0`) enforces a strict **Single-Banner Invariant**:
 flowchart TD
     UI["apps/desktop/native (seaowdesktop)<br/>iced 0.13 + wgpu + Google Sans TTFs + 2x Lanczos3 SDF Rounded Artwork + 372x128 Mini-Player"]
     OS["seaowdesktop::platform & updater<br/>Win11 DWM + SMTC/MPRIS + Wakeup IPC + Optional Tray + Discord IPC + Streaming Updater"]
-    MPV["In-Process libmpv FFI (libloading)<br/>libmpv-2.dll / libmpv.so.2 (vo=null, config=no, ytdl=no, seao:// RAM stream, volume-ramp crossfade)"]
+    AUDIO["Pure-Rust Audio Engine (core::desktop::audio_symphonia)<br/>symphonia 0.6.1 + symphonia-opus 0.1.3 + cpal 0.18.2 (ALSA/WASAPI, 10-band EQ, 2 MiB HTTP LRU, RAM seao://)"]
     CORE["core/ (engine :: SeaowRuntime)<br/>Unified Pure-Rust Shared Domain Core"]
     SOLVER["engine::resolver<br/>oxc_parser + Tree-Shaker + Persistent QuickJS-NG (185 ms) + FLAC/ALAC"]
     TASTE["engine::taste<br/>On-Device TasteEngine (Daypart ListeningContext + Anti-15-Skips + Markov + Search Rerank)"]
     NET["engine::auth, ytm, connect & sync<br/>InnerTube HTTP + v1.0.x Migration + Connect/TogetherRoomSession + Last.fm MobileSession"]
     SEAO["engine::offline & library<br/>.seao v2 ChaCha20-Poly1305 OfflineManager + Seaow/Music (0600/0700)"]
-    ANDROID["apps/android (Jetpack Compose + Media3)<br/>Direct UniFFI FfiSeaowRuntime (libengine.so)"]
+    ANDROID["apps/android (Jetpack Compose M3 + Media3)<br/>12 MiB Coil 3 LRU + Fisher-Yates Shuffle + Channel Switcher + UniFFI (libengine.so)"]
 
     UI --> OS
     UI --> CORE
-    UI --> MPV
+    UI --> AUDIO
     OS --> CORE
     CORE --> SOLVER
     CORE --> TASTE
@@ -125,13 +125,13 @@ apps/desktop/native/
 All native packaging scripts keep tracked source manifests (`Cargo.toml`) immutable and refuse forbidden legacy artifacts:
 
 1. **Linux Native Packager (`tools/desktop/build_native_linux.sh`)**:
-   - Builds **`seaow-music-linux-x86_64`** and deterministic root-owned **`SeaowMusic_latest_x86_64.deb`** (`Depends: libmpv2 | libmpv1, libc6`, matching `tools/desktop/deploy_updates.mjs`) + `SHA256SUMS` under `apps/desktop/assets/linux/out_native/<channel>/`.
+   - Builds **`seaow-music-native-linux-x86_64`** and deterministic root-owned **`SeaowMusicNative_latest_x86_64.deb`** (`Depends: libasound2t64 | libasound2, libc6`, unified single-install `seaow-music` / `com.seaow.music` with per-channel icons for `release`, `beta`, `nightly`, **zero `libmpv`**, **zero `webkit2gtk`**) + `SHA256SUMS` under `apps/desktop/assets/linux/out_native/<channel>/`.
 2. **Linux-Host Windows NSIS Installer Builder (`tools/desktop/build_native_windows_nsis.sh` + `tools/desktop/native_installer.nsi`)**:
-   - Builds `SeaowMusic_<ver>_x64-setup.exe` via `makensis` (French + English MUI2, `$LOCALAPPDATA\Programs\Seaow Music`, terminating all historical `.exe` names, purging stale shadow `bin/` and legacy `EBWebView`/`deno`/`yt-dlp` residue, and installing strictly `seaow-music.exe`, `libmpv-2.dll`, `libmpv-source.txt`, and `icons/icon.ico`).
-3. **Windows-Host Native Packager (`tools/desktop/build_native_windows.ps1`) & CDN Artifact Contract**:
-   - Stages canonical `seaow-music.exe` + `libmpv-2.dll` + `SHA256SUMS` and publishes `seaow-music-windows-x64.exe` + `SeaowMusic_<version>_x64-setup.exe` via `tools/desktop/deploy_updates.mjs`.
+   - Builds `SeaowMusic_<ver>_x64-setup.exe` via `makensis` (French + English MUI2, `$LOCALAPPDATA\Programs\Seaow Music`, cleaning up legacy `libmpv-2.dll`, and installing strictly 2 files: `seaow-music.exe` and channel-specific `icons/icon.ico`).
+3. **Windows-Host Native Packager (`tools/desktop/build_native_windows.ps1`)**:
+   - Stages a single self-contained `SeaowMusic.exe` + `SHA256SUMS` across `release`, `beta`, and `nightly`, strictly refusing `libmpv-2.dll`, `mpv-2.dll`, `WebView2Loader.dll`, `deno.exe`, and `yt-dlp.exe`.
 4. **Automated Hermetic Packaging Verification (`tools/desktop/tests/native_packaging.test.mjs`)**:
-   - Validates Linux `.deb` generation across `ptb`/`canary`/`release`, Windows PowerShell static invariants, and Linux-host NSIS compilation + forbidden-artifact refusal.
+   - Validates Linux `.deb` generation across `release`/`beta`/`nightly` (ALSA-only `Depends` + exact per-channel icons), Windows PowerShell static invariants, and Linux-host 2-file NSIS compilation + forbidden-artifact refusal.
 
 ---
 
