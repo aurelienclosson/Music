@@ -1,12 +1,15 @@
-//! Low-level Desktop playback deck abstraction (`DeckSlot`) wrapping either a live in-process
-//! [`MpvClient`] or a deterministic wall-clock [`SimulatedDeck`] for headless CI and fallback.
+//! Low-level Desktop playback deck abstraction (`DeckSlot`) wrapping either the pure-Rust
+//! [`SymphoniaClient`] backend, an opt-in legacy [`MpvClient`], or a deterministic wall-clock
+//! [`SimulatedDeck`] for headless CI and fallback.
 
 use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::audio::Audio;
 use crate::error::CoreError;
 
+use super::audio_symphonia::SymphoniaClient;
 use super::crossfade::perceptual_mpv_volume;
 use super::mpv_ffi::{MpvClient, MpvPolledEvent};
 
@@ -130,8 +133,14 @@ impl SimulatedDeck {
     }
 }
 
+pub(crate) enum DeckBackend {
+    Symphonia(SymphoniaClient),
+    Mpv(MpvClient),
+    Simulated,
+}
+
 pub(crate) struct DeckSlot {
-    pub client: Option<MpvClient>,
+    pub backend: DeckBackend,
     pub sim: SimulatedDeck,
     pub track_id: Option<String>,
     pub has_live_stream: bool,
@@ -147,25 +156,20 @@ pub(crate) struct DeckSlot {
 
 impl DeckSlot {
     pub fn new_simulated(now: Instant) -> Self {
-        Self {
-            client: None,
-            sim: SimulatedDeck::new(now),
-            track_id: None,
-            has_live_stream: false,
-            awaiting_start_file: false,
-            loaded: false,
-            loading: false,
-            buffering: false,
-            playing: false,
-            pending_ended: false,
-            pending_restarted: false,
-            playback_error: None,
-        }
+        Self::with_backend(DeckBackend::Simulated, now)
+    }
+
+    pub fn new_symphonia(client: SymphoniaClient, now: Instant) -> Self {
+        Self::with_backend(DeckBackend::Symphonia(client), now)
     }
 
     pub fn new_mpv(client: MpvClient, now: Instant) -> Self {
+        Self::with_backend(DeckBackend::Mpv(client), now)
+    }
+
+    fn with_backend(backend: DeckBackend, now: Instant) -> Self {
         Self {
-            client: Some(client),
+            backend,
             sim: SimulatedDeck::new(now),
             track_id: None,
             has_live_stream: false,
@@ -202,48 +206,74 @@ impl DeckSlot {
         self.pending_ended = false;
         self.playback_error = None;
 
-        if let Some(ref client) = self.client {
-            // Drain stale events queued for the previous track before queuing `loadfile ... replace`.
-            let _ = client.poll_events();
-            let _ = client.set_paused(!auto_play);
-            client.load_url_with_options(
-                &source.stream_url,
-                source.user_agent.as_deref(),
-                (start > 0.0).then_some(start),
-            )?;
-            self.has_live_stream = true;
-            self.awaiting_start_file = true;
-            self.loaded = false;
-            self.loading = true;
-            self.buffering = auto_play;
-            self.playing = auto_play;
-            self.sim.duration_secs = hint_duration;
-            self.sim.position_secs = start.min(hint_duration);
-            self.sim.last_clock = now;
-            Ok(hint_duration)
-        } else {
-            self.sim.duration_secs = hint_duration;
-            self.sim.position_secs = start.min(hint_duration);
-            self.sim.playing = auto_play;
-            self.sim.last_clock = now;
-            self.has_live_stream = true;
-            self.awaiting_start_file = false;
-            self.loaded = true;
-            self.loading = false;
-            self.buffering = false;
-            self.playing = auto_play;
-            self.pending_restarted = true;
-            Ok(hint_duration)
+        match &self.backend {
+            DeckBackend::Symphonia(client) => {
+                let _ = client.poll_events();
+                client.load_url_with_options(
+                    &source.stream_url,
+                    source.user_agent.as_deref(),
+                    (start > 0.0).then_some(start),
+                    auto_play,
+                )?;
+                self.has_live_stream = true;
+                self.awaiting_start_file = true;
+                self.loaded = false;
+                self.loading = true;
+                self.buffering = auto_play;
+                self.playing = auto_play;
+                self.sim.duration_secs = hint_duration;
+                self.sim.position_secs = start.min(hint_duration);
+                self.sim.last_clock = now;
+                Ok(hint_duration)
+            }
+            DeckBackend::Mpv(client) => {
+                // Drain stale events queued for the previous track before queuing `loadfile ... replace`.
+                let _ = client.poll_events();
+                let _ = client.set_paused(!auto_play);
+                client.load_url_with_options(
+                    &source.stream_url,
+                    source.user_agent.as_deref(),
+                    (start > 0.0).then_some(start),
+                )?;
+                self.has_live_stream = true;
+                self.awaiting_start_file = true;
+                self.loaded = false;
+                self.loading = true;
+                self.buffering = auto_play;
+                self.playing = auto_play;
+                self.sim.duration_secs = hint_duration;
+                self.sim.position_secs = start.min(hint_duration);
+                self.sim.last_clock = now;
+                Ok(hint_duration)
+            }
+            DeckBackend::Simulated => {
+                self.sim.duration_secs = hint_duration;
+                self.sim.position_secs = start.min(hint_duration);
+                self.sim.playing = auto_play;
+                self.sim.last_clock = now;
+                self.has_live_stream = true;
+                self.awaiting_start_file = false;
+                self.loaded = true;
+                self.loading = false;
+                self.buffering = false;
+                self.playing = auto_play;
+                self.pending_restarted = true;
+                Ok(hint_duration)
+            }
         }
     }
 
     pub fn set_playing(&mut self, playing: bool, now: Instant) {
-        if self.client.is_none() {
-            let _ = self.sim.advance_to(now);
-            self.sim.playing = playing && self.has_live_stream;
-            self.sim.last_clock = now;
-        } else if let Some(ref client) = self.client {
-            let _ = client.set_paused(!playing);
+        match &self.backend {
+            DeckBackend::Symphonia(client) => client.set_paused(!playing),
+            DeckBackend::Mpv(client) => {
+                let _ = client.set_paused(!playing);
+            }
+            DeckBackend::Simulated => {
+                let _ = self.sim.advance_to(now);
+                self.sim.playing = playing && self.has_live_stream;
+                self.sim.last_clock = now;
+            }
         }
         self.playing = playing && self.has_live_stream;
         if playing {
@@ -262,8 +292,12 @@ impl DeckSlot {
         } else {
             0.0
         };
-        if let Some(ref client) = self.client {
-            let _ = client.seek_seconds(clamped);
+        match &self.backend {
+            DeckBackend::Symphonia(client) => client.seek_seconds(clamped),
+            DeckBackend::Mpv(client) => {
+                let _ = client.seek_seconds(clamped);
+            }
+            DeckBackend::Simulated => {}
         }
         self.sim.position_secs = clamped;
         self.sim.last_clock = now;
@@ -272,27 +306,42 @@ impl DeckSlot {
     }
 
     pub fn set_volume_float(&mut self, mpv_vol: f64, muted: bool) {
-        if let Some(ref client) = self.client {
-            let _ = client.set_volume_float(mpv_vol, muted);
-        } else {
-            self.sim.simulated_volume = if muted {
-                0.0
-            } else {
-                mpv_vol.clamp(0.0, 100.0)
-            };
+        match &self.backend {
+            DeckBackend::Symphonia(client) => client.set_volume_float(mpv_vol, muted),
+            DeckBackend::Mpv(client) => {
+                let _ = client.set_volume_float(mpv_vol, muted);
+            }
+            DeckBackend::Simulated => {
+                self.sim.simulated_volume = if muted {
+                    0.0
+                } else {
+                    mpv_vol.clamp(0.0, 100.0)
+                };
+            }
         }
     }
 
-    pub fn set_audio_filter(&mut self, filter_chain: &str) {
-        if let Some(ref client) = self.client {
-            let _ = client.set_audio_filter(filter_chain);
+    pub fn set_audio_settings(&mut self, settings: &Audio, filter_chain: &str) {
+        match &self.backend {
+            DeckBackend::Symphonia(client) => client.set_audio_settings(settings.clone()),
+            DeckBackend::Mpv(client) => {
+                let _ = client.set_audio_filter(filter_chain);
+            }
+            DeckBackend::Simulated => {}
         }
     }
 
     pub fn stop(&mut self, now: Instant) {
-        if let Some(ref client) = self.client {
-            let _ = client.stop();
-            let _ = client.poll_events();
+        match &self.backend {
+            DeckBackend::Symphonia(client) => {
+                client.stop();
+                let _ = client.poll_events();
+            }
+            DeckBackend::Mpv(client) => {
+                let _ = client.stop();
+                let _ = client.poll_events();
+            }
+            DeckBackend::Simulated => {}
         }
         self.track_id = None;
         self.has_live_stream = false;
@@ -314,21 +363,32 @@ impl DeckSlot {
         if self.awaiting_start_file {
             return self.sim.position_secs;
         }
-        self.client
-            .as_ref()
-            .and_then(MpvClient::position_seconds)
-            .filter(|v| v.is_finite() && *v >= 0.0)
-            .unwrap_or(self.sim.position_secs)
+        match &self.backend {
+            DeckBackend::Symphonia(client) => client
+                .position_seconds()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(self.sim.position_secs),
+            DeckBackend::Mpv(client) => client
+                .position_seconds()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(self.sim.position_secs),
+            DeckBackend::Simulated => self.sim.position_secs,
+        }
     }
 
     pub fn duration_secs(&self) -> f64 {
         if self.awaiting_start_file {
             return self.sim.duration_secs;
         }
-        self.client
-            .as_ref()
-            .and_then(MpvClient::duration_seconds)
-            .unwrap_or(self.sim.duration_secs)
+        match &self.backend {
+            DeckBackend::Symphonia(client) => {
+                client.duration_seconds().unwrap_or(self.sim.duration_secs)
+            }
+            DeckBackend::Mpv(client) => {
+                client.duration_seconds().unwrap_or(self.sim.duration_secs)
+            }
+            DeckBackend::Simulated => self.sim.duration_secs,
+        }
     }
 
     pub(crate) fn apply_mpv_event(&mut self, ev: MpvPolledEvent) {
@@ -380,30 +440,43 @@ impl DeckSlot {
     }
 
     pub fn poll(&mut self, now: Instant) {
-        if let Some(ref client) = self.client {
-            let events = client.poll_events();
+        let events = match &self.backend {
+            DeckBackend::Symphonia(client) => Some(client.poll_events()),
+            DeckBackend::Mpv(client) => Some(client.poll_events()),
+            DeckBackend::Simulated => None,
+        };
+        if let Some(events) = events {
             for ev in events {
                 self.apply_mpv_event(ev);
             }
-            if let Some(ref client) = self.client {
-                if self.has_live_stream
-                    && self.loaded
-                    && !self.awaiting_start_file
-                    && client.is_eof_reached()
-                {
-                    self.has_live_stream = false;
-                    self.playing = false;
-                    self.buffering = false;
-                    self.pending_ended = true;
+            let (eof, paused_cache, dur, pos) = match &self.backend {
+                DeckBackend::Symphonia(c) => (
+                    c.is_eof_reached(),
+                    c.is_paused_for_cache(),
+                    c.duration_seconds(),
+                    c.position_seconds(),
+                ),
+                DeckBackend::Mpv(c) => (
+                    c.is_eof_reached(),
+                    c.is_paused_for_cache(),
+                    c.duration_seconds(),
+                    c.position_seconds(),
+                ),
+                DeckBackend::Simulated => (false, false, None, None),
+            };
+            if self.has_live_stream && self.loaded && !self.awaiting_start_file && eof {
+                self.has_live_stream = false;
+                self.playing = false;
+                self.buffering = false;
+                self.pending_ended = true;
+            }
+            self.buffering = self.loading || (self.playing && paused_cache);
+            if !self.awaiting_start_file {
+                if let Some(d) = dur {
+                    self.sim.duration_secs = d;
                 }
-                self.buffering = self.loading || (self.playing && client.is_paused_for_cache());
-                if !self.awaiting_start_file {
-                    if let Some(d) = client.duration_seconds() {
-                        self.sim.duration_secs = d;
-                    }
-                    if let Some(p) = client.position_seconds() {
-                        self.sim.position_secs = p.max(0.0);
-                    }
+                if let Some(p) = pos {
+                    self.sim.position_secs = p.max(0.0);
                 }
             }
         } else if self.sim.advance_to(now) {

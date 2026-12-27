@@ -1,5 +1,6 @@
-//! Pure-Rust Desktop audio controller backed by lazy dual-deck `libmpv` (with RAM-only `seao://`
-//! decryption and 10-band EQ + loudness normalization) and deterministic `SimulatedDeck` fallback.
+//! Pure-Rust Desktop audio controller backed by lazy dual-deck `symphonia` + `symphonia-opus` +
+//! `cpal` (with RAM-only `seao://` decryption and 10-band EQ + loudness normalization), opt-in
+//! legacy `libmpv` (`SEAOW_AUDIO_BACKEND=mpv`), and deterministic `SimulatedDeck` fallback.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +14,7 @@ pub use super::audio_deck::{
     DesktopAudioInitResult, DesktopAudioPollState, DesktopCrossfadeResult, PreparedTrackSource,
 };
 use super::audio_deck::{DeckSlot, DEFAULT_VOLUME};
+use super::audio_symphonia::SymphoniaClient;
 use super::crossfade::{perceptual_mpv_volume, CrossfadeState, CrossfadeTick, FADE_STEP};
 use super::mpv_ffi::{scrub_diagnostic, MpvClient};
 
@@ -53,6 +55,7 @@ struct AudioInner {
     runtime: Arc<SeaowRuntime>,
     initialized: bool,
     simulated: bool,
+    backend_name: &'static str,
     seao_registered: bool,
     confined_bin_dir: Option<PathBuf>,
     decks: [Option<DeckSlot>; 2],
@@ -68,10 +71,30 @@ struct AudioInner {
 impl AudioInner {
     fn backend_label(&self) -> &'static str {
         if self.initialized && !self.simulated {
-            "libmpv"
+            self.backend_name
         } else {
             "simulated"
         }
+    }
+
+    fn prefer_legacy_mpv() -> bool {
+        std::env::var("SEAOW_AUDIO_BACKEND")
+            .ok()
+            .is_some_and(|v| v.eq_ignore_ascii_case("mpv"))
+    }
+
+    fn open_live_deck(&self, now: Instant, initial_vol: f64) -> Result<(DeckSlot, &'static str, bool), String> {
+        if Self::prefer_legacy_mpv() {
+            let mut client = MpvClient::try_load(self.confined_bin_dir.as_deref())?;
+            let seao_ok = client.register_seao_protocol(Arc::clone(&self.runtime)).is_ok();
+            let _ = client.set_audio_filter(&self.filter_chain);
+            let _ = client.set_volume_float(initial_vol, self.muted);
+            return Ok((DeckSlot::new_mpv(client, now), "libmpv", seao_ok));
+        }
+        let client = SymphoniaClient::try_open(Arc::clone(&self.runtime))?;
+        client.set_audio_settings(self.audio_settings.clone());
+        client.set_volume_float(initial_vol, self.muted);
+        Ok((DeckSlot::new_symphonia(client, now), "symphonia", true))
     }
 
     fn ensure_initialized_simulated_locked(&mut self, now: Instant) {
@@ -128,17 +151,9 @@ impl AudioInner {
             self.decks[slot] = Some(deck);
             return true;
         }
-        match MpvClient::try_load(self.confined_bin_dir.as_deref()) {
-            Ok(mut client) => {
-                if let Err(err) = client.register_seao_protocol(Arc::clone(&self.runtime)) {
-                    log::warn!(
-                        "desktop audio secondary deck seao register failed: {}",
-                        scrub_diagnostic(&err)
-                    );
-                }
-                let _ = client.set_audio_filter(&self.filter_chain);
-                let _ = client.set_volume_float(0.0, self.muted);
-                self.decks[slot] = Some(DeckSlot::new_mpv(client, now));
+        match self.open_live_deck(now, 0.0) {
+            Ok((deck, _, _)) => {
+                self.decks[slot] = Some(deck);
                 true
             }
             Err(err) => {
@@ -254,6 +269,7 @@ impl DesktopAudioController {
                 runtime,
                 initialized: false,
                 simulated: false,
+                backend_name: "simulated",
                 seao_registered: false,
                 confined_bin_dir: None,
                 decks: [None, None],
@@ -314,39 +330,32 @@ impl DesktopAudioController {
         }
         inner.confined_bin_dir = confined_bin_dir;
 
+        let init_vol = perceptual_mpv_volume(inner.volume, inner.muted);
         if force_simulated {
             let mut deck = DeckSlot::new_simulated(now);
-            deck.set_volume_float(perceptual_mpv_volume(inner.volume, inner.muted), inner.muted);
+            deck.set_volume_float(init_vol, inner.muted);
             inner.decks[0] = Some(deck);
             inner.simulated = true;
+            inner.backend_name = "simulated";
             inner.seao_registered = false;
         } else {
-            match MpvClient::try_load(inner.confined_bin_dir.as_deref()) {
-                Ok(mut client) => {
-                    let seao_ok = client
-                        .register_seao_protocol(Arc::clone(&inner.runtime))
-                        .is_ok();
-                    let _ = client.set_audio_filter(&inner.filter_chain);
-                    let _ = client.set_volume_float(
-                        perceptual_mpv_volume(inner.volume, inner.muted),
-                        inner.muted,
-                    );
-                    inner.decks[0] = Some(DeckSlot::new_mpv(client, now));
+            match inner.open_live_deck(now, init_vol) {
+                Ok((deck, label, seao_ok)) => {
+                    inner.decks[0] = Some(deck);
                     inner.simulated = false;
+                    inner.backend_name = label;
                     inner.seao_registered = seao_ok;
                 }
                 Err(err) => {
                     log::warn!(
-                        "desktop audio libmpv unavailable, degrading to simulated deck: {}",
+                        "desktop audio hardware output unavailable, degrading to simulated deck: {}",
                         scrub_diagnostic(&err)
                     );
                     let mut deck = DeckSlot::new_simulated(now);
-                    deck.set_volume_float(
-                        perceptual_mpv_volume(inner.volume, inner.muted),
-                        inner.muted,
-                    );
+                    deck.set_volume_float(init_vol, inner.muted);
                     inner.decks[0] = Some(deck);
                     inner.simulated = true;
+                    inner.backend_name = "simulated";
                     inner.seao_registered = false;
                 }
             }
@@ -386,13 +395,14 @@ impl DesktopAudioController {
         inner.ensure_initialized_simulated_locked(now);
         inner.cancel_crossfade_locked(&self.fade_generation, now);
         let active_slot = inner.active_slot;
+        let audio_settings = inner.audio_settings.clone();
         let filter_chain = inner.filter_chain.clone();
         let full_vol = perceptual_mpv_volume(inner.volume, inner.muted);
         let muted = inner.muted;
         let Some(deck) = inner.decks[active_slot].as_mut() else {
             return Err("Audio engine is not ready.".into());
         };
-        deck.set_audio_filter(&filter_chain);
+        deck.set_audio_settings(&audio_settings, &filter_chain);
         deck.set_volume_float(full_vol, muted);
         let duration = deck.load(source, auto_play, start_seconds, now)?;
         *last_active_controller()
@@ -445,12 +455,13 @@ impl DesktopAudioController {
         let incoming_slot = 1 - outgoing_slot;
 
         if !should_ramp || !inner.ensure_deck_locked(incoming_slot, now) {
+            let audio_settings = inner.audio_settings.clone();
             let filter_chain = inner.filter_chain.clone();
             let full_vol = perceptual_mpv_volume(inner.volume, inner.muted);
             let muted = inner.muted;
             let play = auto_play_opt.unwrap_or(currently_playing);
             if let Some(deck) = inner.decks[outgoing_slot].as_mut() {
-                deck.set_audio_filter(&filter_chain);
+                deck.set_audio_settings(&audio_settings, &filter_chain);
                 deck.set_volume_float(full_vol, muted);
                 deck.load(source, play, None, now)?;
             }
@@ -463,10 +474,11 @@ impl DesktopAudioController {
             });
         }
 
+        let audio_settings = inner.audio_settings.clone();
         let filter_chain = inner.filter_chain.clone();
         let muted = inner.muted;
         if let Some(in_deck) = inner.decks[incoming_slot].as_mut() {
-            in_deck.set_audio_filter(&filter_chain);
+            in_deck.set_audio_settings(&audio_settings, &filter_chain);
             in_deck.set_volume_float(0.0, muted);
             in_deck.load(source, true, None, now)?;
         }
@@ -566,7 +578,7 @@ impl DesktopAudioController {
         inner.audio_settings = clean.clone();
         inner.filter_chain = chain.clone();
         for deck in inner.decks.iter_mut().flatten() {
-            deck.set_audio_filter(&chain);
+            deck.set_audio_settings(&clean, &chain);
         }
         (chain, clean)
     }

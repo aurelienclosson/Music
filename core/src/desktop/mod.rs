@@ -1,9 +1,10 @@
-//! Desktop-only (`windows` / `linux`) pure-Rust audio engine (`libmpv`, RAM-only `seao://` AEAD,
-//! lazy dual-deck equal-power crossfade, and `SimulatedDeck`), OS integration services, and
-//! streaming Minisign + SHA-256 updater.
+//! Desktop-only (`windows` / `linux`) pure-Rust audio engine (`symphonia` + `symphonia-opus` +
+//! `cpal`, opt-in legacy `libmpv`, RAM-only `seao://` AEAD, lazy dual-deck equal-power crossfade,
+//! and `SimulatedDeck`), OS integration services, and streaming Minisign + SHA-256 updater.
 
 pub mod audio;
 mod audio_deck;
+pub mod audio_symphonia;
 pub mod autostart;
 pub mod browser_auth;
 pub mod crossfade;
