@@ -78,14 +78,14 @@ Music/
 ## 3. Calibration Protocol for LLMs & AI Coding Agents
 
 1. **Read before editing**: Always inspect existing files and [docs/architecture.md](./docs/architecture.md), [docs/desktop.md](./docs/desktop.md), and [docs/mobile.md](./docs/mobile.md) before modifying code.
-2. **Penpot-First UI Workflow**:
-   - Match approved self-hosted Penpot designs (`Seaow Music · Desktop UI` and `Seaow Music · Mobile UI`).
+2. **Figma-First UI Workflow**:
+   - Match approved Figma designs (`Seaow Music · Desktop` `https://www.figma.com/design/LiF31bsFYPVZ34uOix7d4G` and `Seaow Music · Mobile` `https://www.figma.com/design/QFUMRMRAhFto2q8N0WrC1A`).
    - Maintain strict parity between **Espresso Dark** (`#161210` surface / `#F2B880` primary) and **Crema Light** (`#FFF8F4` surface / `#784922` primary, WCAG AA contrast) tokens — never hardcode legacy crimson/zinc hexes.
 3. **Design & Strict Consumer Zero-Jargon Invariants (Non-Negotiable)**:
    - **Minimalist premium craft & brand restraint**: Zero `"Seaow"` or `"Seaow Music"` text in main chrome (restricted strictly to `Settings -> About`).
-   - **Typography**: Bundled static `Google Sans` (SIL OFL 1.1, `400/500/600/700`) across Mobile, Desktop, and Penpot.
+   - **Typography**: Bundled static `Google Sans` (SIL OFL 1.1, `400/500/600/700`) across Mobile, Desktop, and Figma (`Google Sans Flex`).
    - **Material 3 Expressive Rounded Geometry**: GPU `ClipRRect`/`ClipOval`, `CircleShape` pills, **100% round Play/Pause buttons** with large optically centered Play triangle, borderless tonal player bar, full-bleed cover dissolve, borderless centered auto-scrolling lyrics (`• • •` instrumental dots), hover/touch-only frosted card Play buttons, and multi-column Library grids.
-   - **Strict Consumer Zero-Jargon UX Policy**: Never expose technical, cryptographic, codec, internal codename, or diagnostic identifiers (`.seao v2`, `ChaCha20-Poly1305`, `AES-256-GCM`, `Minisign`, `-14 LUFS`, `cos/sin`, `lavfi`, `rquickjs`, manual cookie/`authuser` import forms, raw filesystem paths, raw state-machine enums, or developer log consoles) anywhere in French/English UI or Penpot boards. Provide `Français / English` localization, 1-click Google Sign-In, Last.fm username+password sign-in, and discreet `"Reset my recommendations"` (`"Réinitialiser mes recommandations"`).
+   - **Strict Consumer Zero-Jargon UX Policy**: Never expose technical, cryptographic, codec, internal codename, or diagnostic identifiers (`.seao v2`, `ChaCha20-Poly1305`, `AES-256-GCM`, `Minisign`, `-14 LUFS`, `cos/sin`, `lavfi`, `rquickjs`, manual cookie/`authuser` import forms, raw filesystem paths, raw state-machine enums, or developer log consoles) anywhere in French/English UI or Figma boards. Provide `Français / English` localization, 1-click Google Sign-In, Last.fm username+password sign-in, and discreet `"Reset my recommendations"` (`"Réinitialiser mes recommandations"`).
    - **Zero AI UI & Zero User API Key Inputs**: Never add AI badges/chat widgets or user-supplied API key fields.
    - **Unified Iconography & Player Modes**:
      - Mobile: conditional `Track | Video` (`Titre | Clip`) shown strictly when `has_video_clip == true`, symmetrical 3-tab `Lyrics · Focus · Queue` (`Focus` centered), and `Sleep Timer` + `Share` inside `···` overflow.

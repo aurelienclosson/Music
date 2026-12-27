@@ -3,7 +3,7 @@
 ## Responsibilities
 
 - Maintain and evolve the Desktop UI (`@media (min-width: 768px) and (min-height: 500px)`) in `apps/desktop/web/src/lib/desktop/` and `apps/desktop/web/src/lib/components/desktop/`.
-- Enforce the proprietary **Seaow Nocturne & Daylight** Design System (`apps/desktop/web/src/lib/design/tokens.css`, `--seaow-*` tokens, Nocturne dark & WCAG AA Daylight light themes, `Inter` typography only, unified `download-done` / `playlist-done` vs `list-plus` icons, uniform `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]` track rows, and Penpot-first visual sign-off per [CONTRIBUTING.md](../../../CONTRIBUTING.md)).
+- Enforce the proprietary **Seaow Nocturne & Daylight** Design System (`apps/desktop/web/src/lib/design/tokens.css`, `--seaow-*` tokens, Nocturne dark & WCAG AA Daylight light themes, `Inter` typography only, unified `download-done` / `playlist-done` vs `list-plus` icons, uniform `[ ♥ / ♡ ] [ ≣✓ / ≣+ ] [ ⋮ ]` track rows, and Figma-first visual sign-off per [CONTRIBUTING.md](../../../CONTRIBUTING.md)).
 - Own Desktop layout, playback, and dialog components under `apps/desktop/web/src/lib/components/desktop/`:
   - `layout/`: `TopBar.svelte`, `Rail.svelte`, `SidePanel.svelte`, `RightColumn.svelte`, `LibraryPanel.svelte`, `LibraryResizer.svelte` (smooth `requestAnimationFrame` resizing), `WindowNav.svelte`, `WindowControls.svelte`.
   - `navigation/`: `HomeHeader.svelte` (greeting and `Ctrl+K` search).

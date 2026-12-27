@@ -2,9 +2,9 @@
 
 ## Responsibilities
 
-### Coordination, Penpot-First Workflow & Updates
+### Coordination, Figma-First Workflow & Updates
 - Read [CONTRIBUTING.md](../../../CONTRIBUTING.md), [docs/architecture.md](../../architecture.md), and [docs/mobile.md](../../mobile.md).
-- Follow the **Penpot-first workflow**: create or update mobile screens in self-hosted Penpot (`Seaow Music · Mobile UI`), verify exported PNGs, and wait for maintainer approval before modifying production Svelte/CSS.
+- Follow the **Figma-first workflow**: create or update mobile screens in Figma (`Seaow Music · Mobile`), verify exported screenshots via Figma MCP, and wait for maintainer approval before modifying production UI.
 - Present both Android update paths transparently (single update action + automatic startup check):
   1. **Signed OTA UI updates (`ui_update` via `MobileUiUpdateDialog.svelte`)**: download progress, Minisign + SHA-256 verification, consistent `nativeVersion` display, `playbackBusy` (`playing || loading || buffering`) reload deferral, and automatic rollback on failure without reinstalling the APK.
   2. **Native updates (`MobileUpdateDialog.svelte`)**: on the default `direct` build, guide `PackageInstaller` APK updates with honest messaging distinguishing system denial, cancellation, and integrity/storage/network failures. When dynamically detected as store-managed (`isStoreManaged`), open the store listing (`openStoreListing()`).
