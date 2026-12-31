@@ -36,7 +36,35 @@ const WORKER_THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
 const SANDBOX_MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 const SANDBOX_MAX_STACK_BYTES: usize = 2 * 1024 * 1024;
 const EVAL_DEADLINE_MS: u64 = 2_000;
-const WORKER_IDLE_TTL: Duration = Duration::from_secs(60);
+const WORKER_IDLE_TTL: Duration = Duration::from_secs(5);
+
+#[cfg(target_os = "windows")]
+fn compact_process_heap() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetProcessHeap() -> *mut std::ffi::c_void;
+        fn HeapCompact(h_heap: *mut std::ffi::c_void, dw_flags: u32) -> usize;
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessWorkingSetSize(
+            h_process: *mut std::ffi::c_void,
+            dw_min_working_set_size: usize,
+            dw_max_working_set_size: usize,
+        ) -> i32;
+    }
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            let _ = HeapCompact(heap, 0);
+        }
+        let proc = GetCurrentProcess();
+        if !proc.is_null() {
+            let _ = SetProcessWorkingSetSize(proc, usize::MAX, usize::MAX);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn compact_process_heap() {}
 
 static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -475,8 +503,9 @@ fn run_worker_loop(
             true => match cmd_rx.recv_timeout(idle_ttl) {
                 Ok(cmd) => cmd,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    // Release QuickJS-NG runtime + JS heap during idle playback.
+                    // Release QuickJS-NG runtime + JS heap during idle playback and compact OS heap.
                     engine = None;
+                    compact_process_heap();
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,

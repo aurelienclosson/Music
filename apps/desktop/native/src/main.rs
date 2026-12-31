@@ -1,48 +1,64 @@
-//! Native single-process desktop entry point for Seaow Music (`seaowdesktop` / `seaowmusic`).
+//! Seaow Music Native Desktop Application (`SeaowMusic` / `SeaowMusic.exe`) powered by `mizu`.
 //!
-//! Enforces strict `Seaow/<channel>` single-banner directory confinement, Minisign-verified shadow
-//! binary boot delegation (`updater::maybe_delegate_to_shadow_bin`), kernel-backed single-instance
-//! locking (`Seaow/<channel>/instance.lock`), bundled static `Google Sans` typography, decoded OS
-//! window icon, scrubbed diagnostics logging, and launches the pure-Rust GPU-accelerated `iced` app
-//! with zero WebView2, zero Chromium, zero Deno, and zero yt-dlp processes.
+//! Zero-WebView, zero-`iced`, zero-`wgpu` single-process native client:
+//! - Windows 11: Native DirectComposition (`WS_EX_NOREDIRECTIONBITMAP`) + Direct2D 1.1 + DirectWrite
+//! - Linux: Native GTK3 + Cairo 1.18 + Pango 1.56 + FontConfig
+//! - Audio: Pure-Rust `Symphonia` + `CPAL` dual-deck engine (`engine::desktop::audio`)
+//! - OS: Single-instance lock + `SEAOW_UPDATE_RESTART` + SMTC/MPRIS2 + Discord RPC + Minisign OTA.
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod artwork_blur;
 mod audio;
-mod catalog;
-mod network;
-mod platform;
+mod backend_io;
+mod backend_io_ops;
+mod covers;
+mod events;
+mod events_actions;
+mod events_drag;
+mod file_picker;
+mod ids;
+mod linux_desktop;
+mod model;
+mod os_bridge;
 mod state;
-mod storage;
-mod theme;
-mod ui;
-mod updater;
+mod state_anim;
+mod state_events;
+mod strings;
+mod system_tray;
+mod views;
 
-use std::sync::OnceLock;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use iced::{window, Size, Task};
+use engine::desktop::instance::{acquire_and_register, wait_for_previous_instance};
+use engine::library::fs_secure;
+use mizu::platform::{FontFaceData, WindowConfig};
 
-use audio::mpv_ffi::scrub_diagnostic;
-use platform::autostart::StartupArgs;
-#[cfg(target_os = "linux")]
-use platform::media_transport::OsMediaIdentity;
-use platform::window_modes::WindowMode;
-use state::AppState;
-use storage::{ReleaseChannel, StorageBanner};
+use crate::backend_io::resolve_seaow_music_dirs;
+use crate::events::SeaowDesktopApp;
+use crate::state::MusicApp;
 
-const GOOGLE_SANS_REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_regular.ttf");
-const GOOGLE_SANS_MEDIUM_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_medium.ttf");
-const GOOGLE_SANS_SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_semibold.ttf");
-const GOOGLE_SANS_BOLD_TTF: &[u8] = include_bytes!("../assets/fonts/google_sans_bold.ttf");
+static FONT_REGULAR: &[u8] =
+    include_bytes!("../../../flutter/assets/fonts/google_sans_regular.ttf");
+static FONT_MEDIUM: &[u8] =
+    include_bytes!("../../../flutter/assets/fonts/google_sans_medium.ttf");
+static FONT_SEMIBOLD: &[u8] =
+    include_bytes!("../../../flutter/assets/fonts/google_sans_semibold.ttf");
+static FONT_BOLD: &[u8] =
+    include_bytes!("../../../flutter/assets/fonts/google_sans_bold.ttf");
+static ICON_PNG_128: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon_128.png"));
 
-static DIAGNOSTIC_BANNER: OnceLock<StorageBanner> = OnceLock::new();
+const MAX_LOG_BYTES: u64 = 512 * 1024;
 
-/// Minimal logger forwarding scrubbed diagnostics to `Seaow/<channel>/logs/desktop_native.log`.
-struct ConfinedBannerLogger;
+struct FileLogger {
+    file: Mutex<fs::File>,
+}
 
-static CONFINED_LOGGER: ConfinedBannerLogger = ConfinedBannerLogger;
-
-impl log::Log for ConfinedBannerLogger {
+impl log::Log for FileLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::Level::Info
     }
@@ -51,186 +67,156 @@ impl log::Log for ConfinedBannerLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        if let Some(banner) = DIAGNOSTIC_BANNER.get() {
-            let clean = scrub_diagnostic(&record.args().to_string());
-            let _ = banner.append_diagnostic_log(record.level().as_str(), &clean);
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if let Ok(mut f) = self.file.lock() {
+            let _ = writeln!(f, "[{secs}] [{}] {}", record.level(), record.args());
         }
     }
 
-    fn flush(&self) {}
+    fn flush(&self) {
+        if let Ok(mut f) = self.file.lock() {
+            let _ = f.flush();
+        }
+    }
 }
 
-fn install_confined_diagnostics(banner: &StorageBanner) {
-    let _ = DIAGNOSTIC_BANNER.set(banner.clone());
-    let _ = log::set_logger(&CONFINED_LOGGER);
-    log::set_max_level(log::LevelFilter::Info);
-
-    std::panic::set_hook(Box::new(|panic_info| {
-        if let Some(b) = DIAGNOSTIC_BANNER.get() {
-            let msg = scrub_diagnostic(&panic_info.to_string());
-            let _ = b.append_diagnostic_log("PANIC", &msg);
+fn init_confined_logger(local_dir: &std::path::Path) {
+    let logs_dir = local_dir.join("logs");
+    if fs_secure::ensure_private_dir(&logs_dir).is_err() {
+        return;
+    }
+    let path: PathBuf = logs_dir.join("seaow_desktop.log");
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > MAX_LOG_BYTES {
+            let _ = fs::remove_file(&path);
         }
+    }
+    let Ok(file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let _ = fs_secure::set_private_file_permissions(&path);
+    let logger = Box::leak(Box::new(FileLogger {
+        file: Mutex::new(file),
     }));
-}
-
-const ICON_RELEASE_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/release/64x64.png");
-const ICON_BETA_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/beta/64x64.png");
-const ICON_NIGHTLY_PNG: &[u8] = include_bytes!("../../../flutter/assets/icons/channels/nightly/64x64.png");
-
-fn channel_window_icon_bytes(channel: ReleaseChannel) -> &'static [u8] {
-    match channel {
-        ReleaseChannel::Beta | ReleaseChannel::Ptb => ICON_BETA_PNG,
-        ReleaseChannel::Nightly | ReleaseChannel::Canary => ICON_NIGHTLY_PNG,
-        ReleaseChannel::Release => ICON_RELEASE_PNG,
+    if log::set_logger(logger).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
     }
 }
 
-fn load_window_icon(channel: ReleaseChannel) -> Option<window::Icon> {
-    let (rgba, width, height) = png_decode_rgba(channel_window_icon_bytes(channel))?;
-    window::icon::from_rgba(rgba, width, height).ok()
+#[derive(Debug, Default)]
+struct StartupArgs {
+    minimized: bool,
+    mini: bool,
+    install_desktop: bool,
 }
 
-/// Decodes the compile-time embedded PNG window icon into raw RGBA8 pixels via the `image` crate.
-fn png_decode_rgba(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    let rgba = decoded.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    Some((rgba.into_raw(), w, h))
-}
-
-fn main() -> iced::Result {
-    // Prefer low-power integrated GPU adapter to minimize VRAM and host RAM footprint.
-    if std::env::var_os("WGPU_POWER_PREFERENCE").is_none() {
-        std::env::set_var("WGPU_POWER_PREFERENCE", "low");
+impl StartupArgs {
+    fn parse() -> Self {
+        let mut out = Self::default();
+        for arg in std::env::args().skip(1) {
+            match arg.as_str() {
+                "--minimized" => out.minimized = true,
+                "--mini" => out.mini = true,
+                "--install-desktop" => out.install_desktop = true,
+                _ => {}
+            }
+        }
+        out
     }
-    let restarting_after_update = updater::wait_for_previous_instance();
-    let startup_args = StartupArgs::from_env();
-    let channel = ReleaseChannel::detect();
-    let banner = StorageBanner::resolve(channel).unwrap_or_else(|_| {
-        StorageBanner::sandboxed(&std::env::temp_dir().join("seaow_fallback"), channel)
-    });
-    let _ = banner.ensure_directories();
-    platform::browser_auth::cleanup_ephemeral_auth_dirs(&banner.cache_dir());
+}
 
-    // Delegate transparently to any Minisign-verified newer shadow binary before locking.
-    updater::maybe_delegate_to_shadow_bin(&banner);
+fn decode_window_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
+    let img = image::load_from_memory_with_format(ICON_PNG_128, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    Some((img.into_raw(), w, h))
+}
 
-    let patience = if restarting_after_update {
-        std::time::Duration::from_secs(10)
+fn main() {
+    let is_update_restart = wait_for_previous_instance();
+    let args = StartupArgs::parse();
+    linux_desktop::ensure_linux_desktop_integration(args.install_desktop);
+    if args.install_desktop {
+        return;
+    }
+    let (local_dir, _) = resolve_seaow_music_dirs();
+    init_confined_logger(&local_dir);
+
+    let patience = if is_update_restart {
+        Duration::from_secs(6)
     } else {
-        std::time::Duration::from_millis(600)
+        Duration::ZERO
     };
-    let Ok(instance_guard) = platform::instance_wakeup::acquire_with_patience(&banner, patience)
-    else {
-        // Already running: bring the existing window to front instead of doing nothing.
-        platform::instance_wakeup::request_existing_instance_wakeup(&banner);
-        return Ok(());
-    };
-    if !banner.is_confined_path(instance_guard.path()) {
-        return Ok(());
+    let (acquired, _) = acquire_and_register(&local_dir, patience);
+    if !acquired {
+        log::info!("SeaowMusic already running; signaled existing window to focus.");
+        return;
     }
-    platform::instance_wakeup::record_primary_pid(&banner);
 
-    install_confined_diagnostics(&banner);
     log::info!(
-        "Starting native single-process desktop runtime ({} channel, minimized={})",
-        channel.label(),
-        startup_args.start_minimized
+        "Launching SeaowMusic {} (mizu native engine)",
+        env!("CARGO_PKG_VERSION")
     );
 
-    let initial_mode = if startup_args.start_mini_player {
-        WindowMode::MiniPlayer {
-            always_on_top: true,
-        }
+    let music_app = MusicApp::new_live(args.mini);
+    let dark_mode = music_app.tokens().is_dark;
+    let app = SeaowDesktopApp::new(music_app);
+    let (width, height, min_w, min_h, resizable, always_on_top) = if args.mini {
+        (372.0, 128.0, 372.0, 128.0, false, true)
     } else {
-        WindowMode::Standard
-    };
-    let geo = initial_mode.geometry();
-
-    #[allow(unused_mut)]
-    let mut win_settings = window::Settings {
-        size: Size::new(geo.width, geo.height),
-        min_size: Some(Size::new(geo.min_width, geo.min_height)),
-        // Never start hidden: a hidden window without a tray icon is an unreachable process.
-        visible: true,
-        resizable: geo.resizable,
-        decorations: false,
-        level: if geo.always_on_top {
-            window::Level::AlwaysOnTop
-        } else {
-            window::Level::Normal
-        },
-        icon: load_window_icon(channel),
-        exit_on_close_request: false,
-        ..window::Settings::default()
+        (1340.0, 840.0, 960.0, 620.0, true, false)
     };
 
     #[cfg(target_os = "linux")]
+    let app_id = "com.seaow.music".to_owned();
+    #[cfg(not(target_os = "linux"))]
+    let app_id = "SeaowMusic".to_owned();
+
+    let config = WindowConfig {
+        title: "Seaow Music".to_owned(),
+        app_id,
+        width,
+        height,
+        min_width: min_w,
+        min_height: min_h,
+        frameless: true,
+        dark_mode,
+        resizable,
+        always_on_top,
+        start_minimized: args.minimized,
+        fonts: vec![
+            FontFaceData { family: "Google Sans", weight: 400, bytes: FONT_REGULAR },
+            FontFaceData { family: "Google Sans", weight: 500, bytes: FONT_MEDIUM },
+            FontFaceData { family: "Google Sans", weight: 600, bytes: FONT_SEMIBOLD },
+            FontFaceData { family: "Google Sans", weight: 700, bytes: FONT_BOLD },
+        ],
+        icon_rgba: decode_window_icon_rgba(),
+    };
+
+    #[cfg(target_os = "windows")]
     {
-        win_settings.platform_specific.application_id =
-            OsMediaIdentity::for_channel(channel).desktop_entry.to_owned();
+        if let Err(err) = mizu::platform::windows::run(config, app) {
+            log::error!("mizu Windows native backend exited with error: {err}");
+        }
     }
 
-    let boot_banner = banner.clone();
-    let start_minimized = startup_args.start_minimized;
-    iced::application("Seaow Music", ui::update, ui::view)
-        .subscription(ui::subscription)
-        .theme(ui::theme)
-        .font(GOOGLE_SANS_REGULAR_TTF)
-        .font(GOOGLE_SANS_MEDIUM_TTF)
-        .font(GOOGLE_SANS_SEMIBOLD_TTF)
-        .font(GOOGLE_SANS_BOLD_TTF)
-        .default_font(ui::widgets::GOOGLE_SANS_REGULAR)
-        .antialiasing(true)
-        .window(win_settings)
-        .centered()
-        .run_with(move || {
-            let mut initial_state = AppState::new_with_startup(boot_banner, false, startup_args);
-            let probe_task = window::get_latest().and_then(ui::probe_native_window_handle);
-            let boot_task = ui::bootstrap_signed_in_tasks(&mut initial_state);
-            let minimize_task = if start_minimized {
-                window::get_latest().and_then(|id| window::minimize(id, true))
-            } else {
-                Task::none()
-            };
-            let update_task = ui::lifecycle_tasks::delayed_update_check();
-            (
-                initial_state,
-                Task::batch([probe_task, boot_task, minimize_task, update_task]),
-            )
-        })
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(err) = mizu::platform::linux::run(config, app) {
+            log::error!("mizu Linux GTK3/Cairo backend exited with error: {err}");
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (config, app);
+        log::error!("Unsupported target OS for SeaowMusic desktop binary.");
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn embedded_window_icons_for_all_channels_decode_to_64x64_rgba() {
-        for ch in [
-            ReleaseChannel::Release,
-            ReleaseChannel::Beta,
-            ReleaseChannel::Nightly,
-        ] {
-            let (rgba, w, h) = png_decode_rgba(channel_window_icon_bytes(ch))
-                .expect("channel 64x64 PNG icon must decode");
-            assert_eq!((w, h), (64, 64));
-            assert_eq!(rgba.len(), 64 * 64 * 4);
-        }
-    }
-
-    #[test]
-    fn all_four_bundled_google_sans_static_fonts_are_embedded() {
-        for font in [
-            GOOGLE_SANS_REGULAR_TTF,
-            GOOGLE_SANS_MEDIUM_TTF,
-            GOOGLE_SANS_SEMIBOLD_TTF,
-            GOOGLE_SANS_BOLD_TTF,
-        ] {
-            assert!(
-                font.len() > 100_000,
-                "bundled Google Sans TTF must be non-empty"
-            );
-        }
-    }
-}
+#[path = "app_tests.rs"]
+mod tests;

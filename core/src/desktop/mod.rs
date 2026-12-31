@@ -7,6 +7,7 @@ mod audio_deck;
 pub mod audio_symphonia;
 pub mod autostart;
 pub mod browser_auth;
+mod browser_detect;
 pub mod crossfade;
 pub mod discord_ipc;
 pub mod dispatch;
@@ -18,6 +19,7 @@ pub mod seao_stream;
 pub mod storage;
 pub mod updater;
 mod updater_semver;
+mod updater_switch;
 pub mod updater_verify;
 
 #[cfg(test)]

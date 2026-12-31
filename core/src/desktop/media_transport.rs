@@ -8,7 +8,7 @@
 
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use super::storage::ReleaseChannel;
 
 pub const MPRIS_BUS_NAME_RELEASE: &str = "org.mpris.MediaPlayer2.SeaowMusic";
-pub const MPRIS_DESKTOP_ENTRY_RELEASE: &str = "seaow-music";
+pub const MPRIS_DESKTOP_ENTRY_RELEASE: &str = "com.seaow.music";
 const MAX_METADATA_CHARS: usize = 256;
 const MAX_SAFE_DURATION_SECS: f64 = 86_400.0 * 7.0;
 const ALLOWED_COVER_DOMAINS: [&str; 3] = ["googleusercontent.com", "ytimg.com", "ggpht.com"];
@@ -44,28 +44,28 @@ impl OsMediaIdentity {
             ReleaseChannel::Beta => Self {
                 mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicBeta",
                 dbus_short_name: "SeaowMusicBeta",
-                desktop_entry: "seaow-music-beta",
+                desktop_entry: MPRIS_DESKTOP_ENTRY_RELEASE,
                 app_user_model_id: "com.seaow.music.beta",
                 display_name: "Seaow Music Beta",
             },
             ReleaseChannel::Nightly => Self {
                 mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicNightly",
                 dbus_short_name: "SeaowMusicNightly",
-                desktop_entry: "seaow-music-nightly",
+                desktop_entry: MPRIS_DESKTOP_ENTRY_RELEASE,
                 app_user_model_id: "com.seaow.music.nightly",
                 display_name: "Seaow Music Nightly",
             },
             ReleaseChannel::Ptb => Self {
                 mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicPtb",
                 dbus_short_name: "SeaowMusicPtb",
-                desktop_entry: "seaow-music-ptb",
+                desktop_entry: MPRIS_DESKTOP_ENTRY_RELEASE,
                 app_user_model_id: "com.seaow.music.ptb",
                 display_name: "Seaow Music PTB",
             },
             ReleaseChannel::Canary => Self {
                 mpris_bus_name: "org.mpris.MediaPlayer2.SeaowMusicCanary",
                 dbus_short_name: "SeaowMusicCanary",
-                desktop_entry: "seaow-music-canary",
+                desktop_entry: MPRIS_DESKTOP_ENTRY_RELEASE,
                 app_user_model_id: "com.seaow.music.canary",
                 display_name: "Seaow Music Canary",
             },
@@ -315,6 +315,8 @@ fn is_headless_env() -> bool {
     std::env::var_os("SEAOW_HEADLESS").is_some_and(|v| !v.is_empty())
 }
 
+type WakeupHook = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
 /// Thread-safe OS media transport bridge backed by `souvlaki` (SMTC/MPRIS2) or `InMemory` state.
 pub struct MediaTransportBridge {
     identity: OsMediaIdentity,
@@ -324,6 +326,7 @@ pub struct MediaTransportBridge {
     os_controls: Option<souvlaki::MediaControls>,
     tx: mpsc::Sender<MediaTransportCommand>,
     rx: Mutex<mpsc::Receiver<MediaTransportCommand>>,
+    on_command: WakeupHook,
     last_metadata: Option<SanitizedMediaMetadata>,
     status: OsPlaybackStatus,
 }
@@ -338,6 +341,7 @@ impl MediaTransportBridge {
     ) -> Self {
         let identity = OsMediaIdentity::for_channel(channel);
         let (tx, rx) = mpsc::channel();
+        let on_command: WakeupHook = Arc::new(Mutex::new(None));
         let clean_hwnd = hwnd.filter(|&h| h != 0);
 
         #[cfg(windows)]
@@ -348,7 +352,7 @@ impl MediaTransportBridge {
         let os_controls = if force_headless {
             None
         } else {
-            Self::try_init_os_controls(identity, clean_hwnd, tx.clone())
+            Self::try_init_os_controls(identity, clean_hwnd, tx.clone(), Arc::clone(&on_command))
         };
 
         let backend_kind = if os_controls.is_some() {
@@ -365,8 +369,17 @@ impl MediaTransportBridge {
             os_controls,
             tx,
             rx: Mutex::new(rx),
+            on_command,
             last_metadata: None,
             status: OsPlaybackStatus::Stopped,
+        }
+    }
+
+    /// Registers a zero-CPU wakeup callback invoked immediately whenever Windows SMTC or Linux
+    /// MPRIS2 delivers a hardware media key command, waking an idle UI loop instantly.
+    pub fn set_wakeup_callback(&self, cb: Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut guard) = self.on_command.lock() {
+            *guard = Some(cb);
         }
     }
 
@@ -374,6 +387,7 @@ impl MediaTransportBridge {
         identity: OsMediaIdentity,
         hwnd: Option<isize>,
         event_tx: mpsc::Sender<MediaTransportCommand>,
+        on_command: WakeupHook,
     ) -> Option<souvlaki::MediaControls> {
         #[cfg(windows)]
         let raw_hwnd: Option<*mut c_void> = {
@@ -400,6 +414,9 @@ impl MediaTransportBridge {
                 .attach(move |ev| {
                     if let Some(cmd) = map_souvlaki_event(&ev) {
                         let _ = event_tx.send(cmd);
+                        if let Some(cb) = on_command.lock().ok().and_then(|g| g.clone()) {
+                            cb();
+                        }
                     }
                 })
                 .ok()?;
@@ -450,8 +467,12 @@ impl MediaTransportBridge {
             }
             self.os_controls = None;
             apply_windows_app_user_model_id(self.identity.app_user_model_id);
-            self.os_controls =
-                Self::try_init_os_controls(self.identity, Some(hwnd), self.tx.clone());
+            self.os_controls = Self::try_init_os_controls(
+                self.identity,
+                Some(hwnd),
+                self.tx.clone(),
+                Arc::clone(&self.on_command),
+            );
             self.backend_kind = if self.os_controls.is_some() {
                 MediaBackendKind::NativeOs
             } else {
@@ -469,8 +490,12 @@ impl MediaTransportBridge {
                 self.os_controls = None;
             }
             if self.os_controls.is_none() && has_live_linux_gui_bus() {
-                self.os_controls =
-                    Self::try_init_os_controls(self.identity, None, self.tx.clone());
+                self.os_controls = Self::try_init_os_controls(
+                    self.identity,
+                    None,
+                    self.tx.clone(),
+                    Arc::clone(&self.on_command),
+                );
                 if self.os_controls.is_some() {
                     self.replay_state_to_controls();
                 }

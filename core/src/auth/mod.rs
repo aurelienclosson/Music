@@ -14,6 +14,7 @@
 //!   `accounts_list` verification, v1.0.x `SavedIdentity` migration, HKDF-SHA256 `.seao` vault
 //!   key derivation, and zeroizing sign-out.
 
+pub mod bidi_login;
 pub mod cdp_login;
 pub mod profile;
 pub mod sapisid;
@@ -21,6 +22,8 @@ pub mod session;
 
 #[cfg(test)]
 mod tests;
+
+pub use bidi_login::poll_bidi_for_ytm_session;
 
 pub use cdp_login::{
     build_ytm_cookie_header, is_google_account_landing_url, is_ytm_signed_in_url,

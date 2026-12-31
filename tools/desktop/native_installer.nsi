@@ -1,17 +1,19 @@
 ; ==============================================================================
-; Seaow Music — Pure-Rust Single-Process Windows NSIS Installer
+; Seaow Music — Spotify-Style Zero-Click Windows NSIS Installer (`mizu` engine)
 ;
-; Installs strictly the single-process Rust/GPU executable (`seaow-music.exe`
-; with built-in Symphonia + Opus + WASAPI audio) and app icon (`icons\icon.ico`)
-; into `$LOCALAPPDATA\Programs\Seaow Music` with zero external DLLs.
+; Double-clicking installs immediately with zero prompts, zero checkboxes, and
+; zero wizard pages — cleans any previous channel/legacy binaries, installs the
+; 2-file pure-Rust payload (`SeaowMusic.exe` + `icons\icon.ico`), launches
+; `SeaowMusic.exe` automatically, and closes itself immediately.
 ;
 ; Enforced invariants:
 ;   - Per-user install (`RequestExecutionLevel user`, zero UAC elevation needed)
-;   - French and English MUI2 localization
-;   - Zero browser runtime, zero JS/Python CLI helpers
-;   - Clean process termination of running `seaow-music.exe` before upgrade/remove
-;   - Start Menu + Desktop shortcuts, Add/Remove Programs uninstall registration,
-;     and optional launch of `seaow-music.exe` on completion
+;   - Zero-click Spotify-style progress install (`AutoCloseWindow true`, no
+;     Welcome / Directory / Finish / Language-picker dialogs)
+;   - Silent `SEAOW_UPDATE_RESTART` / `/S` auto-upgrade + clean channel switch
+;   - Clean process termination & deletion of legacy `seaow-music.exe`,
+;     `seaowmusic.exe`, `seaowmizu.exe`, `*.dll`, and Flutter `data/`
+;   - Preserves user account & settings in `$LOCALAPPDATA\Seaow\Music`
 ; ==============================================================================
 
 Unicode true
@@ -19,6 +21,9 @@ ManifestDPIAware true
 ManifestDPIAwareness PerMonitorV2
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
+AutoCloseWindow true
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -31,10 +36,10 @@ RequestExecutionLevel user
   !define PUBLISHER "Seaow"
 !endif
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "2.4.10"
+  !define PRODUCT_VERSION "2.5.0-nightly.2"
 !endif
 !ifndef VI_VERSION
-  !define VI_VERSION "2.4.10.0"
+  !define VI_VERSION "2.5.0.0"
 !endif
 !ifndef HOMEPAGE
   !define HOMEPAGE "https://music.seaow.com"
@@ -53,11 +58,14 @@ RequestExecutionLevel user
   !error "OUT_FILE must be defined via -DOUT_FILE=<path>"
 !endif
 
-!define APP_EXE "seaow-music.exe"
+!define APP_EXE "SeaowMusic.exe"
 !define APP_REG_KEY "Software\Seaow\Music"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 
-Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+Var UpdateRestartFlag
+Var NoLaunchFlag
+
+Name "${PRODUCT_NAME}"
 BrandingText "${COPYRIGHT}"
 OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT_NAME}"
@@ -71,73 +79,91 @@ VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 
-!define MUI_ABORTWARNING
 !define MUI_ICON "${ICON_FILE}"
 !define MUI_UNICON "${ICON_FILE}"
-!define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
-!define MUI_LANGDLL_REGISTRY_KEY "${APP_REG_KEY}"
-!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
+!define MUI_HEADER_TRANSPARENT_TEXT
 
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "$(LAUNCH_APP)"
-
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
+; Zero-click Spotify-style flow: straight to install progress, auto-launch, auto-close.
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
 
-!insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "French"
-!insertmacro MUI_RESERVEFILE_LANGDLL
 
-LangString LAUNCH_APP ${LANG_ENGLISH} "Launch ${PRODUCT_NAME}"
-LangString LAUNCH_APP ${LANG_FRENCH} "Lancer ${PRODUCT_NAME}"
-LangString CLOSING_APP ${LANG_ENGLISH} "Stopping running ${PRODUCT_NAME} instance..."
-LangString CLOSING_APP ${LANG_FRENCH} "Fermeture de l'instance ${PRODUCT_NAME} en cours..."
+LangString CLOSING_APP ${LANG_ENGLISH} "Installing ${PRODUCT_NAME}..."
+LangString CLOSING_APP ${LANG_FRENCH} "Installation de ${PRODUCT_NAME}..."
 LangString UNINSTALL_SHORTCUT ${LANG_ENGLISH} "Uninstall ${PRODUCT_NAME}"
 LangString UNINSTALL_SHORTCUT ${LANG_FRENCH} "Désinstaller ${PRODUCT_NAME}"
 
 Function .onInit
   SetShellVarContext current
-  ${IfNot} ${Silent}
-    !insertmacro MUI_LANGDLL_DISPLAY
+  ; Auto-detect OS UI language silently (French when primary lang ID == 0x0C, English otherwise).
+  System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+  IntOp $0 $0 & 0x3FF
+  ${If} $0 == 0x0C
+    StrCpy $LANGUAGE ${LANG_FRENCH}
+  ${Else}
+    StrCpy $LANGUAGE ${LANG_ENGLISH}
+  ${EndIf}
+
+  ReadEnvStr $UpdateRestartFlag "SEAOW_UPDATE_RESTART"
+  ReadEnvStr $NoLaunchFlag "SEAOW_NO_LAUNCH"
+  ${If} $UpdateRestartFlag != ""
+    SetSilent silent
   ${EndIf}
 FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
-  !insertmacro MUI_UNGETLANGUAGE
+  System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+  IntOp $0 $0 & 0x3FF
+  ${If} $0 == 0x0C
+    StrCpy $LANGUAGE ${LANG_FRENCH}
+  ${Else}
+    StrCpy $LANGUAGE ${LANG_ENGLISH}
+  ${EndIf}
 FunctionEnd
 
 !macro CLOSE_ALL_APP_PROCESSES
-  ; Every executable name ever shipped, including the self-update copy kept in the user profile.
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM ${APP_EXE}'
+  ; Exclude the installer's own PID so silent OTA self-updates never kill themselves.
+  System::Call 'kernel32::GetCurrentProcessId() i .r2'
+  ; Stop canonical and every legacy executable name safely before swapping files.
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /FI "PID ne $2" /IM ${APP_EXE}'
   Pop $0
   Pop $1
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM SeaowMusic.exe'
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /FI "PID ne $2" /IM seaow-music.exe'
   Pop $0
   Pop $1
-  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /IM seaowmusic.exe'
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /FI "PID ne $2" /IM seaowmusic.exe'
   Pop $0
   Pop $1
-  Sleep 600
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /T /FI "PID ne $2" /IM seaowmizu.exe'
+  Pop $0
+  Pop $1
+  Sleep 500
 !macroend
 
 Section "Install" SecInstall
   DetailPrint "$(CLOSING_APP)"
   !insertmacro CLOSE_ALL_APP_PROCESSES
-  ; The freshly installed version supersedes any older self-update copy.
+  ; Clear legacy staged binaries and stale lock/signal files (never touches user profile/settings).
   RMDir /r "$LOCALAPPDATA\Seaow\Music\bin"
   Delete "$LOCALAPPDATA\Seaow\Music\instance.lock"
   Delete "$LOCALAPPDATA\Seaow\Music\wakeup.signal"
 
   SetOutPath "$INSTDIR"
-  ; Clean up any legacy external audio DLL left by older installs.
+  ; Clean every previous executable, legacy Flutter DLL/data residue, and obsolete external audio DLL.
+  Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\seaow-music.exe"
+  Delete "$INSTDIR\seaowmusic.exe"
+  Delete "$INSTDIR\seaowmizu.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\libmpv-source.txt"
+  Delete "$INSTDIR\*.dll"
+  RMDir /r "$INSTDIR\data"
+  RMDir /r "$INSTDIR\icons"
+
   File "${STAGE_DIR}/${APP_EXE}"
 
   CreateDirectory "$INSTDIR\icons"
@@ -147,6 +173,11 @@ Section "Install" SecInstall
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
+  ; Refresh Start Menu & Desktop shortcuts cleanly.
+  Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall ${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}\Désinstaller ${PRODUCT_NAME}.lnk"
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" \
     "$INSTDIR\${APP_EXE}" "" "$INSTDIR\icons\icon.ico" 0
@@ -171,18 +202,29 @@ Section "Install" SecInstall
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" $0
+
+  ; Spotify-style instant launch after install or silent OTA update.
+  ${If} $NoLaunchFlag == ""
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
   DetailPrint "$(CLOSING_APP)"
   !insertmacro CLOSE_ALL_APP_PROCESSES
   RMDir /r "$LOCALAPPDATA\Seaow\Music\bin"
+  Delete "$LOCALAPPDATA\Seaow\Music\instance.lock"
+  Delete "$LOCALAPPDATA\Seaow\Music\wakeup.signal"
 
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\seaow-music.exe"
+  Delete "$INSTDIR\seaowmusic.exe"
+  Delete "$INSTDIR\seaowmizu.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\libmpv-source.txt"
-  Delete "$INSTDIR\icons\icon.ico"
-  RMDir "$INSTDIR\icons"
+  Delete "$INSTDIR\*.dll"
+  RMDir /r "$INSTDIR\data"
+  RMDir /r "$INSTDIR\icons"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

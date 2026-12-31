@@ -16,7 +16,7 @@ const NORM_MAX_GAIN: f32 = 3.0;
 const NORM_SILENCE_RMS: f32 = 0.003;
 
 /// Single stereo Direct Form II Transposed biquad filter section.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct BiquadSection {
     active: bool,
     b0: f64,
@@ -29,7 +29,7 @@ struct BiquadSection {
 }
 
 impl BiquadSection {
-    fn bypass() -> Self {
+    const fn bypass() -> Self {
         Self {
             active: false,
             b0: 1.0,
@@ -94,12 +94,12 @@ impl BiquadSection {
     }
 }
 
-/// Complete real-time stereo DSP chain: 10-band EQ -> adaptive loudness normalizer -> soft limiter.
+/// Complete real-time zero-allocation stereo DSP chain: 10-band EQ -> adaptive loudness normalizer -> soft limiter.
 #[derive(Debug, Clone)]
 pub struct DspChain {
     sample_rate: u32,
     settings: Audio,
-    sections: Vec<BiquadSection>,
+    sections: [BiquadSection; 10],
     has_active_eq: bool,
     has_boost: bool,
     rms_sq_env: f32,
@@ -112,7 +112,7 @@ impl DspChain {
         let mut chain = Self {
             sample_rate: sample_rate.max(8_000),
             settings: clean,
-            sections: Vec::with_capacity(BANDS.len()),
+            sections: [BiquadSection::bypass(); 10],
             has_active_eq: false,
             has_boost: false,
             rms_sq_env: NORM_TARGET_RMS * NORM_TARGET_RMS,
@@ -144,7 +144,6 @@ impl DspChain {
     }
 
     fn rebuild_filters(&mut self) {
-        self.sections.clear();
         self.has_active_eq = false;
         self.has_boost = false;
         let sr = f64::from(self.sample_rate);
@@ -157,7 +156,7 @@ impl DspChain {
             if sec.active {
                 self.has_active_eq = true;
             }
-            self.sections.push(sec);
+            self.sections[idx] = sec;
         }
     }
 

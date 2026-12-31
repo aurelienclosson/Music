@@ -128,7 +128,7 @@ export function readValidatedSignature(binaryPath, signaturePath = `${binaryPath
 }
 
 export function resolveWindowsArtifacts({ repoRoot = REPO_ROOT, channel, version, windowsDir, required = false } = {}) {
-	const binaryName = channel === 'release' ? 'seaow-music' : `seaow-music-${channel}`;
+	const legacyBinaryName = channel === 'release' ? 'seaow-music' : `seaow-music-${channel}`;
 	const setupStem =
 		channel === 'release'
 			? 'SeaowMusic'
@@ -149,23 +149,37 @@ export function resolveWindowsArtifacts({ repoRoot = REPO_ROOT, channel, version
 	const candidateDirs = windowsDir
 		? [path.resolve(windowsDir)]
 		: [
+				path.join(repoRoot, 'apps', 'desktop', 'assets', 'windows', 'out_native', channel),
 				path.join(repoRoot, 'target', 'x86_64-pc-windows-msvc', 'release'),
 				path.join(repoRoot, 'target', 'release')
 			];
 
-	const chosenDir = candidateDirs.find((dir) => fs.existsSync(path.join(dir, `${binaryName}.exe`)));
-	if (!chosenDir) {
+	const exeNames = ['SeaowMusic.exe', `${legacyBinaryName}.exe`];
+	let chosenDir = null;
+	let exePath = null;
+	for (const dir of candidateDirs) {
+		for (const name of exeNames) {
+			const candidate = path.join(dir, name);
+			if (fs.existsSync(candidate)) {
+				chosenDir = dir;
+				exePath = candidate;
+				break;
+			}
+		}
+		if (exePath) break;
+	}
+	if (!chosenDir || !exePath) {
 		if (required) {
-			throw new Error(`Missing Windows binary ${binaryName}.exe in: ${candidateDirs.join(', ')}`);
+			throw new Error(`Missing Windows binary SeaowMusic.exe in: ${candidateDirs.join(', ')}`);
 		}
 		return null;
 	}
 
-	const exePath = path.join(chosenDir, `${binaryName}.exe`);
 	const exeSigPath = `${exePath}.sig`;
 	const exeSignature = readValidatedSignature(exePath, exeSigPath);
 
 	const setupCandidates = [
+		path.join(chosenDir, `SeaowMusic_${version}_x64-setup.exe`),
 		path.join(chosenDir, `${setupStem}_${version}_x64-setup.exe`),
 		path.join(chosenDir, 'bundle', 'nsis', `${productName}_${version}_x64-setup.exe`)
 	];
@@ -174,35 +188,68 @@ export function resolveWindowsArtifacts({ repoRoot = REPO_ROOT, channel, version
 		throw new Error(`Missing Windows NSIS installer for ${channel} v${version} (checked ${setupCandidates.join(', ')}).`);
 	}
 	const setupSigPath = `${setupPath}.sig`;
-	readValidatedSignature(setupPath, setupSigPath);
+	const setupSignature = readValidatedSignature(setupPath, setupSigPath);
+	const setupSha256 = sha256Bytes(fs.readFileSync(setupPath));
 
 	return {
 		exePath,
 		exeSigPath,
 		exeSignature,
 		setupPath,
-		setupSigPath
+		setupSigPath,
+		setupSignature,
+		setupSha256
 	};
 }
 
-export function resolveLinuxArtifacts({ repoRoot = REPO_ROOT, channel, linuxDir, required = false } = {}) {
-	const outDir = linuxDir
-		? path.resolve(linuxDir)
-		: path.join(repoRoot, 'apps', 'desktop', 'assets', 'linux', 'out', channel);
-	const binPath = path.join(outDir, 'seaow-music-linux-x86_64');
-	if (!fs.existsSync(binPath)) {
+export function resolveLinuxArtifacts({ repoRoot = REPO_ROOT, channel, version, linuxDir, required = false } = {}) {
+	const candidateDirs = linuxDir
+		? [path.resolve(linuxDir)]
+		: [
+				path.join(repoRoot, 'apps', 'desktop', 'assets', 'linux', 'out_native', channel),
+				path.join(repoRoot, 'apps', 'desktop', 'assets', 'linux', 'out', channel)
+			];
+	const binNames = ['SeaowMusic', 'seaow-music-linux-x86_64'];
+	let outDir = null;
+	let binPath = null;
+	for (const dir of candidateDirs) {
+		for (const name of binNames) {
+			const candidate = path.join(dir, name);
+			if (fs.existsSync(candidate)) {
+				outDir = dir;
+				binPath = candidate;
+				break;
+			}
+		}
+		if (binPath) break;
+	}
+	if (!outDir || !binPath) {
 		if (required) {
-			throw new Error(`Missing Linux binary: ${binPath}`);
+			throw new Error(`Missing Linux binary SeaowMusic in: ${candidateDirs.join(', ')}`);
 		}
 		return null;
 	}
 	const binSigPath = `${binPath}.sig`;
 	const binSignature = readValidatedSignature(binPath, binSigPath);
+	const binSha256 = sha256Bytes(fs.readFileSync(binPath));
 
+	const installerNames = [];
+	if (version) {
+		installerNames.push(`SeaowMusic_${version}_x86_64.deb`, `SeaowMusic_${version}_x86_64.run`);
+	}
+	installerNames.push(
+		'SeaowMusic_latest_x86_64.deb',
+		'SeaowMusic_latest_x86_64.run',
+		'SeaowMusic_latest_x86_64.rpm',
+		'SeaowMusic_latest_x86_64.AppImage'
+	);
 	const installers = [];
-	for (const name of ['SeaowMusic_latest_x86_64.deb', 'SeaowMusic_latest_x86_64.rpm', 'SeaowMusic_latest_x86_64.AppImage']) {
+	const seen = new Set();
+	for (const name of installerNames) {
+		if (seen.has(name)) continue;
 		const full = path.join(outDir, name);
 		if (fs.existsSync(full) && fs.statSync(full).isFile() && fs.statSync(full).size > 0) {
+			seen.add(name);
 			installers.push({ name, path: full });
 		}
 	}
@@ -211,6 +258,7 @@ export function resolveLinuxArtifacts({ repoRoot = REPO_ROOT, channel, linuxDir,
 		binPath,
 		binSigPath,
 		binSignature,
+		binSha256,
 		installers
 	};
 }
@@ -219,16 +267,26 @@ export function buildPlatformEntries({ channel, version, windows, linux }) {
 	const versionPrefix = `updates/${channel}/${version}`;
 	const platforms = {};
 	if (windows) {
-		platforms['windows-x86_64'] = {
-			signature: windows.exeSignature,
-			url: `${PUBLIC_ORIGIN}${versionPrefix}/seaow-music-windows-x64.exe`
+		// Windows OTA updater runs the staged payload with SEAOW_UPDATE_RESTART=<pid>,
+		// so windows-x86_64 MUST point to the silent NSIS installer to update $INSTDIR.
+		const entry = {
+			signature: windows.setupSignature ?? windows.exeSignature,
+			url: `${PUBLIC_ORIGIN}${versionPrefix}/SeaowMusic_${version}_x64-setup.exe`
 		};
+		if (windows.setupSha256) {
+			entry.sha256 = windows.setupSha256;
+		}
+		platforms['windows-x86_64'] = entry;
 	}
 	if (linux) {
-		platforms['linux-x86_64'] = {
+		const entry = {
 			signature: linux.binSignature,
-			url: `${PUBLIC_ORIGIN}${versionPrefix}/seaow-music-linux-x86_64`
+			url: `${PUBLIC_ORIGIN}${versionPrefix}/SeaowMusic`
 		};
+		if (linux.binSha256) {
+			entry.sha256 = linux.binSha256;
+		}
+		platforms['linux-x86_64'] = entry;
 	}
 	return platforms;
 }
@@ -259,10 +317,14 @@ export function mergeDesktopManifest({
 	) {
 		for (const [platformKey, entry] of Object.entries(existingManifest.platforms)) {
 			if (entry && typeof entry.signature === 'string' && entry.signature.trim() && typeof entry.url === 'string' && entry.url.trim()) {
-				mergedPlatforms[platformKey] = {
+				const normalized = {
 					signature: entry.signature.trim(),
 					url: entry.url.trim()
 				};
+				if (typeof entry.sha256 === 'string' && entry.sha256.trim()) {
+					normalized.sha256 = entry.sha256.trim();
+				}
+				mergedPlatforms[platformKey] = normalized;
 			}
 		}
 	}
@@ -271,10 +333,14 @@ export function mergeDesktopManifest({
 		if (!entry || typeof entry.signature !== 'string' || !entry.signature.trim() || typeof entry.url !== 'string' || !entry.url.trim()) {
 			throw new Error(`Invalid platform entry for ${platformKey}`);
 		}
-		mergedPlatforms[platformKey] = {
+		const normalized = {
 			signature: entry.signature.trim(),
 			url: entry.url.trim()
 		};
+		if (typeof entry.sha256 === 'string' && entry.sha256.trim()) {
+			normalized.sha256 = entry.sha256.trim();
+		}
+		mergedPlatforms[platformKey] = normalized;
 	}
 
 	return {
@@ -328,10 +394,14 @@ function putUpdateObject(channel, key, filePath) {
 
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
+	const nativeCargoPath = path.join(REPO_ROOT, 'apps', 'desktop', 'native', 'Cargo.toml');
 	const tauriConfPath = path.join(REPO_ROOT, 'apps', 'desktop', 'shell', 'tauri.conf.json');
-	const version = args.version ?? JSON.parse(fs.readFileSync(tauriConfPath, 'utf8')).version;
+	const nativeVersion = fs.existsSync(nativeCargoPath)
+		? fs.readFileSync(nativeCargoPath, 'utf8').match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1]
+		: null;
+	const version = args.version ?? nativeVersion ?? JSON.parse(fs.readFileSync(tauriConfPath, 'utf8')).version;
 	if (!SEMVER_RE.test(version)) {
-		throw new Error(`Invalid desktop version in tauri.conf.json: ${version}`);
+		throw new Error(`Invalid desktop version: ${version}`);
 	}
 
 	const windows = args.linuxOnly
@@ -348,6 +418,7 @@ async function main() {
 		: resolveLinuxArtifacts({
 				repoRoot: REPO_ROOT,
 				channel: args.channel,
+				version,
 				linuxDir: args.linuxDir,
 				required: args.linuxOnly
 			});
@@ -407,17 +478,17 @@ async function main() {
 		};
 
 		if (windows) {
-			uploadAndTrack(`${versionPrefix}/seaow-music-windows-x64.exe`, windows.exePath);
-			uploadAndTrack(`${versionPrefix}/seaow-music-windows-x64.exe.sig`, windows.exeSigPath);
-			uploadAndTrack(`${versionPrefix}/SeaowMusic-Setup.exe`, windows.setupPath);
-			uploadAndTrack(`${versionPrefix}/SeaowMusic-Setup.exe.sig`, windows.setupSigPath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic.exe`, windows.exePath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic.exe.sig`, windows.exeSigPath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic_${version}_x64-setup.exe`, windows.setupPath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic_${version}_x64-setup.exe.sig`, windows.setupSigPath);
 			uploadAndTrack(`updates/${args.channel}/SeaowMusic-Setup.exe`, windows.setupPath);
 			uploadAndTrack(`updates/${args.channel}/SeaowMusic-Setup.exe.sig`, windows.setupSigPath);
 		}
 
 		if (linux) {
-			uploadAndTrack(`${versionPrefix}/seaow-music-linux-x86_64`, linux.binPath);
-			uploadAndTrack(`${versionPrefix}/seaow-music-linux-x86_64.sig`, linux.binSigPath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic`, linux.binPath);
+			uploadAndTrack(`${versionPrefix}/SeaowMusic.sig`, linux.binSigPath);
 			for (const installer of linux.installers) {
 				uploadAndTrack(`${versionPrefix}/${installer.name}`, installer.path);
 				uploadAndTrack(`updates/${args.channel}/${installer.name}`, installer.path);

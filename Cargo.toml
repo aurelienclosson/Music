@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "core",
+    "ui",
     "apps/desktop/shell",
     "apps/desktop/native",
 ]

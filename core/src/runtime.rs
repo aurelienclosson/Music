@@ -292,6 +292,17 @@ impl SeaowRuntime {
     pub async fn continue_page(&self, token: &str, lang: &str) -> Result<Page, String> {
         self.ytm.continue_page(token, lang).await.map_err(clean_err)
     }
+    /// Loads a playlist completely across all continuation pages using fast single-buffer HTTP/2
+    /// streaming and caches the full result in memory (`continuation: None`).
+    pub async fn load_full_playlist(&self, id: &str, lang: &str) -> Result<Page, String> {
+        match self.ytm.load_full_playlist(id, lang, None).await {
+            Ok(page) => Ok(page),
+            Err(err) => self
+                .offline
+                .collection_page("playlist", id)
+                .ok_or_else(|| clean_err(err)),
+        }
+    }
     pub async fn library(&self, lang: &str) -> Result<Vec<Entry>, String> {
         self.ytm.library(lang).await.map_err(clean_err)
     }

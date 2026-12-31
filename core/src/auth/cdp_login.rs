@@ -30,7 +30,7 @@ pub const YOUTUBE_SSO_URL: &str = GOOGLE_YT_PASSIVE_SSO_URL;
 /// Canonical YouTube Music home destination URL.
 pub const MUSIC_HOME_URL: &str = "https://music.youtube.com/";
 
-const CDP_STARTUP_WAIT_MAX: Duration = Duration::from_secs(15);
+const CDP_STARTUP_WAIT_MAX: Duration = Duration::from_secs(25);
 const CDP_STARTUP_POLL_STEP: Duration = Duration::from_millis(200);
 const CDP_POLL_INTERVAL: Duration = Duration::from_millis(450);
 const CDP_CANCEL_SLICE: Duration = Duration::from_millis(150);
@@ -41,7 +41,7 @@ const MAX_AUTH_BOUNCES: u8 = 5;
 const MAX_EMPTY_PAGE_POLLS: u8 = 3;
 const MAX_YTM_HYDRATION_POLLS: u8 = 4;
 const SIGNED_OUT_YTM_BOUNCE_POLLS: u8 = 2;
-const YTCFG_PROBE_JS: &str = "(() => { try { const c = window.ytcfg; const g = (k) => (c && typeof c.get === 'function' ? c.get(k) : (c && c.data_ ? c.data_[k] : undefined)); return JSON.stringify({ loggedIn: !!g('LOGGED_IN'), sessionIndex: g('SESSION_INDEX') != null ? String(g('SESSION_INDEX')) : null, pageId: g('DELEGATED_SESSION_ID') ? String(g('DELEGATED_SESSION_ID')) : null }); } catch (_) { return '{}'; } })()";
+pub(crate) const YTCFG_PROBE_JS: &str = "(() => { try { const c = window.ytcfg; const g = (k) => (c && typeof c.get === 'function' ? c.get(k) : (c && c.data_ ? c.data_[k] : undefined)); return JSON.stringify({ loggedIn: !!g('LOGGED_IN'), sessionIndex: g('SESSION_INDEX') != null ? String(g('SESSION_INDEX')) : null, pageId: g('DELEGATED_SESSION_ID') ? String(g('DELEGATED_SESSION_ID')) : null }); } catch (_) { return '{}'; } })()";
 const ESSENTIAL_AUTH_COOKIES: &[&str] = &[
     "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "APISID", "SID", "__Secure-3PSID", "__Secure-1PSID",
     "HSID", "SSID", "LOGIN_INFO", "SIDCC", "__Secure-1PSIDCC", "__Secure-3PSIDCC", "__Secure-1PSIDTS", "__Secure-3PSIDTS", "SOCS", "CONSENT",
@@ -94,9 +94,13 @@ pub struct CdpTargetInfo {
 #[derive(Debug, Deserialize)]
 struct CdpVersionInfo { #[serde(rename = "webSocketDebuggerUrl", default)] ws_url: Option<String> }
 #[derive(Default)]
-struct YtcfgProbe { logged_in: bool, session_index: Option<String>, page_id: Option<String> }
+pub(crate) struct YtcfgProbe {
+    pub(crate) logged_in: bool,
+    pub(crate) session_index: Option<String>,
+    pub(crate) page_id: Option<String>,
+}
 
-fn scrub_url_for_log(raw: &str) -> String {
+pub(crate) fn scrub_url_for_log(raw: &str) -> String {
     match Url::parse(raw.trim()) {
         Ok(p) => format!("{}{}", p.host_str().unwrap_or("unknown"), p.path()),
         Err(_) => "unparseable".to_owned(),
@@ -116,7 +120,7 @@ fn parse_trusted_yt_host(url: &str) -> Option<String> {
     (!BLOCKED.iter().any(|b| path == *b || path.strip_prefix(b).is_some_and(|r| r.starts_with('/')))).then(|| p.host_str().map(str::to_ascii_lowercase))?
 }
 
-fn is_youtube_oops_url(url: &str) -> bool {
+pub(crate) fn is_youtube_oops_url(url: &str) -> bool {
     let Ok(p) = Url::parse(url.trim()) else { return false };
     if p.scheme() != "https" || p.port().is_some() || !p.username().is_empty() || p.password().is_some() { return false; }
     let host_ok = p.host_str().map(str::to_ascii_lowercase).is_some_and(|h| {
@@ -130,11 +134,11 @@ fn is_youtube_oops_url(url: &str) -> bool {
 /// `/signin`, `/channel_switcher`, `/account`, `/oops`, and `accounts.google.com`).
 pub fn is_ytm_signed_in_url(url: &str) -> bool { parse_trusted_yt_host(url).is_some_and(|h| h == "music.youtube.com") }
 
-fn is_youtube_non_music_landing_url(url: &str) -> bool {
+pub(crate) fn is_youtube_non_music_landing_url(url: &str) -> bool {
     parse_trusted_yt_host(url).is_some_and(|h| matches!(h.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com"))
 }
 
-fn is_myaccount_google_url(url: &str) -> bool {
+pub(crate) fn is_myaccount_google_url(url: &str) -> bool {
     Url::parse(url.trim()).ok().is_some_and(|p| p.scheme() == "https" && is_trusted_auth_navigation(&p)
         && p.host_str().map(str::to_ascii_lowercase).is_some_and(|h| {
             h == "myaccount.google.com" || h.strip_prefix("myaccount.").is_some_and(is_google_tld_suffix)
@@ -170,7 +174,7 @@ pub fn is_google_account_landing_url(url: &str) -> bool {
     false
 }
 
-fn has_google_auth_cookies(cookies: &[CdpCookie]) -> bool {
+pub(crate) fn has_google_auth_cookies(cookies: &[CdpCookie]) -> bool {
     const AUTH: &[&str] = &["SID", "__Secure-3PSID", "__Secure-1PSID", "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "HSID", "SSID"];
     cookies.iter().any(|c| !c.value.trim().is_empty() && AUTH.contains(&c.name.trim()) && {
         let d = c.domain.trim().trim_start_matches('.').to_ascii_lowercase();
@@ -284,7 +288,7 @@ fn clean_identity_token(raw: &str) -> Option<String> {
         && !matches!(t.to_ascii_lowercase().as_str(), "none" | "null" | "undefined")).then(|| t.to_owned())
 }
 
-fn parse_ytcfg_eval_result(res: &Value) -> YtcfgProbe {
+pub(crate) fn parse_ytcfg_eval_result(res: &Value) -> YtcfgProbe {
     let raw_val = res.get("result").unwrap_or(res);
     let raw_val = raw_val.get("value").unwrap_or(raw_val);
     let parsed;
@@ -369,7 +373,7 @@ async fn try_bounce_landing_page(pages: &[&CdpTargetInfo], browser_ws: Option<&s
     false
 }
 
-async fn sleep_checking_cancel(duration: Duration, cancel: &AtomicBool) -> bool {
+pub(crate) async fn sleep_checking_cancel(duration: Duration, cancel: &AtomicBool) -> bool {
     let end = Instant::now() + duration;
     loop {
         if cancel.load(Ordering::Relaxed) { return true; }
@@ -401,15 +405,23 @@ pub async fn poll_cdp_for_ytm_session(
         .map_err(|e| CdpLoginError::Protocol(format!("failed to build loopback HTTP client: {e}")))?;
     let start = Instant::now();
     let (overall_deadline, startup_deadline) = (start + timeout, (start + timeout).min(start + CDP_STARTUP_WAIT_MAX));
+    let mut dead_startup_polls = 0u8;
     let mut browser_ws_url: Option<String> = loop {
         if cancel.load(Ordering::Relaxed) { return Err(CdpLoginError::Cancelled); }
-        if !child_alive() { return Err(CdpLoginError::BrowserClosed); }
         if Instant::now() >= overall_deadline { return Err(CdpLoginError::Timeout); }
         if let Some(ws_opt) = fetch_version_ws(&client, port).await {
             if fetch_targets(&client, port).await.is_some() {
                 log::info!("cdp_login: connected to loopback CDP (has_browser_ws={})", ws_opt.is_some());
                 break ws_opt;
             }
+        }
+        if !child_alive() {
+            dead_startup_polls = dead_startup_polls.saturating_add(1);
+            if dead_startup_polls >= 2 {
+                return Err(CdpLoginError::BrowserClosed);
+            }
+        } else {
+            dead_startup_polls = 0;
         }
         if Instant::now() >= startup_deadline {
             return Err(if Instant::now() >= overall_deadline { CdpLoginError::Timeout }
@@ -418,13 +430,13 @@ pub async fn poll_cdp_for_ytm_session(
         if sleep_checking_cancel(CDP_STARTUP_POLL_STEP, &cancel).await { return Err(CdpLoginError::Cancelled); }
     };
     let (mut saw_page_target, mut empty_page_polls, mut ytm_ready_polls, mut signed_out_ytm_polls) = (false, 0u8, 0u8, 0u8);
-    let (mut bounce_count, mut last_bounce_at): (u8, Option<Instant>) = (0, None);
+    let (mut bounce_count, mut last_bounce_at, mut missed_cdp_polls): (u8, Option<Instant>, u8) = (0, None, 0);
     let mut last_logged_page = String::new();
     loop {
         if cancel.load(Ordering::Relaxed) { best_effort_browser_close(browser_ws_url.as_deref()).await; return Err(CdpLoginError::Cancelled); }
-        if !child_alive() { return Err(CdpLoginError::BrowserClosed); }
         if Instant::now() >= overall_deadline { best_effort_browser_close(browser_ws_url.as_deref()).await; return Err(CdpLoginError::Timeout); }
         if let Some(targets) = fetch_targets(&client, port).await {
+            missed_cdp_polls = 0;
             let pages: Vec<&CdpTargetInfo> = targets.iter().filter(|t| t.target_type == "page").collect();
             if pages.is_empty() {
                 if saw_page_target {
@@ -457,7 +469,11 @@ pub async fn poll_cdp_for_ytm_session(
                         let authuser = probe.session_index.or(url_user).unwrap_or_else(|| "0".to_owned());
                         let page_id = probe.page_id.or(url_page);
                         log::info!("cdp_login: captured YTM session (logged_in={}, authuser={authuser}, has_page_id={})", probe.logged_in, page_id.is_some());
-                        best_effort_browser_close(browser_ws_url.as_deref()).await;
+                        if browser_ws_url.is_some() {
+                            best_effort_browser_close(browser_ws_url.as_deref()).await;
+                        } else if let Some(ws) = page_ws.as_deref() {
+                            let _ = cdp_oneshot(ws, CDP_CLOSE_TIMEOUT, 3, "Page.close", None).await;
+                        }
                         return Ok(CdpCapturedSession { cookie_header, authuser, page_id });
                     }
                 } else {
@@ -486,6 +502,11 @@ pub async fn poll_cdp_for_ytm_session(
                 {
                     bounce_count += 1; last_bounce_at = Some(Instant::now());
                 }
+            }
+        } else {
+            missed_cdp_polls = missed_cdp_polls.saturating_add(1);
+            if !child_alive() || missed_cdp_polls >= MAX_EMPTY_PAGE_POLLS {
+                return Err(CdpLoginError::BrowserClosed);
             }
         }
         if sleep_checking_cancel(CDP_POLL_INTERVAL, &cancel).await {

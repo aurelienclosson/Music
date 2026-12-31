@@ -61,6 +61,7 @@ impl SingleInstanceGuard {
             use std::os::windows::fs::OpenOptionsExt;
             fs::OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .share_mode(0)

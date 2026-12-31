@@ -2,7 +2,7 @@
 # Seaow Music — Pure-Rust Single-Process Native Windows Packaging Script
 #
 # Owns Windows x86_64 compilation, staging, optional out-of-tree Minisign
-# signing, and SHA-256 manifest emission for `seaowdesktop` (`seaowmusic.exe`).
+# signing, and SHA-256 manifest emission for `SeaowDesktop` (`SeaowMusic.exe`).
 # Enforces:
 #   - Immutable tracked source versions (`Cargo.toml` is never modified)
 #   - Channel isolation (`release`, `beta`, `nightly`) under
@@ -94,7 +94,7 @@ $previousChannelEnv = $env:SEAOW_CHANNEL
 Push-Location $root
 try {
     $env:SEAOW_CHANNEL = $Channel
-    & cargo build --release -p seaowdesktop --bin seaowmusic
+    & cargo build --release -p SeaowDesktop --bin SeaowMusic
     $buildExit = $LASTEXITCODE
 } finally {
     Pop-Location
@@ -110,7 +110,7 @@ if ($manifestHashBefore -ne $manifestHashAfter) {
 }
 
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
-$builtExe = Join-Path $targetRoot 'release\seaowmusic.exe'
+$builtExe = Join-Path $targetRoot 'release\SeaowMusic.exe'
 if (-not (Test-Path -LiteralPath $builtExe -PathType Leaf) -or ((Get-Item -LiteralPath $builtExe).Length -le 0)) {
     throw "Expected compiled native executable missing or empty: $builtExe"
 }

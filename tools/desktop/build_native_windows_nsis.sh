@@ -2,7 +2,7 @@
 # ==============================================================================
 # Seaow Music — Linux-Host Pure-Rust Native Windows NSIS Installer Builder
 #
-# Packages ONLY the single pure-Rust Windows executable (`seaow-music.exe`)
+# Packages ONLY the single pure-Rust Windows executable (`SeaowMusic.exe`)
 # and channel-specific app icon (`icons/icon.ico`) into
 # `SeaowMusic_<version>_x64-setup.exe` using `makensis`.
 #
@@ -190,13 +190,13 @@ STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${STAGE_DIR}"' EXIT
 
 install -d -m 0755 "${STAGE_DIR}/icons"
-install -m 0644 "${EXE_PATH}" "${STAGE_DIR}/seaow-music.exe"
+install -m 0644 "${EXE_PATH}" "${STAGE_DIR}/SeaowMusic.exe"
 install -m 0644 "${ICON_PATH}" "${STAGE_DIR}/icons/icon.ico"
 
 assert_dir_free_of_forbidden "${STAGE_DIR}"
 
 STAGED_LIST="$(cd "${STAGE_DIR}" && find . -type f | LC_ALL=C sort)"
-EXPECTED_LIST=$'./icons/icon.ico\n./seaow-music.exe'
+EXPECTED_LIST=$'./SeaowMusic.exe\n./icons/icon.ico'
 if [[ "${STAGED_LIST}" != "${EXPECTED_LIST}" ]]; then
   echo "Unexpected staging payload in ${STAGE_DIR}:" >&2
   echo "${STAGED_LIST}" >&2

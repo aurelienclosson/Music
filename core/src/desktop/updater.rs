@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 #[cfg(test)]
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -629,19 +628,14 @@ pub fn install_and_restart(
         return Err(err.to_ffi_error());
     }
 
-    let mut cmd = Command::new(&verified.binary_path);
-    cmd.env("SEAOW_UPDATE_RESTART", std::process::id().to_string());
-    cmd.env("SEAOW_NO_SHADOW", "1");
+    let is_channel_switch = verified
+        .channel
+        .is_some_and(|target| target != installed_channel);
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        super::instance::allow_foreground_for(None);
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    if let Err(spawn_err) = cmd.spawn() {
-        let err = UpdaterError::SpawnFailed(spawn_err.to_string());
+    if let Err(err) = super::updater_switch::spawn_verified_update(
+        &verified.binary_path,
+        is_channel_switch,
+    ) {
         let localized = err.user_message(lang);
         set_status(|st| {
             st.status.stage = "error".into();

@@ -3,8 +3,8 @@
 //!
 //! Replaces `libmpv` as the default Seaow Music desktop audio backend with zero external dynamic
 //! libraries (`mpv-2.dll` / `libmpv.so.2`), zero plaintext temp files for `.seao` v2 offline
-//! tracks, 10-band RBJ biquad EQ, adaptive loudness normalization, and bounded ~2 MiB HTTP range
-//! streaming.
+//! tracks, 10-band RBJ biquad EQ, adaptive loudness normalization, lock-free CPAL output, and
+//! bounded 1 MiB (`256 KiB x 4`) HTTP range streaming with async prefetch and automatic retries.
 
 pub mod dsp;
 pub mod output;
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::codecs::registry::CodecRegistry;
@@ -27,7 +27,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, TimeBase};
 use symphonia_opus::OpusDecoder;
 
 use crate::audio::Audio;
@@ -36,7 +36,9 @@ use crate::desktop::seao_stream::{parse_seao_uri, volatile_zeroize, SeaoStreamRe
 use crate::runtime::SeaowRuntime;
 
 use self::dsp::{downmix_to_stereo, DspChain, StereoResampler};
-use self::output::{CpalAudioOutput, PcmRingBuffer};
+use self::output::{
+    extract_url_duration_secs, shared_audio_tokio_handle, CpalAudioOutput, PcmRingBuffer,
+};
 use self::stream_source::{HttpRangeMediaSource, SeaoMediaSource};
 
 /// Builds the canonical Seaow Music Symphonia codec registry (all enabled codecs + pure-Rust
@@ -46,73 +48,6 @@ pub fn build_codec_registry() -> CodecRegistry {
     symphonia::default::register_enabled_codecs(&mut codecs);
     codecs.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
     codecs
-}
-
-/// Decodes a `MediaSource` completely into interleaved stereo `f32` PCM (`(sample_rate, pcm)`).
-/// Used for deterministic headless verification of WAV, Opus, and `.seao` v2 decoding.
-#[cfg(test)]
-pub(crate) fn decode_media_source_to_pcm(
-    source: Box<dyn MediaSource>,
-    hint_ext: Option<&str>,
-) -> Result<(u32, Vec<f32>), String> {
-    let codecs = build_codec_registry();
-    let mss = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
-    let mut hint = Hint::new();
-    if let Some(ext) = hint_ext {
-        hint.with_extension(ext);
-    }
-    let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            mss,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(|e| format!("probe_failed: {e}"))?;
-
-    let track = format
-        .default_track(TrackType::Audio)
-        .or_else(|| format.first_track(TrackType::Audio))
-        .ok_or_else(|| "no_audio_track".to_owned())?;
-    let track_id = track.id;
-    let codec_params = track
-        .codec_params
-        .as_ref()
-        .and_then(|p| p.audio())
-        .ok_or_else(|| "no_audio_codec_params".to_owned())?
-        .clone();
-    let mut decoder = codecs
-        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
-        .map_err(|e| format!("decoder_init_failed: {e}"))?;
-
-    let mut out_rate = codec_params.sample_rate.unwrap_or(48_000);
-    let mut pcm_out = Vec::new();
-    let mut raw_interleaved = Vec::new();
-    let mut stereo_buf = Vec::new();
-
-    while let Some(packet) = format
-        .next_packet()
-        .map_err(|e| format!("next_packet_failed: {e}"))?
-    {
-        if packet.track_id != track_id {
-            continue;
-        }
-        let decoded = match decoder.decode(&packet) {
-            Ok(buf) => buf,
-            Err(SymphoniaError::DecodeError(_)) => continue,
-            Err(e) => return Err(format!("decode_failed: {e}")),
-        };
-        if decoded.is_empty() {
-            continue;
-        }
-        out_rate = decoded.spec().rate().max(1);
-        let channels = decoded.num_planes().max(1);
-        raw_interleaved.clear();
-        decoded.copy_to_vec_interleaved::<f32>(&mut raw_interleaved);
-        downmix_to_stereo(&raw_interleaved, channels, &mut stereo_buf);
-        pcm_out.extend_from_slice(&stereo_buf);
-    }
-    Ok((out_rate, pcm_out))
 }
 
 enum DecodeCmd {
@@ -149,9 +84,8 @@ impl SharedTelemetry {
     }
 }
 
-/// Live pure-Rust Symphonia + CPAL playback deck client.
+/// Live pure-Rust Symphonia + CPAL playback deck client with automatic WASAPI/ALSA self-healing.
 pub struct SymphoniaClient {
-    _output: CpalAudioOutput,
     ring: Arc<PcmRingBuffer>,
     cmd_tx: Sender<DecodeCmd>,
     telemetry: Arc<Mutex<SharedTelemetry>>,
@@ -178,7 +112,6 @@ impl SymphoniaClient {
     pub fn try_open(runtime: Arc<SeaowRuntime>) -> Result<Self, String> {
         let output = CpalAudioOutput::try_open()?;
         let ring = output.ring();
-        let output_rate = output.sample_rate();
         let telemetry = Arc::new(Mutex::new(SharedTelemetry::new()));
         let (cmd_tx, cmd_rx) = mpsc::channel::<DecodeCmd>();
 
@@ -187,12 +120,11 @@ impl SymphoniaClient {
         let worker = std::thread::Builder::new()
             .name("seaow-symphonia".into())
             .spawn(move || {
-                decode_worker_loop(runtime, worker_ring, output_rate, worker_tel, cmd_rx);
+                decode_worker_loop(runtime, Some(output), worker_ring, worker_tel, cmd_rx);
             })
             .map_err(|e| format!("symphonia_worker_spawn_failed: {e}"))?;
 
         Ok(Self {
-            _output: output,
             ring,
             cmd_tx,
             telemetry,
@@ -222,11 +154,11 @@ impl SymphoniaClient {
             *guard = Arc::clone(&next_cancel);
         }
         self.ring.set_paused(!auto_play);
-        self.ring.clear();
         {
             let mut tel = self.telemetry.lock().unwrap_or_else(|e| e.into_inner());
             tel.eof_reached = false;
             tel.buffering = true;
+            tel.duration_secs = None;
             tel.position_secs = start_seconds.filter(|s| s.is_finite() && *s >= 0.0).unwrap_or(0.0);
         }
         self.cmd_tx
@@ -312,6 +244,8 @@ struct ActiveStream {
     format: Box<dyn FormatReader>,
     decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
     track_id: u32,
+    time_base: Option<TimeBase>,
+    duration_secs: Option<f64>,
     src_rate: u32,
     base_pos_secs: f64,
     cancel: Arc<AtomicBool>,
@@ -321,11 +255,12 @@ struct ActiveStream {
 
 fn decode_worker_loop(
     runtime: Arc<SeaowRuntime>,
+    mut output: Option<CpalAudioOutput>,
     ring: Arc<PcmRingBuffer>,
-    output_rate: u32,
     telemetry: Arc<Mutex<SharedTelemetry>>,
     cmd_rx: Receiver<DecodeCmd>,
 ) {
+    let mut output_rate = output.as_ref().map_or(ring.sample_rate(), CpalAudioOutput::sample_rate);
     let codecs = build_codec_registry();
     let mut audio_settings = Audio::default().sanitized();
     let mut dsp = DspChain::new(output_rate, &audio_settings);
@@ -333,6 +268,10 @@ fn decode_worker_loop(
     let mut raw_buf: Vec<f32> = Vec::with_capacity(4096);
     let mut stereo_buf: Vec<f32> = Vec::with_capacity(4096);
     let mut resampled_buf: Vec<f32> = Vec::with_capacity(4096);
+    let mut pending_offset: usize = 0;
+    let mut last_cb_ticks = ring.callback_ticks();
+    let mut last_cb_progress = Instant::now();
+    let mut last_reopen_attempt = Instant::now() - Duration::from_secs(10);
 
     loop {
         // Always drain pending control commands first so Load/Seek/Stop preempt promptly.
@@ -354,6 +293,8 @@ fn decode_worker_loop(
                 DecodeCmd::Shutdown => break,
                 DecodeCmd::Stop => {
                     active = None;
+                    resampled_buf.clear();
+                    pending_offset = 0;
                     ring.clear();
                     continue;
                 }
@@ -374,13 +315,19 @@ fn decode_worker_loop(
                                     track_id: Some(stream.track_id),
                                 },
                             );
-                            if seek_res.is_ok() {
+                            if let Ok(seeked) = seek_res {
                                 stream.decoder.reset();
                                 stream.resampler.reset();
                                 dsp.reset();
+                                resampled_buf.clear();
+                                pending_offset = 0;
                                 ring.clear();
                                 ring.reset_played_frames(0);
-                                stream.base_pos_secs = target_secs.max(0.0);
+                                stream.base_pos_secs = stream
+                                    .time_base
+                                    .and_then(|tb| tb.calc_time(seeked.actual_ts).map(|t| t.as_secs_f64()))
+                                    .filter(|p| p.is_finite() && *p >= 0.0)
+                                    .unwrap_or_else(|| target_secs.max(0.0));
                                 stream.decoder_eof = false;
                                 let mut tel = telemetry.lock().unwrap_or_else(|e| e.into_inner());
                                 tel.position_secs = stream.base_pos_secs;
@@ -398,9 +345,13 @@ fn decode_worker_loop(
                     cancel,
                 } => {
                     active = None;
+                    resampled_buf.clear();
+                    pending_offset = 0;
                     ring.clear();
                     ring.reset_played_frames(0);
                     dsp.reset();
+                    last_cb_ticks = ring.callback_ticks();
+                    last_cb_progress = Instant::now();
                     {
                         let mut tel = telemetry.lock().unwrap_or_else(|e| e.into_inner());
                         tel.events.push(MpvPolledEvent::StartFile);
@@ -443,12 +394,48 @@ fn decode_worker_loop(
             }
         }
 
-        // Pump active stream decode into ring buffer.
+        // CoreAudio-style self-healing WASAPI/ALSA watchdog: auto-rebind default output device
+        // whenever an output error occurs or callbacks stall > 1.5 s while playing non-empty PCM.
+        let cur_ticks = ring.callback_ticks();
+        if cur_ticks != last_cb_ticks || ring.is_paused() || ring.queued_samples() < 1024 {
+            last_cb_ticks = cur_ticks;
+            last_cb_progress = Instant::now();
+        }
+        let stalled_device = !ring.is_paused()
+            && ring.queued_samples() >= 1024
+            && last_cb_progress.elapsed() >= Duration::from_millis(1500);
+        if (ring.is_output_failed() || stalled_device || output.is_none())
+            && last_reopen_attempt.elapsed() >= Duration::from_millis(1200)
+        {
+            last_reopen_attempt = Instant::now();
+            log::warn!("audio output device interrupted or stalled; hot-reopening default device");
+            output = None;
+            if let Ok(reopened) = CpalAudioOutput::reopen_for_ring(Arc::clone(&ring)) {
+                let new_rate = reopened.sample_rate();
+                if new_rate != output_rate {
+                    if let Some(ref mut stream) = active {
+                        stream.base_pos_secs +=
+                            ring.played_frames() as f64 / f64::from(output_rate);
+                        ring.reset_played_frames(0);
+                        stream.resampler.set_rates(stream.src_rate, new_rate);
+                    }
+                    output_rate = new_rate;
+                    dsp = DspChain::new(output_rate, &audio_settings);
+                }
+                output = Some(reopened);
+                last_cb_ticks = ring.callback_ticks();
+                last_cb_progress = Instant::now();
+            }
+        }
+
+        // Pump active stream decode into ring buffer without ever trapping control commands.
         let Some(ref mut stream) = active else {
             continue;
         };
         if stream.cancel.load(Ordering::SeqCst) {
             active = None;
+            resampled_buf.clear();
+            pending_offset = 0;
             continue;
         }
 
@@ -457,6 +444,18 @@ fn decode_worker_loop(
         {
             let mut tel = telemetry.lock().unwrap_or_else(|e| e.into_inner());
             tel.position_secs = stream.base_pos_secs + played_secs;
+        }
+
+        // Drain any remaining pending PCM slice into the ring buffer non-blockingly.
+        if pending_offset < resampled_buf.len() {
+            let pushed = ring.push_stereo(&resampled_buf[pending_offset..]);
+            pending_offset += pushed;
+            if pending_offset < resampled_buf.len() {
+                std::thread::sleep(Duration::from_millis(8));
+                continue;
+            }
+            resampled_buf.clear();
+            pending_offset = 0;
         }
 
         if stream.decoder_eof {
@@ -472,9 +471,9 @@ fn decode_worker_loop(
             continue;
         }
 
-        // Keep ~160 ms ahead in ring buffer; sleep briefly when full to keep CPU usage near 0%.
-        let high_water = (output_rate as usize * 2) / 5;
-        if ring.queued_samples() >= high_water.saturating_sub(4096) {
+        // Keep ~280 ms ahead in the lock-free ring buffer; sleep briefly when full (~0% CPU).
+        let high_water = ring.capacity_samples().saturating_sub(4096);
+        if ring.queued_samples() >= high_water {
             std::thread::sleep(Duration::from_millis(10));
             continue;
         }
@@ -501,16 +500,13 @@ fn decode_worker_loop(
                         stream.resampler.resample_stereo(&stereo_buf, &mut resampled_buf);
                         dsp.process_stereo_interleaved(&mut resampled_buf);
 
-                        let mut offset = 0;
-                        while offset < resampled_buf.len() {
-                            if stream.cancel.load(Ordering::SeqCst) {
-                                break;
-                            }
-                            let pushed = ring.push_stereo(&resampled_buf[offset..]);
-                            offset += pushed;
-                            if offset < resampled_buf.len() {
-                                std::thread::sleep(Duration::from_millis(8));
-                            }
+                        let pushed = ring.push_stereo(&resampled_buf);
+                        if pushed < resampled_buf.len() {
+                            pending_offset = pushed;
+                            std::thread::sleep(Duration::from_millis(8));
+                        } else {
+                            resampled_buf.clear();
+                            pending_offset = 0;
                         }
                     }
                     Err(SymphoniaError::DecodeError(_)) => {}
@@ -528,7 +524,23 @@ fn decode_worker_loop(
             Err(SymphoniaError::IoError(ref io_err))
                 if io_err.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
-                stream.decoder_eof = true;
+                let cur_pos = stream.base_pos_secs
+                    + (ring.played_frames() as f64 / f64::from(output_rate));
+                let premature = stream
+                    .duration_secs
+                    .is_some_and(|dur| dur > 10.0 && cur_pos + 3.0 < dur);
+                if premature && !stream.cancel.load(Ordering::SeqCst) {
+                    log::warn!(
+                        "symphonia premature unexpected EOF at {:.1}s / {:?}s; signaling retry",
+                        cur_pos,
+                        stream.duration_secs
+                    );
+                    let mut tel = telemetry.lock().unwrap_or_else(|e| e.into_inner());
+                    tel.events.push(MpvPolledEvent::EndFileError(-13));
+                    active = None;
+                } else {
+                    stream.decoder_eof = true;
+                }
             }
             Err(SymphoniaError::IoError(ref io_err))
                 if io_err.kind() == std::io::ErrorKind::Interrupted =>
@@ -566,23 +578,8 @@ fn open_stream_for_load(
         let reader = reader_res?;
         Box::new(SeaoMediaSource::new(reader, Arc::clone(&cancel)))
     } else {
-        let rt_handle = tokio::runtime::Handle::try_current()
-            .or_else(|_| {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|e| e.to_string())?;
-                // Store handle in a leaked minimal thread-local only if no runtime exists;
-                // in SeaowRuntime, `runtime.http` already runs under a Tokio runtime.
-                Err::<tokio::runtime::Handle, String>(format!("no_tokio_handle:{rt:?}"))
-            });
-        let handle = match rt_handle {
-            Ok(h) => h,
-            Err(_) => {
-                // Create a lightweight dedicated single-thread runtime handle for standalone workers.
-                shared_audio_tokio_handle()?
-            }
-        };
+        let handle = tokio::runtime::Handle::try_current()
+            .or_else(|_| shared_audio_tokio_handle())?;
         let http = HttpRangeMediaSource::open(url, user_agent, handle, Arc::clone(&cancel))?;
         Box::new(http)
     };
@@ -602,9 +599,12 @@ fn open_stream_for_load(
         .or_else(|| format.first_track(TrackType::Audio))
         .ok_or_else(|| "no_audio_track".to_owned())?;
     let track_id = track.id;
-    let duration_secs = track.time_base.zip(track.duration).and_then(|(tb, dur)| {
-        tb.calc_duration(dur).map(|t| t.as_secs_f64())
-    });
+    let time_base = track.time_base;
+    let duration_secs = time_base
+        .zip(track.duration)
+        .and_then(|(tb, dur)| tb.calc_duration(dur).map(|t| t.as_secs_f64()))
+        .filter(|d| d.is_finite() && *d > 0.5)
+        .or_else(|| extract_url_duration_secs(url));
     let codec_params = track
         .codec_params
         .as_ref()
@@ -621,18 +621,34 @@ fn open_stream_for_load(
         let secs = start.floor() as i64;
         let nanos = ((start - secs as f64) * 1e9) as u32;
         if let Some(time) = Time::try_new(secs, nanos.min(999_999_999)) {
-            if format
-                .seek(
-                    SeekMode::Coarse,
-                    SeekTo::Time {
-                        time,
-                        track_id: Some(track_id),
-                    },
-                )
-                .is_ok()
-            {
-                decoder.reset();
-                base_pos_secs = start;
+            match format.seek(
+                SeekMode::Coarse,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(track_id),
+                },
+            ) {
+                Ok(seeked) => {
+                    decoder.reset();
+                    base_pos_secs = time_base
+                        .and_then(|tb| tb.calc_time(seeked.actual_ts).map(|t| t.as_secs_f64()))
+                        .filter(|p| p.is_finite() && *p >= 0.0)
+                        .unwrap_or(start);
+                }
+                Err(_) => {
+                    // Container lacks a seek index (e.g. unindexed WebM): rewind cleanly to 0 so
+                    // playback recovers instead of leaving the demuxer stranded at EOF.
+                    if let Some(zero) = Time::try_new(0, 0) {
+                        let _ = format.seek(
+                            SeekMode::Coarse,
+                            SeekTo::Time {
+                                time: zero,
+                                track_id: Some(track_id),
+                            },
+                        );
+                    }
+                    decoder.reset();
+                }
             }
         }
     }
@@ -642,6 +658,8 @@ fn open_stream_for_load(
             format,
             decoder,
             track_id,
+            time_base,
+            duration_secs,
             src_rate,
             base_pos_secs,
             cancel,
@@ -650,21 +668,4 @@ fn open_stream_for_load(
         },
         duration_secs,
     ))
-}
-
-fn shared_audio_tokio_handle() -> Result<tokio::runtime::Handle, String> {
-    use std::sync::OnceLock;
-    static AUDIO_RT: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
-    let res = AUDIO_RT.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .thread_name("seaow-audio-net")
-            .build()
-            .map_err(|e| format!("audio_tokio_init_failed: {e}"))
-    });
-    match res {
-        Ok(rt) => Ok(rt.handle().clone()),
-        Err(e) => Err(e.clone()),
-    }
 }

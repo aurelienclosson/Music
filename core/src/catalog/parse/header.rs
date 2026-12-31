@@ -273,11 +273,34 @@ pub(crate) fn sanitize_header_description(raw: &str) -> String {
     trimmed.to_owned()
 }
 
+fn header_subscriber_stats(h: &Value) -> String {
+    if let Some(m) = h.get("monthlyListenerCount").map(text) {
+        let trimmed = m.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    if let Some(btn) = find_key(h, "subscribeButtonRenderer") {
+        for key in ["longSubscriberCountText", "shortSubscriberCountText"] {
+            if let Some(val) = btn.get(key).map(text) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_owned();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 fn build_standard_header(h: &Value, root: &Value) -> Header {
     let sub = h.get("subtitle");
     let description = h
         .pointer("/description/musicDescriptionShelfRenderer/description")
-        .or_else(|| h.get("description"));
+        .or_else(|| h.get("description"))
+        .or_else(|| {
+            find_key(root, "musicDescriptionShelfRenderer").and_then(|s| s.get("description"))
+        });
     let mut who = Entry::default();
     credits(h.get("straplineTextOne").map(runs).unwrap_or(&[]), &mut who);
     if who.artist.is_empty() {
@@ -288,6 +311,17 @@ fn build_standard_header(h: &Value, root: &Value) -> Header {
             who.artist = author;
         }
     }
+    let second_sub = h
+        .get("secondSubtitle")
+        .map(text)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let stats = if second_sub.is_empty() {
+        header_subscriber_stats(h)
+    } else {
+        second_sub
+    };
     Header {
         title: h
             .get("title")
@@ -304,12 +338,7 @@ fn build_standard_header(h: &Value, root: &Value) -> Header {
             .and_then(cover_or_sources),
         artist: who.artist,
         artist_id: who.artist_id,
-        stats: h
-            .get("secondSubtitle")
-            .map(text)
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
+        stats,
         order: playlist_order(root),
         audio_playlist_id: header_audio_playlist_id(h),
         in_library: header_in_library(h),

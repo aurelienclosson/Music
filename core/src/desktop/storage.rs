@@ -28,6 +28,7 @@ const KNOWN_SETTING_KEYS: &[&str] = &[
     "density",
     "language",
     "sidebarWidth",
+    "playlistOrder",
     "volume",
     "muted",
     "audio",
@@ -391,6 +392,7 @@ pub struct DesktopSettings {
     pub density: String,
     pub language: String,
     pub sidebar_width: u16,
+    pub playlist_order: Vec<String>,
     pub volume: u8,
     pub muted: bool,
     pub audio: Audio,
@@ -416,6 +418,7 @@ impl Default for DesktopSettings {
             density: "comfortable".into(),
             language: "auto".into(),
             sidebar_width: 244,
+            playlist_order: Vec::new(),
             volume: 78,
             muted: false,
             audio: Audio::default(),
@@ -454,6 +457,18 @@ impl DesktopSettings {
             _ => "auto".into(),
         };
         self.sidebar_width = self.sidebar_width.clamp(72, 360);
+        let mut seen_pl = std::collections::HashSet::new();
+        self.playlist_order = self
+            .playlist_order
+            .into_iter()
+            .filter_map(|id| {
+                let clean: String = id.chars().filter(|c| !c.is_control()).collect();
+                let trimmed = clean.trim();
+                (!trimmed.is_empty() && trimmed.len() <= 128 && seen_pl.insert(trimmed.to_owned()))
+                    .then(|| trimmed.to_owned())
+            })
+            .take(512)
+            .collect();
         self.volume = self.volume.min(100);
         self.audio = self.audio.sanitized();
         self.lastfm_username = self

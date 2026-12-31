@@ -1,11 +1,11 @@
 [package]
-name = "seaow-music"
+name = "SeaowMusic"
 version = "2.4.10"
 description = "Seaow Music Application"
 authors = ["Seaow"]
 edition = "2021"
 publish = false
-default-run = "seaow-music"
+default-run = "SeaowMusic"
 
 [lib]
 name = "seaow_music_lib"
@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-engine = { path = "../../../core" }
+engine = { package = "SeaowEngine", path = "../../../core" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

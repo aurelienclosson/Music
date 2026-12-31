@@ -533,3 +533,42 @@ fn header_page_header_view_model_falls_back_to_page_title_on_missing_or_blank_dy
     }
 }
 
+#[test]
+fn artist_header_extracts_about_shelf_description_and_monthly_listeners() {
+    let payload = json!({
+        "header": {
+            "musicImmersiveHeaderRenderer": {
+                "title": { "runs": [{ "text": "Temper City" }] },
+                "monthlyListenerCount": { "runs": [{ "text": "106 M auditeurs/mois" }] },
+                "subscriptionButton": {
+                    "subscribeButtonRenderer": {
+                        "subscribed": false,
+                        "longSubscriberCountText": { "runs": [{ "text": "420 k abonnés" }] }
+                    }
+                }
+            }
+        },
+        "contents": {
+            "singleColumnBrowseResultsRenderer": {
+                "tabs": [{
+                    "tabRenderer": {
+                        "content": {
+                            "sectionListRenderer": {
+                                "contents": [{
+                                    "musicDescriptionShelfRenderer": {
+                                        "description": { "runs": [{ "text": "Trio électronique de Melbourne." }] }
+                                    }
+                                }]
+                            }
+                        }
+                    }
+                }]
+            }
+        }
+    });
+    let h = header(&payload).expect("artist header");
+    assert_eq!(h.title, "Temper City");
+    assert_eq!(h.stats, "106 M auditeurs/mois");
+    assert_eq!(h.description, "Trio électronique de Melbourne.");
+}
+

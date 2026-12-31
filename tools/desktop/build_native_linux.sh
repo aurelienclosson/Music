@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Seaow Music — Pure-Rust Single-Process Native Linux Packaging Script
+# Seaow Music — Pure-Rust Single-Process Native Linux Packaging Script (`mizu`)
 #
-# Owns Linux x86_64 compilation and packaging for `seaowdesktop` (`seaowmusic`).
+# Owns Linux x86_64 compilation and packaging for `SeaowDesktop` (`SeaowMusic`).
 # Enforces:
 #   - Immutable tracked source files (`Cargo.toml` versions are never mutated)
-#   - Single-install OS identity (`seaow-music`, `com.seaow.music`, `Seaow Music`)
-#     with channel-isolated output dirs (`release`, `beta`, `nightly`) and
-#     channel-specific application icons (Espresso Dark / Crema Light / Cold Brew Midnight)
+#   - Canonical binary name `/usr/bin/SeaowMusic`, icon `SeaowMusic`, and
+#     `.deb` deliverable `SeaowMusic_<version>_x86_64.deb`
 #   - Deterministic root-owned `.deb` assembly (`dpkg-deb --root-owner-group`)
-#     depending strictly on `libasound2t64 | libasound2, libc6`
-#   - Zero libmpv, zero WebKit2GTK, zero WebView, zero Deno, and zero yt-dlp
+#     depending strictly on native GTK3 + Cairo + Pango + FontConfig + ALSA
+#   - Zero iced, zero wgpu, zero libmpv, zero WebKit2GTK, zero Deno, zero yt-dlp
 # ==============================================================================
 set -euo pipefail
 
@@ -101,11 +100,13 @@ if [[ -z "${SEAOW_DISCORD_APP_ID:-}" && -f "${DISCORD_ENV}" ]]; then
   done < "${DISCORD_ENV}"
 fi
 
-# Unified single-install identity across release / beta / nightly (users switch channel in-app).
-PKG_NAME="seaow-music"
-BINARY_NAME="seaow-music"
+# Debian package name must be lowercase per Policy 5.6.1; installed binary & artifacts are canonical `SeaowMusic`.
+PKG_NAME="seaowmusic"
+BINARY_NAME="SeaowMusic"
 DESKTOP_ID="com.seaow.music"
 DISPLAY_NAME="Seaow Music"
+DEB_FILENAME="SeaowMusic_${VERSION}_x86_64.deb"
+RUN_FILENAME="SeaowMusic_${VERSION}_x86_64.run"
 
 CHANNEL_ICONS_DIR="${ROOT_DIR}/apps/flutter/assets/icons/channels/${CHANNEL}"
 if [[ -d "${CHANNEL_ICONS_DIR}" ]]; then
@@ -121,7 +122,7 @@ trap 'rm -rf -- "${STAGE_TEMP}"' EXIT
 echo "==> Building Seaow Music Pure-Rust Native for Linux x86_64 (channel: ${CHANNEL}, version: ${VERSION})"
 (
   cd "${ROOT_DIR}"
-  SEAOW_CHANNEL="${CHANNEL}" cargo build --release -p seaowdesktop --bin seaowmusic
+  SEAOW_CHANNEL="${CHANNEL}" cargo build --release -p SeaowDesktop --bin SeaowMusic
 )
 
 MANIFEST_SHA_AFTER="$(sha256sum "${NATIVE_MANIFEST}" | awk '{ print $1 }')"
@@ -131,7 +132,7 @@ if [[ "${MANIFEST_SHA_BEFORE}" != "${MANIFEST_SHA_AFTER}" ]]; then
 fi
 
 TARGET_ROOT="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}"
-BUILT_BIN="${TARGET_ROOT}/release/seaowmusic"
+BUILT_BIN="${TARGET_ROOT}/release/SeaowMusic"
 if [[ ! -s "${BUILT_BIN}" ]]; then
   echo "Expected compiled native binary missing or empty: ${BUILT_BIN}" >&2
   exit 1
@@ -176,7 +177,7 @@ Icon=${BINARY_NAME}
 Terminal=false
 Categories=AudioVideo;Audio;Music;Player;
 Keywords=music;youtube;player;audio;
-StartupWMClass=${BINARY_NAME}
+StartupWMClass=${DESKTOP_ID}
 StartupNotify=true
 EOF
 chmod 0644 "${DESKTOP_FILE}"
@@ -189,23 +190,25 @@ Version: ${VERSION}
 Section: sound
 Priority: optional
 Architecture: amd64
+Replaces: seaow-music
+Conflicts: seaow-music
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libasound2t64 | libasound2, libc6
+Depends: libgtk-3-0t64 | libgtk-3-0, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libfontconfig1, libasound2t64 | libasound2, libc6
 Maintainer: Seaow <support@seaow.com>
 Homepage: https://music.seaow.com
 Description: ${DISPLAY_NAME} pure-Rust single-process desktop music player
- Ultra-low-memory GPU-accelerated desktop music player powered by iced,
- wgpu, engine, Symphonia, symphonia-opus, and CPAL ALSA output.
+ Ultra-low-memory native desktop music player powered by mizu (GTK3, Cairo,
+ Pango), engine, Symphonia, symphonia-opus, and CPAL ALSA output.
 EOF
 chmod 0644 "${CONTROL_FILE}"
 
-# Enforce strict zero-bloat and zero-libmpv packaging invariant before building the archive.
+# Enforce strict zero-bloat packaging invariant before building the archive.
 FORBIDDEN_MATCH="$(find "${DEB_ROOT}" -iregex '.*\(webkit\|webview\|deno\|yt-dlp\|libmpv\|mpv-2\|\.dll\|\.exe\).*' -print -quit)"
 if [[ -n "${FORBIDDEN_MATCH}" ]]; then
   echo "Refusing to package forbidden non-native artifact in .deb tree: ${FORBIDDEN_MATCH}" >&2
   exit 1
 fi
-if grep -Eqi 'webkit|webview|deno|yt-dlp|libmpv' "${CONTROL_FILE}"; then
+if grep -Eqi 'webkit|webview|deno|yt-dlp|libmpv|\biced\b|\bwgpu\b' "${CONTROL_FILE}"; then
   echo "Refusing .deb control metadata containing forbidden legacy dependencies." >&2
   exit 1
 fi
@@ -215,27 +218,146 @@ if [[ -n "${SOURCE_DATE_EPOCH:-}" ]]; then
   find "${DEB_ROOT}" -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 fi
 
-STAGED_DEB="${STAGE_TEMP}/SeaowMusicNative_latest_x86_64.deb"
+STAGED_DEB="${STAGE_TEMP}/${DEB_FILENAME}"
 dpkg-deb --root-owner-group --build "${DEB_ROOT}" "${STAGED_DEB}" >/dev/null
+
+# Build universal zero-root self-extracting Linux installer (.run) for Bazzite, SteamOS, Fedora,
+# Arch, NixOS, openSUSE, Debian, Ubuntu, Mint, and Pop!_OS (zero sudo, zero FUSE required).
+RUN_PAYLOAD_ROOT="${STAGE_TEMP}/run_payload"
+install -d -m 0755 "${RUN_PAYLOAD_ROOT}/icons"
+install -m 0755 "${BUILT_BIN}" "${RUN_PAYLOAD_ROOT}/${BINARY_NAME}"
+for ICON_FILE in "32x32.png" "64x64.png" "128x128.png" "128x128@2x.png" "icon.png"; do
+  SIZE_DIR="${ICON_SIZES[${ICON_FILE}]}"
+  install -d -m 0755 "${RUN_PAYLOAD_ROOT}/icons/${SIZE_DIR}"
+  install -m 0644 "${ICONS_DIR}/${ICON_FILE}" "${RUN_PAYLOAD_ROOT}/icons/${SIZE_DIR}/${BINARY_NAME}.png"
+done
+
+RUN_ARCHIVE="${STAGE_TEMP}/payload.tar.gz"
+tar -C "${RUN_PAYLOAD_ROOT}" -czf "${RUN_ARCHIVE}" "${BINARY_NAME}" icons
+
+STAGED_RUN="${STAGE_TEMP}/${RUN_FILENAME}"
+cat > "${STAGED_RUN}" <<'RUN_HEADER'
+#!/bin/sh
+# Seaow Music — Universal Zero-Root Linux Installer (Bazzite / SteamOS / Fedora / Arch / Debian / Ubuntu)
+set -eu
+
+NO_LAUNCH=0
+UNINSTALL=0
+for arg in "$@"; do
+  case "$arg" in
+    --no-launch) NO_LAUNCH=1 ;;
+    --uninstall) UNINSTALL=1 ;;
+    -h|--help)
+      echo "Usage: $0 [--no-launch] [--uninstall]"
+      exit 0
+      ;;
+  esac
+done
+
+BIN_DIR="${XDG_BIN_HOME:-${HOME}/.local/bin}"
+DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}"
+BIN_PATH="${BIN_DIR}/SeaowMusic"
+DESKTOP_PATH="${DATA_DIR}/applications/com.seaow.music.desktop"
+
+if [ "${UNINSTALL}" = "1" ]; then
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -x SeaowMusic >/dev/null 2>&1 || true
+    pkill -x seaow-music >/dev/null 2>&1 || true
+  fi
+  rm -f "${BIN_PATH}" "${BIN_DIR}/seaow-music" "${DESKTOP_PATH}"
+  for sz in 32x32 64x64 128x128 256x256 512x512; do
+    rm -f "${DATA_DIR}/icons/hicolor/${sz}/apps/SeaowMusic.png"
+  done
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${DATA_DIR}/applications" >/dev/null 2>&1 || true
+  fi
+  echo "Seaow Music removed from ${BIN_DIR}."
+  exit 0
+fi
+
+if command -v pkill >/dev/null 2>&1; then
+  pkill -x SeaowMusic >/dev/null 2>&1 || true
+  pkill -x seaow-music >/dev/null 2>&1 || true
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf -- "${TMP_DIR}"' EXIT
+
+PAYLOAD_LINE="$(awk '/^__SEAOW_PAYLOAD_BELOW__$/ { print NR + 1; exit 0 }' "$0")"
+tail -n +"${PAYLOAD_LINE}" "$0" | tar -xz -C "${TMP_DIR}"
+
+mkdir -p "${BIN_DIR}" "${DATA_DIR}/applications"
+cp "${TMP_DIR}/SeaowMusic" "${BIN_PATH}.tmp"
+chmod 0755 "${BIN_PATH}.tmp"
+mv -f "${BIN_PATH}.tmp" "${BIN_PATH}"
+rm -f "${BIN_DIR}/seaow-music"
+
+for sz in 32x32 64x64 128x128 256x256 512x512; do
+  if [ -f "${TMP_DIR}/icons/${sz}/SeaowMusic.png" ]; then
+    mkdir -p "${DATA_DIR}/icons/hicolor/${sz}/apps"
+    cp "${TMP_DIR}/icons/${sz}/SeaowMusic.png" "${DATA_DIR}/icons/hicolor/${sz}/apps/SeaowMusic.png"
+    chmod 0644 "${DATA_DIR}/icons/hicolor/${sz}/apps/SeaowMusic.png"
+  fi
+done
+
+cat > "${DESKTOP_PATH}" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Seaow Music
+GenericName=Music Player
+Comment=Single-process pure-Rust desktop music player for YouTube Music
+Exec="${BIN_PATH}" %U
+Icon=SeaowMusic
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=music;youtube;player;audio;
+StartupWMClass=com.seaow.music
+StartupNotify=true
+EOF
+chmod 0644 "${DESKTOP_PATH}"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "${DATA_DIR}/applications" >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "${DATA_DIR}/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
+echo "Seaow Music installed to ${BIN_PATH}."
+if [ "${NO_LAUNCH}" = "0" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+  nohup "${BIN_PATH}" >/dev/null 2>&1 </dev/null &
+fi
+exit 0
+__SEAOW_PAYLOAD_BELOW__
+RUN_HEADER
+cat "${RUN_ARCHIVE}" >> "${STAGED_RUN}"
+chmod 0755 "${STAGED_RUN}"
 
 mkdir -p "${OUT_DIR}"
 rm -f \
+  "${OUT_DIR}/SeaowMusic" \
+  "${OUT_DIR}/SeaowMusic.sig" \
+  "${OUT_DIR}"/SeaowMusic_*_x86_64.deb \
+  "${OUT_DIR}"/SeaowMusic_*_x86_64.deb.sig \
+  "${OUT_DIR}"/SeaowMusic_*_x86_64.run \
+  "${OUT_DIR}"/SeaowMusic_*_x86_64.run.sig \
   "${OUT_DIR}/SeaowMusicNative_latest_x86_64.deb" \
   "${OUT_DIR}/SeaowMusicNative_latest_x86_64.deb.sig" \
   "${OUT_DIR}/seaow-music-native-linux-x86_64" \
   "${OUT_DIR}/seaow-music-native-linux-x86_64.sig" \
   "${OUT_DIR}/SHA256SUMS"
 
-install -m 0755 "${BUILT_BIN}" "${OUT_DIR}/seaow-music-native-linux-x86_64"
-install -m 0644 "${STAGED_DEB}" "${OUT_DIR}/SeaowMusicNative_latest_x86_64.deb"
+install -m 0755 "${BUILT_BIN}" "${OUT_DIR}/${BINARY_NAME}"
+install -m 0644 "${STAGED_DEB}" "${OUT_DIR}/${DEB_FILENAME}"
+install -m 0755 "${STAGED_RUN}" "${OUT_DIR}/${RUN_FILENAME}"
 
-SUM_FILES=("SeaowMusicNative_latest_x86_64.deb" "seaow-music-native-linux-x86_64")
+SUM_FILES=("${DEB_FILENAME}" "${RUN_FILENAME}" "${BINARY_NAME}")
 if [[ -n "${SEAOW_MINISIGN_KEY:-}" ]]; then
   if ! command -v minisign >/dev/null 2>&1; then
     echo "minisign CLI is required when SEAOW_MINISIGN_KEY is set." >&2
     exit 1
   fi
-  for ARTIFACT in "seaow-music-native-linux-x86_64" "SeaowMusicNative_latest_x86_64.deb"; do
+  for ARTIFACT in "${BINARY_NAME}" "${DEB_FILENAME}" "${RUN_FILENAME}"; do
     SIG_PATH="${OUT_DIR}/${ARTIFACT}.sig"
     if [[ -n "${SEAOW_MINISIGN_PASSWORD:-}" ]]; then
       printf '%s\n' "${SEAOW_MINISIGN_PASSWORD}" | minisign -Sm "${OUT_DIR}/${ARTIFACT}" -s "${SEAOW_MINISIGN_KEY}" -x "${SIG_PATH}"

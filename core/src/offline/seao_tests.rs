@@ -173,6 +173,12 @@ fn media_url_allowlists_block_ssrf_and_non_https_targets() {
     assert!(is_allowed_cover_url(
         "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     ));
+    assert!(is_allowed_cover_url(
+        "https://www.gstatic.com/youtube/media/ytm/images/pbg/liked-music-@576.png"
+    ));
+    assert!(!is_allowed_cover_url(
+        "https://gstatic.com.evil.example/img.png"
+    ));
     assert!(!is_allowed_cover_url("http://lh3.googleusercontent.com/abc"));
     assert!(!is_allowed_cover_url("https://127.0.0.1/admin"));
     assert!(!is_allowed_cover_url("https://169.254.169.254/latest/meta-data"));

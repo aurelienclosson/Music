@@ -198,7 +198,11 @@ impl DeckSlot {
         let start = start_seconds
             .filter(|s| s.is_finite() && *s >= 0.0)
             .unwrap_or(0.0);
-        let hint_duration = source
+        let live_hint_duration = source
+            .duration_secs
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(0.0);
+        let sim_hint_duration = source
             .duration_secs
             .filter(|d| d.is_finite() && *d > 0.0)
             .unwrap_or(DEFAULT_SIMULATED_DURATION_SECS);
@@ -221,10 +225,14 @@ impl DeckSlot {
                 self.loading = true;
                 self.buffering = auto_play;
                 self.playing = auto_play;
-                self.sim.duration_secs = hint_duration;
-                self.sim.position_secs = start.min(hint_duration);
+                self.sim.duration_secs = live_hint_duration;
+                self.sim.position_secs = if live_hint_duration > 0.0 {
+                    start.min(live_hint_duration)
+                } else {
+                    start
+                };
                 self.sim.last_clock = now;
-                Ok(hint_duration)
+                Ok(live_hint_duration)
             }
             DeckBackend::Mpv(client) => {
                 // Drain stale events queued for the previous track before queuing `loadfile ... replace`.
@@ -241,14 +249,18 @@ impl DeckSlot {
                 self.loading = true;
                 self.buffering = auto_play;
                 self.playing = auto_play;
-                self.sim.duration_secs = hint_duration;
-                self.sim.position_secs = start.min(hint_duration);
+                self.sim.duration_secs = live_hint_duration;
+                self.sim.position_secs = if live_hint_duration > 0.0 {
+                    start.min(live_hint_duration)
+                } else {
+                    start
+                };
                 self.sim.last_clock = now;
-                Ok(hint_duration)
+                Ok(live_hint_duration)
             }
             DeckBackend::Simulated => {
-                self.sim.duration_secs = hint_duration;
-                self.sim.position_secs = start.min(hint_duration);
+                self.sim.duration_secs = sim_hint_duration;
+                self.sim.position_secs = start.min(sim_hint_duration);
                 self.sim.playing = auto_play;
                 self.sim.last_clock = now;
                 self.has_live_stream = true;
@@ -258,7 +270,7 @@ impl DeckSlot {
                 self.buffering = false;
                 self.playing = auto_play;
                 self.pending_restarted = true;
-                Ok(hint_duration)
+                Ok(sim_hint_duration)
             }
         }
     }

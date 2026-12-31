@@ -14,9 +14,11 @@ use crate::ffi::{seaow_c_free_string, seaow_c_invoke};
 
 use super::autostart::{build_autostart_command, build_windows_registry_args};
 use super::browser_auth::{
-    build_browser_launch_args, cleanup_ephemeral_auth_dirs, create_ephemeral_profile_dir,
+    build_browser_launch_args, build_firefox_launch_args, build_target_command_args,
+    cleanup_ephemeral_auth_dirs, create_ephemeral_profile_dir, detect_snap_name_for_path,
     install_test_cancel_slot_for_test, map_browser_auth_err, BrowserAuthError,
-    EphemeralBrowserGuard, GOOGLE_YTM_SIGN_IN_URL,
+    BrowserLaunchTarget, BrowserProtocol, BrowserSandbox, EphemeralBrowserGuard,
+    GOOGLE_YTM_SIGN_IN_URL,
 };
 use super::discord_ipc::{
     build_set_activity_payload, decode_ipc_frame, encode_ipc_frame, sanitize_https_cover_url,
@@ -165,6 +167,7 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
                 "volume": 250,
                 "keepInTray": true,
                 "updateChannel": "nightly",
+                "playlistOrder": ["  PL_B  ", "PL_A", "PL_B", "", "PL_C"],
                 "api_secret": "must-strip",
                 "password": "nope"
             }
@@ -176,6 +179,7 @@ fn storage_paths_and_settings_enforce_keep_in_tray_false_themes_and_secret_scrub
     assert_eq!(saved["data"]["volume"], 100);
     assert_eq!(saved["data"]["keepInTray"], true);
     assert_eq!(saved["data"]["updateChannel"], "nightly");
+    assert_eq!(saved["data"]["playlistOrder"], json!(["PL_B", "PL_A", "PL_C"]));
     assert_eq!(saved["data"]["customBenignFlag"], "preserve_me");
 
     let sanitized_invalid_channel = invoke(
@@ -295,6 +299,69 @@ fn browser_auth_guards_launch_flags_cancel_slot_and_zero_jargon_errors() {
     assert!(!args
         .iter()
         .any(|a| a.contains("enable-automation") || a.contains("headless")));
+
+    // Flatpak Chromium wraps with `flatpak run --filesystem=<profile>:create <app_id>`.
+    let fp_chrome = BrowserLaunchTarget {
+        protocol: BrowserProtocol::ChromiumCdp,
+        display_name: "flatpak:com.google.Chrome".into(),
+        executable: PathBuf::from("/usr/bin/flatpak"),
+        sandbox: BrowserSandbox::Flatpak {
+            flatpak_bin: PathBuf::from("/usr/bin/flatpak"),
+            app_id: "com.google.Chrome".into(),
+        },
+    };
+    let (fp_prog, fp_args_os) =
+        build_target_command_args(&fp_chrome, Path::new("/tmp/auth_ephemeral_fp"), 49153);
+    let fp_args: Vec<String> = fp_args_os
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(fp_prog, PathBuf::from("/usr/bin/flatpak"));
+    assert_eq!(fp_args[0], "run");
+    assert_eq!(fp_args[1], "--filesystem=/tmp/auth_ephemeral_fp:create");
+    assert_eq!(fp_args[2], "com.google.Chrome");
+    assert!(fp_args.iter().any(|a| a == "--remote-debugging-port=49153"));
+
+    // Flatpak Firefox (default on Bazzite) launches with `--no-remote --profile` + BiDi port.
+    let fp_ff = BrowserLaunchTarget {
+        protocol: BrowserProtocol::FirefoxBidi,
+        display_name: "flatpak:org.mozilla.firefox".into(),
+        executable: PathBuf::from("/usr/bin/flatpak"),
+        sandbox: BrowserSandbox::Flatpak {
+            flatpak_bin: PathBuf::from("/usr/bin/flatpak"),
+            app_id: "org.mozilla.firefox".into(),
+        },
+    };
+    let (_, ff_args_os) =
+        build_target_command_args(&fp_ff, Path::new("/tmp/auth_ephemeral_ff"), 49154);
+    let ff_args: Vec<String> = ff_args_os
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(ff_args[0], "run");
+    assert_eq!(ff_args[1], "--filesystem=/tmp/auth_ephemeral_ff:create");
+    assert_eq!(ff_args[2], "org.mozilla.firefox");
+    assert!(ff_args.contains(&"--no-remote".to_owned()));
+    assert!(ff_args.contains(&"--remote-debugging-port".to_owned()));
+    assert!(ff_args.contains(&"49154".to_owned()));
+    assert_eq!(
+        build_firefox_launch_args(Path::new("/tmp/ff"), 9222).len(),
+        7
+    );
+
+    // Snap browser detection isolates profiles inside $HOME/snap/<name>/common.
+    assert_eq!(
+        detect_snap_name_for_path(Path::new("/snap/bin/chromium")).as_deref(),
+        Some("chromium")
+    );
+    assert_eq!(
+        detect_snap_name_for_path(Path::new("/snap/bin/firefox")).as_deref(),
+        Some("firefox")
+    );
+    assert_eq!(
+        detect_snap_name_for_path(Path::new("/usr/bin/google-chrome")),
+        None
+    );
 
     // RAII guard deletes profile dir on drop.
     let prof = create_ephemeral_profile_dir(&root).unwrap();
@@ -432,11 +499,25 @@ fn discord_ipc_framing_unix_socket_and_non_blocking_c_abi_sync() {
         now_epoch_ms: 1_700_000_000_000,
     };
     let built = build_set_activity_payload(100, "n1", Some(&input), &prefs);
+    assert_eq!(built["args"]["activity"]["status_display_type"], 2);
     assert!(built["args"]["activity"]["assets"]["large_image"].is_null());
     assert_eq!(
         built["args"]["activity"]["buttons"][0]["url"],
         "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
     );
+    let artist_only_prefs = DiscordCardPreferences {
+        show_title: false,
+        ..DiscordCardPreferences::default()
+    };
+    let built_artist = build_set_activity_payload(100, "n2", Some(&input), &artist_only_prefs);
+    assert_eq!(built_artist["args"]["activity"]["status_display_type"], 1);
+    let app_only_prefs = DiscordCardPreferences {
+        show_title: false,
+        show_artist: false,
+        ..DiscordCardPreferences::default()
+    };
+    let built_app = build_set_activity_payload(100, "n3", Some(&input), &app_only_prefs);
+    assert_eq!(built_app["args"]["activity"]["status_display_type"], 0);
 
     #[cfg(unix)]
     {

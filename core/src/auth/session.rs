@@ -509,16 +509,43 @@ impl AuthStore {
     }
 
     /// Re-verifies the active session live against `account/account_menu` + `account/accounts_list`.
-    /// Preserves offline grace on transient network errors; signs out on `401`/`403`.
+    /// Retries once after a brief delay on transient `401`/`403` or empty-header responses before
+    /// invalidating the persisted session; preserves offline grace on network errors.
     pub async fn refresh_session(&self) -> Result<AuthSnapshot, AuthError> {
-        self.refresh_session_with(
-            |hdrs| async move { self.call_innertube("account/account_menu", json!({}), &hdrs).await },
-            |hdrs| async move {
-                self.call_innertube("account/accounts_list", json!({ "callCircumstance": 2 }), &hdrs)
-                    .await
-            },
-        )
-        .await
+        let active = self.guard.active_identity().ok_or(AuthError::SignInRequired)?;
+        for attempt in 0..=1u8 {
+            let res = self
+                .verify_and_commit_cookies_with(
+                    active.cookie_header.clone(),
+                    Some(active.authuser.clone()),
+                    active.page_id.clone(),
+                    active.cookie_scope_version,
+                    |hdrs| async move { self.call_innertube("account/account_menu", json!({}), &hdrs).await },
+                    |hdrs| async move {
+                        self.call_innertube("account/accounts_list", json!({ "callCircumstance": 2 }), &hdrs)
+                            .await
+                    },
+                )
+                .await;
+            match res {
+                Ok(committed) => return Ok(committed.snapshot),
+                Err(AuthError::AuthRejected) if attempt == 0 => {
+                    log::warn!("session refresh received auth rejection on attempt 1; retrying once with fresh signature");
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                }
+                Err(AuthError::AuthRejected) => {
+                    log::warn!("session refresh rejected after retry; signing out cleanly");
+                    let _ = self.sign_out();
+                    return Err(AuthError::AuthRejected);
+                }
+                Err(AuthError::Network(err)) => {
+                    log::warn!("session refresh unavailable ({err}); preserving offline session");
+                    return Ok(self.snapshot());
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        Err(AuthError::AuthRejected)
     }
 
     /// Dependency-injected variant of [`Self::refresh_session`] for deterministic tests.

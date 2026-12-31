@@ -206,6 +206,15 @@ pub fn build_set_activity_payload(
 
     let mut activity = serde_json::Map::new();
     activity.insert("type".into(), json!(2));
+    // Discord StatusDisplayType: 0 = Name ("Seaow Music"), 1 = State (artist), 2 = Details (track title).
+    let status_display_type = if prefs.show_title {
+        2
+    } else if prefs.show_artist {
+        1
+    } else {
+        0
+    };
+    activity.insert("status_display_type".into(), json!(status_display_type));
 
     if prefs.show_title {
         activity.insert("details".into(), json!(title));
@@ -298,8 +307,19 @@ pub fn candidate_ipc_paths() -> Vec<PathBuf> {
             if let Some(val) = std::env::var_os(env_key).filter(|v| !v.is_empty()) {
                 let base = PathBuf::from(val);
                 roots.push(base.clone());
-                roots.push(base.join("app").join("com.discordapp.Discord"));
+                for flatpak_app in [
+                    "com.discordapp.Discord",
+                    "com.discordapp.DiscordCanary",
+                    "com.discordapp.DiscordPTB",
+                    "dev.vencord.Vesktop",
+                    "org.equicord.equibop",
+                    "io.github.spacingbat3.webcord",
+                    "xyz.armcord.ArmCord",
+                ] {
+                    roots.push(base.join("app").join(flatpak_app));
+                }
                 roots.push(base.join("snap.discord"));
+                roots.push(base.join("snap.discord-canary"));
             }
         }
         roots.push(PathBuf::from("/tmp"));

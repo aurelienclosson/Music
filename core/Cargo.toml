@@ -1,5 +1,5 @@
 [package]
-name = "engine"
+name = "SeaowEngine"
 version = "2.4.10"
 description = "Seaow Music pure Rust domain core"
 authors = ["Seaow"]

@@ -70,9 +70,9 @@ docker run --rm \
       sed -i "s/#3700B3/#07070B/gi; s/#6200EE/#07070B/gi; s/#BB86FC/#07070B/gi" "$f" || true
     done
 
-    # Force relink of seaow-music crate with 16 KB max-page-size
-    cargo clean -p seaow-music --target aarch64-linux-android || true
-    cargo clean -p seaow-music --target x86_64-linux-android || true
+    # Force relink of SeaowMusic crate with 16 KB max-page-size
+    cargo clean -p SeaowMusic --target aarch64-linux-android || true
+    cargo clean -p SeaowMusic --target x86_64-linux-android || true
 
     BUILD_FLAG="--apk"
     if [[ "${SEAOW_ANDROID_DISTRIBUTION}" == "store" ]]; then

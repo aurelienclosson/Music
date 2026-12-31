@@ -44,6 +44,7 @@ pub fn is_allowed_cover_url(raw: &str) -> bool {
     host_matches(&host, "googleusercontent.com")
         || host_matches(&host, "ggpht.com")
         || host_matches(&host, "ytimg.com")
+        || host_matches(&host, "gstatic.com")
         || host == "music.youtube.com"
 }
 
@@ -66,6 +67,7 @@ pub fn is_allowed_media_redirect(url: &Url) -> bool {
         || host_matches(&host, "googleusercontent.com")
         || host_matches(&host, "ggpht.com")
         || host_matches(&host, "ytimg.com")
+        || host_matches(&host, "gstatic.com")
 }
 
 #[derive(Clone, Debug)]

@@ -1,10 +1,10 @@
-//! Ephemeral system Chromium browser launcher for 1-click Google Sign-In on Native Desktop.
+//! Ephemeral system browser launcher for 1-click Google Sign-In across Windows and ALL Linux
+//! distributions (Debian/Ubuntu, Bazzite/Fedora Atomic, SteamOS, Arch, NixOS, openSUSE, Mint).
 //!
-//! Launches an already-installed Chromium-based browser (Edge, Chrome, Chromium, Brave, or
-//! Vivaldi) in an isolated `--app` popup whose `--user-data-dir` lives strictly inside
-//! `Seaow/<channel>/cache/auth_ephemeral_<pid>_<ts>`. Never embeds WebView2 and never passes
-//! `--enable-automation` or `--headless`. Commits verified cookies directly inside Rust and
-//! returns only [`FfiAuthSnapshot`] so raw cookies never cross the C-ABI boundary.
+//! Launches discovered native, Flatpak, or Snap Chromium/Firefox browsers via loopback CDP or
+//! WebDriver BiDi (`127.0.0.1`), never embeds WebView2/WebKitGTK, never passes
+//! `--enable-automation` or `--headless`, commits verified cookies directly inside Rust, and
+//! returns only [`FfiAuthSnapshot`] across the C-ABI boundary.
 
 use std::ffi::OsString;
 use std::net::TcpListener;
@@ -15,13 +15,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs, io};
 
+use crate::auth::bidi_login::poll_bidi_for_ytm_session;
 pub use crate::auth::cdp_login::CdpCapturedSession;
 use crate::auth::cdp_login::{poll_cdp_for_ytm_session, CdpLoginError};
 use crate::ffi::runtime::FfiSeaowRuntime;
 use crate::ffi::runtime_types::{map_auth_err, FfiAuthSnapshot, FfiCoreError};
 use crate::library::fs_secure;
 
-/// Prefix shared by all ephemeral Google Sign-In browser profile directories inside `cache_dir`.
+#[cfg(test)]
+pub(crate) use super::browser_detect::detect_snap_name_for_path;
+pub use super::browser_detect::{
+    build_target_command_args, detect_sign_in_browser, detect_system_chromium_browser,
+    BrowserLaunchTarget, BrowserProtocol, BrowserSandbox,
+};
+
+/// Prefix shared by all ephemeral Google Sign-In browser profile directories.
 pub const EPHEMERAL_AUTH_DIR_PREFIX: &str = "auth_ephemeral_";
 
 /// Official Google Sign-In URL redirecting straight into YouTube Music (`music.youtube.com`).
@@ -32,6 +40,16 @@ const CHILD_WAIT_ATTEMPTS: usize = 10;
 const CHILD_WAIT_STEP: Duration = Duration::from_millis(50);
 const DIR_CLEANUP_ATTEMPTS: usize = 6;
 const DIR_CLEANUP_RETRY_DELAY: Duration = Duration::from_millis(150);
+
+const FIREFOX_EPHEMERAL_USER_JS: &str = "\
+user_pref(\"dom.webdriver.enabled\", false);\n\
+user_pref(\"browser.shell.checkDefaultBrowser\", false);\n\
+user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n\
+user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n\
+user_pref(\"toolkit.telemetry.reportingpolicy.firstRun\", false);\n\
+user_pref(\"browser.aboutwelcome.enabled\", false);\n\
+user_pref(\"trailhead.firstrun.didSeeAboutWelcome\", true);\n\
+user_pref(\"browser.tabs.warnOnClose\", false);\n";
 
 static EPHEMERAL_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_AUTH_CANCEL: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
@@ -98,7 +116,7 @@ impl fmt::Display for BrowserAuthError {
         match self {
             Self::NoBrowserFound => write!(
                 f,
-                "no supported Chromium browser (Edge, Chrome, Brave, or Chromium) was found"
+                "no supported browser (Chrome, Brave, Edge, Chromium, or Firefox) was found"
             ),
             Self::Cancelled => write!(f, "Google sign-in was cancelled"),
             Self::WindowClosed => {
@@ -163,67 +181,6 @@ pub fn cleanup_ephemeral_auth_dirs(cache_dir: &Path) {
     }
 }
 
-/// Discovers an already-installed Chromium-based system browser supporting CDP remote debugging.
-pub fn detect_system_chromium_browser() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        const CANDIDATES: &[(&str, &str)] = &[
-            ("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
-            ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
-            ("LocalAppData", r"Microsoft\Edge\Application\msedge.exe"),
-            ("ProgramFiles", r"Google\Chrome\Application\chrome.exe"),
-            ("ProgramFiles(x86)", r"Google\Chrome\Application\chrome.exe"),
-            ("LocalAppData", r"Google\Chrome\Application\chrome.exe"),
-            ("ProgramFiles", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-            ("LocalAppData", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-            ("LocalAppData", r"Vivaldi\Application\vivaldi.exe"),
-        ];
-        CANDIDATES.iter().find_map(|&(env_key, rel)| {
-            let candidate = PathBuf::from(std::env::var_os(env_key)?).join(rel);
-            candidate.is_file().then_some(candidate)
-        })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        const BINARIES: &[&str] = &[
-            "google-chrome",
-            "google-chrome-stable",
-            "chromium",
-            "chromium-browser",
-            "microsoft-edge",
-            "microsoft-edge-stable",
-            "brave-browser",
-            "vivaldi",
-        ];
-        let is_exec = |p: &Path| {
-            fs::metadata(p)
-                .map(|m| m.is_file() && (m.permissions().mode() & 0o111) != 0)
-                .unwrap_or(false)
-        };
-        if let Some(path_var) = std::env::var_os("PATH") {
-            let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
-            for &bin in BINARIES {
-                if let Some(found) = dirs.iter().map(|d| d.join(bin)).find(|p| is_exec(p)) {
-                    return Some(found);
-                }
-            }
-        }
-        [
-            "/usr/bin/google-chrome",
-            "/usr/bin/google-chrome-stable",
-            "/usr/bin/chromium",
-            "/usr/bin/chromium-browser",
-            "/usr/bin/microsoft-edge",
-            "/usr/bin/brave-browser",
-            "/snap/bin/chromium",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| is_exec(p))
-    }
-}
-
 fn pick_free_loopback_port() -> io::Result<u16> {
     Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
 }
@@ -245,26 +202,67 @@ pub(crate) fn create_ephemeral_profile_dir(cache_dir: &Path) -> io::Result<PathB
     Ok(candidate)
 }
 
+fn resolve_profile_parent_dir(cache_dir: &Path, sandbox: &BrowserSandbox) -> PathBuf {
+    if let BrowserSandbox::Snap { snap_name } = sandbox {
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            let snap_common = PathBuf::from(home)
+                .join("snap")
+                .join(snap_name)
+                .join("common");
+            if snap_common.is_dir() || fs::create_dir_all(&snap_common).is_ok() {
+                cleanup_ephemeral_auth_dirs(&snap_common);
+                return snap_common;
+            }
+        }
+    }
+    cache_dir.to_path_buf()
+}
+
 /// Builds Chromium launch flags without `--enable-automation` or `--headless`.
 pub fn build_browser_launch_args(profile_dir: &Path, port: u16) -> Vec<OsString> {
     let mut user_data_arg = OsString::from("--user-data-dir=");
     user_data_arg.push(profile_dir.as_os_str());
     let static_flags = [
+        "--remote-debugging-address=127.0.0.1",
         "--remote-allow-origins=*",
         "--no-first-run",
         "--no-default-browser-check",
+        "--no-service-autorun",
+        "--disable-background-mode",
         "--disable-extensions",
         "--disable-default-apps",
         "--disable-sync",
         "--disable-features=Translate,msImplicitSignin,msEdgeAccountConsistency,OptimizationHints",
         "--window-size=520,740",
     ];
-    let mut args = Vec::with_capacity(static_flags.len() + 3);
+    let mut args = Vec::with_capacity(static_flags.len() + 4);
     args.push(user_data_arg);
     args.push(OsString::from(format!("--remote-debugging-port={port}")));
+    #[cfg(target_os = "linux")]
+    args.push(OsString::from("--ozone-platform-hint=auto"));
     args.extend(static_flags.into_iter().map(OsString::from));
     args.push(OsString::from(format!("--app={GOOGLE_YTM_SIGN_IN_URL}")));
     args
+}
+
+/// Builds Firefox WebDriver BiDi launch flags (`--no-remote`, isolated `--profile`, loopback port).
+pub fn build_firefox_launch_args(profile_dir: &Path, port: u16) -> Vec<OsString> {
+    vec![
+        OsString::from("--no-remote"),
+        OsString::from("--profile"),
+        profile_dir.as_os_str().to_owned(),
+        OsString::from("--remote-debugging-port"),
+        OsString::from(port.to_string()),
+        OsString::from("--new-window"),
+        OsString::from(GOOGLE_YTM_SIGN_IN_URL),
+    ]
+}
+
+fn prepare_firefox_profile(profile_dir: &Path) -> io::Result<()> {
+    fs_secure::write_private_atomic(
+        &profile_dir.join("user.js"),
+        FIREFOX_EPHEMERAL_USER_JS.as_bytes(),
+    )
 }
 
 fn wait_for_child_exit(child: &mut Child) -> bool {
@@ -337,9 +335,9 @@ impl Drop for EphemeralBrowserGuard {
     }
 }
 
-/// Launches an isolated ephemeral Chromium popup for Google Sign-In, captures YouTube Music
-/// cookies + `(authuser, page_id)` over loopback CDP (`127.0.0.1`), closes the browser, deletes
-/// the temporary profile directory inside `cache_dir`, and returns [`CdpCapturedSession`].
+/// Launches an isolated ephemeral browser popup for Google Sign-In, captures YouTube Music
+/// cookies + `(authuser, page_id)` over loopback CDP or WebDriver BiDi (`127.0.0.1`), closes
+/// the browser, deletes the temporary profile directory, and returns [`CdpCapturedSession`].
 pub async fn run_ephemeral_google_session(
     cache_dir: PathBuf,
     cancel: Arc<AtomicBool>,
@@ -347,31 +345,47 @@ pub async fn run_ephemeral_google_session(
     if cancel.load(Ordering::SeqCst) {
         return Err(BrowserAuthError::Cancelled);
     }
-    let browser_exe = detect_system_chromium_browser().ok_or(BrowserAuthError::NoBrowserFound)?;
-    let browser_name = browser_exe
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("chromium");
+    let target = detect_sign_in_browser().ok_or(BrowserAuthError::NoBrowserFound)?;
     let port = pick_free_loopback_port().map_err(|e| {
         BrowserAuthError::LaunchFailed(format!("failed to allocate loopback port: {e}"))
     })?;
-    let profile_dir = create_ephemeral_profile_dir(&cache_dir).map_err(|e| {
+    let profile_parent = resolve_profile_parent_dir(&cache_dir, &target.sandbox);
+    let profile_dir = create_ephemeral_profile_dir(&profile_parent).map_err(|e| {
         BrowserAuthError::LaunchFailed(format!("failed to create auth profile dir: {e}"))
     })?;
+    if target.protocol == BrowserProtocol::FirefoxBidi {
+        prepare_firefox_profile(&profile_dir).map_err(|e| {
+            BrowserAuthError::LaunchFailed(format!("failed to write firefox profile prefs: {e}"))
+        })?;
+    }
 
-    log::info!("browser_auth: spawning ephemeral {browser_name} sign-in popup on loopback CDP");
-    let mut guard = EphemeralBrowserGuard::new(profile_dir.clone());
-    let child = Command::new(&browser_exe)
-        .args(build_browser_launch_args(&profile_dir, port))
+    let (program, args) = build_target_command_args(&target, &profile_dir, port);
+    log::info!(
+        "browser_auth: spawning ephemeral {} ({:?}) sign-in popup on loopback port",
+        target.display_name,
+        target.protocol
+    );
+    let mut guard = EphemeralBrowserGuard::new(profile_dir);
+    let child = Command::new(&program)
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| BrowserAuthError::LaunchFailed(format!("failed to spawn {browser_name}: {e}")))?;
+        .map_err(|e| {
+            BrowserAuthError::LaunchFailed(format!("failed to spawn {}: {e}", target.display_name))
+        })?;
     guard.child = Some(child);
 
-    let poll_result =
-        poll_cdp_for_ytm_session(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT).await;
+    let poll_result = match target.protocol {
+        BrowserProtocol::ChromiumCdp => {
+            poll_cdp_for_ytm_session(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT).await
+        }
+        BrowserProtocol::FirefoxBidi => {
+            poll_bidi_for_ytm_session(port, cancel, || guard.is_child_alive(), SIGN_IN_TIMEOUT)
+                .await
+        }
+    };
     if let Err(ref err) = poll_result {
         log::info!("browser_auth: ephemeral sign-in ended without session ({err})");
     }
